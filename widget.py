@@ -36,19 +36,19 @@ WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
 
-# Material 3 Purple Glow Dark Theme Colors
+# Material You / Google Create-My-Widget Rounded Purple Theme
 COLOR_TRANSPARENT_KEY = "#010101"
-COLOR_BG_SURFACE = "#16141f"       # Deep Purple Dark Surface
-COLOR_BG_CARD = "#211d30"          # Elevated Purple Card
-COLOR_OUTLINE = "#a855f7"          # Vibrant Purple Outer Border
-COLOR_PRIMARY = "#c084fc"          # Lavender Purple Accent
-COLOR_PRIMARY_HOVER = "#d8b4fe"
-COLOR_ON_PRIMARY = "#1e1035"       # Text on Primary Button
-COLOR_TEXT_MAIN = "#f3e8ff"        # Soft White-Lavender Text
-COLOR_TEXT_MUTED = "#a78bfa"       # Muted Lavender Text
+COLOR_BG_SURFACE = "#1d1b26"       # Material You Dark Purple Surface
+COLOR_BG_CARD = "#292536"          # Elevated Pill Container
+COLOR_OUTLINE = "#a855f7"          # Soft Purple Outer Glow
+COLOR_PRIMARY = "#d0bcff"          # Material You Lavender Primary
+COLOR_PRIMARY_HOVER = "#eaddff"
+COLOR_ON_PRIMARY = "#381e72"       # Deep Purple Text on Primary
+COLOR_TEXT_MAIN = "#f3edf7"        # Soft White-Lavender
+COLOR_TEXT_MUTED = "#cac4d0"       # M3 On Surface Variant
 COLOR_SUCCESS = "#a8dab5"          # Green snackbar
 COLOR_WARNING = "#f28b82"          # Red snackbar
-COLOR_HANDLE = "#7e22ce"           # Purple drag handle pill
+COLOR_HANDLE = "#9a82db"           # Rounded Purple Pill Handle
 
 
 def create_tray_icon_image():
@@ -227,7 +227,7 @@ class GeminiWidget:
         )
         self.canvas.pack(fill="both", expand=True)
 
-        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, radius=30)
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, radius=36)
 
         # 2. Inner Container inside the rounded card
         self.card_frame = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
@@ -854,7 +854,29 @@ class GeminiWidget:
         sys.exit(0)
 
 
+PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widget.pid")
+
+
+def ensure_single_instance():
+    """Terminates any previous widget instance so only 1 task stays alive."""
+    current_pid = os.getpid()
+    if os.path.exists(PID_FILE):
+        try:
+            with open(PID_FILE, "r", encoding="utf-8") as f:
+                old_pid = int(f.read().strip())
+            if old_pid and old_pid != current_pid:
+                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
+        except Exception:
+            pass
+    try:
+        with open(PID_FILE, "w", encoding="utf-8") as f:
+            f.write(str(current_pid))
+    except Exception:
+        pass
+
+
 def main():
+    ensure_single_instance()
     root = tk.Tk()
     app = GeminiWidget(root)
     root.protocol("WM_DELETE_WINDOW", app.hide_to_tray)
