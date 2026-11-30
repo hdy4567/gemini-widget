@@ -398,7 +398,7 @@ class PhotoWidget:
         else:
             draw.rounded_rectangle((0, 0, w, h), radius=24, fill=255)
 
-        bg = Image.new("RGBA", (w, h), (29, 27, 38, 255))
+        bg = Image.new("RGBA", (w, h), (31, 36, 45, 255))
         bg.paste(img, (0, 0), mask)
         return bg
 
