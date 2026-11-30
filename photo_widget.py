@@ -154,28 +154,6 @@ class PhotoWidget:
         return pts
 
     @staticmethod
-    def _get_heart_points(w: int, h: int, steps: int = 90, margin: int = 6) -> list:
-        raw = []
-        for i in range(steps):
-            t = (2 * math.pi * i) / steps
-            x = 16 * (math.sin(t) ** 3)
-            y = -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))
-            raw.append((x, y))
-        xs = [p[0] for p in raw]
-        ys = [p[1] for p in raw]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
-        avail_w = max(1, w - 2 * margin)
-        avail_h = max(1, h - 2 * margin)
-        return [
-            (
-                margin + (x - min_x) / (max_x - min_x) * avail_w,
-                margin + (y - min_y) / (max_y - min_y) * avail_h,
-            )
-            for x, y in raw
-        ]
-
-    @staticmethod
     def _get_hexagon_points(w: int, h: int, margin: int = 4) -> list:
         dx = max(16, int((w - 2 * margin) * 0.24))
         return [
@@ -205,9 +183,6 @@ class PhotoWidget:
         elif shape == "flower":
             pts = [coord for pt in self._get_flower_points(w, h, steps=48, margin=8) for coord in pt]
             canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
-        elif shape == "heart":
-            pts = [coord for pt in self._get_heart_points(w, h, steps=80, margin=4) for coord in pt]
-            canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline="#e07a96", width=2, tags="frame_bg")
         elif shape == "hexagon":
             pts = [coord for pt in self._get_hexagon_points(w, h, margin=3) for coord in pt]
             canvas.create_polygon(pts, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
@@ -393,7 +368,6 @@ class PhotoWidget:
             ("polaroid", "🖼 폴라로이드 액자 (Polaroid)"),
             ("flower", "🌸 구글 포토 꽃잎 (Flower)"),
             None,
-            ("heart", "❤️ 하트 액자 (Heart)"),
             ("stamp", "📮 빈티지 우표 (Stamp)"),
             ("film", "🎞 시네마 필름 (Film)"),
             ("arch", "🏛 아치 창문 (Arch)"),
@@ -560,9 +534,6 @@ class PhotoWidget:
         elif shape == "flower":
             pts = self._get_flower_points(w, h, steps=60, margin=4)
             draw.polygon(pts, fill=255)
-        elif shape == "heart":
-            pts = self._get_heart_points(w, h, steps=100, margin=4)
-            draw.polygon(pts, fill=255)
         elif shape == "hexagon":
             pts = self._get_hexagon_points(w, h, margin=2)
             draw.polygon(pts, fill=255)
@@ -581,8 +552,6 @@ class PhotoWidget:
         rim = ImageDraw.Draw(bg)
         if shape == "rounded":
             rim.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, outline=(255, 255, 255, 45), width=2)
-        elif shape == "heart":
-            rim.polygon(self._get_heart_points(w, h, steps=100, margin=4), outline=(255, 192, 203, 210), width=2)
         elif shape == "hexagon":
             rim.polygon(self._get_hexagon_points(w, h, margin=2), outline=(210, 222, 240, 180), width=2)
         elif shape == "arch":
