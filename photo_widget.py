@@ -14,20 +14,22 @@ from tkinter import filedialog
 from PIL import Image, ImageTk, ImageOps
 import photos_client
 import logger
+import desktop_pin
 
 WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_settings.json")
 PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_widget.pid")
 
+# Business-Standard Clean Slate Theme
 COLOR_TRANSPARENT_KEY = "#010101"
-COLOR_BG_SURFACE = "#1d1b26"
-COLOR_BG_CARD = "#292536"
-COLOR_OUTLINE = "#a855f7"
-COLOR_PRIMARY = "#d0bcff"
-COLOR_ON_PRIMARY = "#381e72"
-COLOR_TEXT_MAIN = "#f3edf7"
-COLOR_TEXT_MUTED = "#cac4d0"
+COLOR_BG_SURFACE = "#1f242d"
+COLOR_BG_CARD = "#282e38"
+COLOR_OUTLINE = "#3b4252"
+COLOR_PRIMARY = "#4f8cff"
+COLOR_ON_PRIMARY = "#ffffff"
+COLOR_TEXT_MAIN = "#eceff4"
+COLOR_TEXT_MUTED = "#9aa5b1"
 
 
 def ensure_single_instance():
@@ -55,6 +57,7 @@ class PhotoWidget:
         self.interval_sec = self.settings.get("interval_sec", 10)
         self.folder_path = self.settings.get("folder_path", "")
         self.paused = False
+        self.desktop_pinned = False
 
         self.picker_client = photos_client.GooglePhotosPickerClient()
         self.image_paths = []
@@ -135,7 +138,7 @@ class PhotoWidget:
             bg=COLOR_TRANSPARENT_KEY, highlightthickness=0
         )
         self.canvas.pack(fill="both", expand=True)
-        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, r=36)
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, r=16)
 
         self.card = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
         self.canvas.create_window(
@@ -164,6 +167,8 @@ class PhotoWidget:
         self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
         self.btn_pin.pack(side="right")
         tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right")
+        self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
+        self.btn_desktop_pin.pack(side="right")
 
         # Full-bleed Photo Display Area (Google Photos Standard Widget style)
         self.img_label = tk.Label(
@@ -219,6 +224,16 @@ class PhotoWidget:
 
     def _do_drag(self, event):
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
+
+    def toggle_desktop_pin(self):
+        self.desktop_pinned = not self.desktop_pinned
+        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
+        if not ok and self.desktop_pinned:
+            self.desktop_pinned = False
+            self.status_lbl.config(text="WorkerW 고정 실패")
+            return
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
+        self.status_lbl.config(text="바탕화면 고정됨" if self.desktop_pinned else "고정 해제됨")
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
