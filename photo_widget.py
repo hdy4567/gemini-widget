@@ -7,6 +7,7 @@ Google Photos Floating Slideshow Widget (Material You Rounded Purple Design)
 
 import os
 import sys
+import math
 import json
 import threading
 import tkinter as tk
@@ -141,6 +142,29 @@ class PhotoWidget:
             py = max(40, screen_h - self.widget_height - 360)
         self.root.geometry(f"+{px}+{py}")
 
+    @staticmethod
+    def _get_flower_points(w: int, h: int, steps: int = 60, margin: int = 4) -> list:
+        cx, cy = w / 2, h / 2
+        rx, ry = w / 2 - margin, h / 2 - margin
+        pts = []
+        for i in range(steps):
+            ang = (2 * math.pi * i) / steps
+            scallop = 1.0 + 0.06 * math.cos(8 * ang)
+            pts.append((cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)))
+        return pts
+
+    @staticmethod
+    def _get_hexagon_points(w: int, h: int, margin: int = 4) -> list:
+        dx = max(16, int((w - 2 * margin) * 0.24))
+        return [
+            (margin + dx, margin),
+            (w - margin - dx, margin),
+            (w - margin, h / 2),
+            (w - margin - dx, h - margin),
+            (margin + dx, h - margin),
+            (margin, h / 2),
+        ]
+
     def _draw_rounded_card(self, canvas, w, h, r=36):
         canvas.delete("frame_bg")
         shape = getattr(self, "shape", "rounded")
@@ -157,17 +181,13 @@ class PhotoWidget:
         elif shape == "polaroid":
             canvas.create_rectangle(2, 2, w - 2, h - 2, fill="#f8f9fa", outline="#dee2e6", width=2, tags="frame_bg")
         elif shape == "flower":
-            cx, cy = w // 2, h // 2
-            rx, ry = w // 2 - 8, h // 2 - 8
-            import math
-            pts = []
-            for i in range(48):
-                ang = (2 * math.pi * i) / 48
-                scallop = 1.0 + 0.06 * math.cos(8 * ang)
-                pts.extend([cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)])
+            pts = [coord for pt in self._get_flower_points(w, h, steps=48, margin=8) for coord in pt]
             canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+        elif shape == "hexagon":
+            pts = [coord for pt in self._get_hexagon_points(w, h, margin=3) for coord in pt]
+            canvas.create_polygon(pts, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
         else:
-            # Default Android-style transparent frame: no opaque box behind the photo
+            # Default / stamp / film / arch: rendered directly in _apply_shape_mask with crisp transparent edges
             pass
         canvas.tag_lower("frame_bg")
 
@@ -347,8 +367,17 @@ class PhotoWidget:
             ("pill", "💊 캡슐형 (Pill)"),
             ("polaroid", "🖼 폴라로이드 액자 (Polaroid)"),
             ("flower", "🌸 구글 포토 꽃잎 (Flower)"),
+            None,
+            ("stamp", "📮 빈티지 우표 (Stamp)"),
+            ("film", "🎞 시네마 필름 (Film)"),
+            ("arch", "🏛 아치 창문 (Arch)"),
+            ("hexagon", "⬡ 헥사곤 (Hexagon)"),
         ]
-        for key, label in shapes:
+        for item in shapes:
+            if item is None:
+                design_menu.add_separator()
+                continue
+            key, label = item
             mark = "✓ " if self.shape == key else "   "
             design_menu.add_command(label=f"{mark}{label}", command=lambda s=key: self.set_shape(s))
         try:
@@ -443,10 +472,55 @@ class PhotoWidget:
     def _apply_shape_mask(self, img: Image.Image) -> Image.Image:
         """Masks the image directly into the selected frame shape with transparent corners."""
         w, h = self.widget_width - 8, self.widget_height - 8
+        shape = getattr(self, "shape", "rounded")
+        bg = Image.new("RGBA", (w, h), (1, 1, 1, 255))
+
+        if shape == "stamp":
+            # Vintage postage stamp: cream paper base with perforated edges & inset photo
+            pad = max(12, int(min(w, h) * 0.075))
+            inner_w, inner_h = max(1, w - 2 * pad), max(1, h - 2 * pad)
+            photo = ImageOps.fit(img.convert("RGBA"), (inner_w, inner_h), Image.Resampling.LANCZOS)
+
+            draw = ImageDraw.Draw(bg)
+            draw.rectangle((0, 0, w - 1, h - 1), fill=(245, 242, 235, 255))
+            bg.paste(photo, (pad, pad))
+            draw.rectangle((pad - 1, pad - 1, w - pad, h - pad), outline=(205, 198, 185, 255), width=1)
+
+            # Punch transparent semi-circular perforations along all 4 edges
+            hole_r = 5
+            step = 16
+            for x in range(step // 2, w - step // 2 + 1, step):
+                draw.ellipse((x - hole_r, -hole_r, x + hole_r, hole_r), fill=(1, 1, 1, 255))
+                draw.ellipse((x - hole_r, h - 1 - hole_r, x + hole_r, h - 1 + hole_r), fill=(1, 1, 1, 255))
+            for y in range(step // 2, h - step // 2 + 1, step):
+                draw.ellipse((-hole_r, y - hole_r, hole_r, y + hole_r), fill=(1, 1, 1, 255))
+                draw.ellipse((w - 1 - hole_r, y - hole_r, w - 1 + hole_r, y + hole_r), fill=(1, 1, 1, 255))
+            return bg
+
+        if shape == "film":
+            # Retro cinema film strip with transparent sprocket holes
+            band = max(20, int(h * 0.12))
+            side_pad = 10
+            inner_w, inner_h = max(1, w - 2 * side_pad), max(1, h - 2 * band)
+            photo = ImageOps.fit(img.convert("RGBA"), (inner_w, inner_h), Image.Resampling.LANCZOS)
+
+            draw = ImageDraw.Draw(bg)
+            draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=10, fill=(22, 25, 31, 255))
+            bg.paste(photo, (side_pad, band))
+            draw.rectangle((side_pad - 1, band - 1, w - side_pad, h - band), outline=(58, 65, 78, 255), width=1)
+
+            hole_w, hole_h = 11, max(7, band - 10)
+            step = 22
+            top_y = (band - hole_h) // 2
+            bot_y = h - band + (band - hole_h) // 2
+            for x in range(14, w - 14 - hole_w + 1, step):
+                draw.rounded_rectangle((x, top_y, x + hole_w, top_y + hole_h), radius=2, fill=(1, 1, 1, 255))
+                draw.rounded_rectangle((x, bot_y, x + hole_w, bot_y + hole_h), radius=2, fill=(1, 1, 1, 255))
+            return bg
+
         img = ImageOps.fit(img.convert("RGBA"), (w, h), Image.Resampling.LANCZOS)
         mask = Image.new("L", (w, h), 0)
         draw = ImageDraw.Draw(mask)
-        shape = getattr(self, "shape", "rounded")
 
         if shape == "circle":
             d = min(w, h)
@@ -458,25 +532,37 @@ class PhotoWidget:
         elif shape == "polaroid":
             draw.rectangle((4, 4, w - 4, h - 14), fill=255)
         elif shape == "flower":
-            import math
-            cx, cy = w // 2, h // 2
-            rx, ry = w // 2 - 4, h // 2 - 4
-            pts = []
-            for i in range(60):
-                ang = (2 * math.pi * i) / 60
-                scallop = 1.0 + 0.06 * math.cos(8 * ang)
-                pts.append((cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)))
+            pts = self._get_flower_points(w, h, steps=60, margin=4)
             draw.polygon(pts, fill=255)
+        elif shape == "hexagon":
+            pts = self._get_hexagon_points(w, h, margin=2)
+            draw.polygon(pts, fill=255)
+        elif shape == "arch":
+            arch_d = min(w, h)
+            arch_r = arch_d // 2
+            draw.pieslice((0, 0, w - 1, arch_d - 1), 180, 360, fill=255)
+            draw.rounded_rectangle((0, arch_r - 12, w - 1, h - 1), radius=14, fill=255)
+            draw.rectangle((0, arch_r - 12, w - 1, h - 16), fill=255)
         else:
             draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, fill=255)
 
-        bg = Image.new("RGBA", (w, h), (1, 1, 1, 255))
         bg.paste(img, (0, 0), mask)
 
-        # Subtle glass rim highlight for premium Android/iOS widget look
+        # Subtle glass/frame rim highlight
+        rim = ImageDraw.Draw(bg)
         if shape == "rounded":
-            rim = ImageDraw.Draw(bg)
             rim.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, outline=(255, 255, 255, 45), width=2)
+        elif shape == "hexagon":
+            rim.polygon(self._get_hexagon_points(w, h, margin=2), outline=(210, 222, 240, 180), width=2)
+        elif shape == "arch":
+            arch_d = min(w, h)
+            arch_r = arch_d // 2
+            rim.arc((0, 0, w - 1, arch_d - 1), 180, 360, fill=(240, 232, 215, 210), width=2)
+            rim.line((0, arch_r, 0, h - 15), fill=(240, 232, 215, 210), width=2)
+            rim.line((w - 1, arch_r, w - 1, h - 15), fill=(240, 232, 215, 210), width=2)
+            rim.arc((0, h - 29, 28, h - 1), 90, 180, fill=(240, 232, 215, 210), width=2)
+            rim.arc((w - 29, h - 29, w - 1, h - 1), 0, 90, fill=(240, 232, 215, 210), width=2)
+            rim.line((14, h - 1, w - 15, h - 1), fill=(240, 232, 215, 210), width=2)
         return bg
 
     def show_current_photo(self):
