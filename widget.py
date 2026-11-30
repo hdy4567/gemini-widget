@@ -1,24 +1,21 @@
 """
-Gemini Desktop Floating Widget (Material Design 3 / Android Style)
-- Android Material You rounded card design with seamless transparent window corners.
-- Always-on-top desktop floating with persistent geometry and settings.
-- Low-resource background execution (KakaoTalk style):
-  * Closes to system tray instead of exiting.
-  * System tray icon with toggle, pin control, and full exit.
-  * 0% idle CPU and ultra-lightweight memory footprint.
+Gemini Desktop Floating Widget (Material Design 3 & Background Tray)
+- Design: Android Material You inspired rounded card with floating pill controls.
+- Behavior: Always-on-top floating by default, settings persistence (position, state).
+- Background: Minimizes to Windows System Tray (KakaoTalk style) for near-zero resource usage.
+- Integration: Enter copies prompt to clipboard and opens Gemini in browser.
 """
 
 import os
 import sys
 import json
 import threading
+import webbrowser
 import tkinter as tk
 from tkinter import font
-import webbrowser
 import ctypes
-from typing import Optional
+import observer
 
-# Optional dependencies
 try:
     import pyperclip
     HAS_PYPERCLIP = True
@@ -33,52 +30,49 @@ except ImportError:
     HAS_PYSTRAY = False
 
 GEMINI_URL = "https://gemini.google.com/app"
-WIDGET_WIDTH = 340
-WIDGET_HEIGHT = 255  # ~4:3 aspect ratio with comfortable Material padding
-CORNER_RADIUS = 24   # Android M3 rounded corner radius
+WIDGET_WIDTH = 320
+WIDGET_HEIGHT = 240
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
 
-# Material Design 3 Dark Theme Palette (Google / Material You)
-M3_SURFACE_BG = "#1e1f20"         # Surface Container High
-M3_SURFACE_VARIANT = "#28292a"    # Input box & card highlight
-M3_OUTLINE = "#444746"            # Subtle card border
-M3_PRIMARY = "#a8c7fa"            # Gemini Blue / Android accent
-M3_PRIMARY_CONTAINER = "#004a77"  # Deep blue accent container
-M3_ON_PRIMARY = "#041e49"         # Text on primary pill
-M3_ON_SURFACE = "#e3e3e3"         # High-contrast text
-M3_ON_SURFACE_VARIANT = "#8e918f" # Placeholder & secondary text
-M3_CHIP_BG = "#2b2c2e"            # Control chip background
-M3_CHIP_HOVER = "#3c3d40"         # Control chip hover
-M3_CLOSE_HOVER = "#d93025"        # Google red
-M3_SUCCESS = "#81c995"            # Google green toast
-M3_WARNING = "#f28b82"            # Google coral/red toast
-KEY_TRANSPARENT = "#000001"       # Chroma key for rounded transparency on Windows
+# Material 3 Dark Theme Colors
+COLOR_TRANSPARENT_KEY = "#010101"
+COLOR_BG_SURFACE = "#1e1f22"       # M3 Surface Container
+COLOR_BG_CARD = "#2b2b2e"          # M3 Surface Container High
+COLOR_OUTLINE = "#444746"          # M3 Outline Variant
+COLOR_PRIMARY = "#a8c7fa"          # M3 Primary Blue Accent
+COLOR_PRIMARY_HOVER = "#c2e7ff"
+COLOR_ON_PRIMARY = "#041e49"       # Text on Primary Button
+COLOR_TEXT_MAIN = "#e3e3e3"        # On Surface
+COLOR_TEXT_MUTED = "#8e918f"       # On Surface Variant
+COLOR_SUCCESS = "#a8dab5"          # Green snackbar
+COLOR_WARNING = "#f28b82"          # Red snackbar
+COLOR_HANDLE = "#5f6368"           # Android drag handle pill
 
 
 def create_tray_icon_image():
-    """Dynamically generates a modern Gemini 4-point star icon for system tray."""
-    size = (64, 64)
-    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    """Dynamically generates a 64x64 Material-style Gemini star icon."""
+    size = 64
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    
-    # Outer rounded background
-    draw.rounded_rectangle([2, 2, 62, 62], radius=18, fill=(30, 31, 32, 255))
-    
-    # Draw stylized Gemini star
-    cx, cy = 32, 32
-    points = [
-        (cx, 8),
-        (cx + 6, cy - 6),
-        (cx + 24, cy),
-        (cx + 6, cy + 6),
-        (cx, 56),
-        (cx - 6, cy + 6),
-        (cx - 24, cy),
-        (cx - 6, cy - 6)
+
+    # Circle background (Material dark chip)
+    draw.ellipse((4, 4, size - 4, size - 4), fill=(30, 31, 34, 255), outline=(168, 199, 250, 220), width=3)
+
+    # Gemini 4-point star in center
+    cx, cy = size // 2, size // 2
+    r_outer = 18
+    r_inner = 5
+    star_points = [
+        (cx, cy - r_outer),
+        (cx + r_inner, cy - r_inner),
+        (cx + r_outer, cy),
+        (cx + r_inner, cy + r_inner),
+        (cx, cy + r_outer),
+        (cx - r_inner, cy + r_inner),
+        (cx - r_outer, cy),
+        (cx - r_inner, cy - r_inner),
     ]
-    draw.polygon(points, fill=(168, 199, 250, 255))  # #a8c7fa
-    # Center sparkle
-    draw.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(255, 255, 255, 255))
+    draw.polygon(star_points, fill=(168, 199, 250, 255))
     return image
 
 
@@ -86,329 +80,349 @@ class GeminiWidget:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.settings = self.load_settings()
+
         self.always_on_top = self.settings.get("always_on_top", True)
         self.opacity = self.settings.get("opacity", 0.98)
-        self.offset_x = 0
-        self.offset_y = 0
-        self.placeholder_text = "Gemini에게 질문할 내용을 입력하세요..."
+        self.placeholder_text = "Gemini에게 물어볼 내용을 입력하세요..."
         self.status_reset_timer = None
         self.tray_icon = None
-        self.tray_thread = None
-        self._is_hidden = False
+
+        self.offset_x = 0
+        self.offset_y = 0
 
         self._setup_window()
-        self._build_material_ui()
+        self._build_ui()
         self._bind_events()
-        self._setup_system_tray()
+        self._setup_tray()
 
     def load_settings(self) -> dict:
-        default_settings = {
-            "pos_x": None,
-            "pos_y": None,
+        """Loads persistent user configuration."""
+        defaults = {
+            "x": None,
+            "y": None,
             "always_on_top": True,
-            "opacity": 0.98
+            "opacity": 0.98,
+            "minimize_to_tray": True
         }
         if os.path.exists(SETTINGS_FILE):
             try:
                 with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    default_settings.update(data)
+                    defaults.update(data)
             except Exception:
                 pass
-        return default_settings
+        return defaults
 
     def save_settings(self):
+        """Persists current configuration to disk."""
         try:
             self.settings["always_on_top"] = self.always_on_top
             self.settings["opacity"] = self.opacity
-            self.settings["pos_x"] = self.root.winfo_x()
-            self.settings["pos_y"] = self.root.winfo_y()
+            if self.root.winfo_exists():
+                self.settings["x"] = self.root.winfo_x()
+                self.settings["y"] = self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=2)
+                json.dump(self.settings, f, indent=2, ensure_ascii=False)
         except Exception:
             pass
 
     def _setup_window(self):
-        self.root.title("Gemini Material Widget")
+        self.root.title("Gemini Widget")
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}")
         self.root.resizable(False, False)
-        self.root.overrideredirect(True)  # Frameless for Android card style
-        self.root.attributes("-topmost", self.always_on_top)
-        
-        # Transparent key for clean rounded corners on Windows
-        if sys.platform == "win32":
-            try:
-                self.root.configure(bg=KEY_TRANSPARENT)
-                self.root.attributes("-transparentcolor", KEY_TRANSPARENT)
-            except Exception:
-                self.root.configure(bg=M3_SURFACE_BG)
-        else:
-            self.root.configure(bg=M3_SURFACE_BG)
+        self.root.overrideredirect(True)
 
-        # Restore window position or place at bottom-right
-        pos_x = self.settings.get("pos_x")
-        pos_y = self.settings.get("pos_y")
+        # Transparency key for true rounded corners on Windows
+        self.root.configure(bg=COLOR_TRANSPARENT_KEY)
+        try:
+            self.root.attributes("-transparentcolor", COLOR_TRANSPARENT_KEY)
+            self.root.attributes("-alpha", self.opacity)
+        except Exception:
+            pass
+
+        self.root.attributes("-topmost", self.always_on_top)
+
+        # Restore saved position or default to bottom-right
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
+        saved_x = self.settings.get("x")
+        saved_y = self.settings.get("y")
 
-        if pos_x is None or pos_y is None or pos_x < 0 or pos_x > screen_w - 50 or pos_y < 0 or pos_y > screen_h - 50:
-            pos_x = screen_w - WIDGET_WIDTH - 40
+        if saved_x is not None and saved_y is not None:
+            # Check bounds
+            pos_x = max(0, min(saved_x, screen_w - WIDGET_WIDTH))
+            pos_y = max(0, min(saved_y, screen_h - WIDGET_HEIGHT))
+        else:
+            pos_x = screen_w - WIDGET_WIDTH - 50
             pos_y = screen_h - WIDGET_HEIGHT - 90
 
         self.root.geometry(f"+{pos_x}+{pos_y}")
 
-        # Enable Windows 11 DWM rounded corners if supported
-        self._apply_dwm_rounding()
+        # Windows 11 DWM rounded corner hint
+        self._apply_native_round_corners()
 
-    def _apply_dwm_rounding(self):
-        if sys.platform == "win32":
-            try:
-                # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
-                DWMWA_WINDOW_CORNER_PREFERENCE = 33
-                DWMWCP_ROUND = 2
-                hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
-                if not hwnd:
-                    hwnd = self.root.winfo_id()
-                preference = ctypes.c_int(DWMWCP_ROUND)
-                ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_WINDOW_CORNER_PREFERENCE,
-                    ctypes.byref(preference),
-                    ctypes.sizeof(preference)
-                )
-            except Exception:
-                pass
+    def _apply_native_round_corners(self):
+        """Attempts to apply Windows 11 DWM rounded corner attribute."""
+        try:
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            if not hwnd:
+                hwnd = self.root.winfo_id()
+            DWMWA_WINDOW_CORNER_PREFERENCE = 33
+            DWMWCP_ROUND = 2
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                ctypes.byref(ctypes.c_int(DWMWCP_ROUND)),
+                ctypes.sizeof(ctypes.c_int)
+            )
+        except Exception:
+            pass
 
-    def _draw_rounded_card(self, canvas: tk.Canvas, x1, y1, x2, y2, radius, **kwargs):
-        """Draws a smooth rounded rectangle on Tkinter canvas for Android M3 feel."""
+    def _draw_rounded_card(self, canvas, w, h, radius=22):
+        """Draws a smooth Material 3 rounded rectangle on the transparent canvas."""
+        canvas.delete("card_bg")
+        pad = 2
+        x1, y1 = pad, pad
+        x2, y2 = w - pad, h - pad
+
         points = [
             x1 + radius, y1,
-            x1 + radius, y1,
-            x2 - radius, y1,
             x2 - radius, y1,
             x2, y1,
             x2, y1 + radius,
-            x2, y1 + radius,
-            x2, y2 - radius,
             x2, y2 - radius,
             x2, y2,
             x2 - radius, y2,
-            x2 - radius, y2,
-            x1 + radius, y2,
             x1 + radius, y2,
             x1, y2,
             x1, y2 - radius,
-            x1, y2 - radius,
             x1, y1 + radius,
-            x1, y1 + radius,
-            x1, y1
+            x1, y1,
         ]
-        return canvas.create_polygon(points, smooth=True, **kwargs)
+        canvas.create_polygon(
+            points,
+            smooth=True,
+            fill=COLOR_BG_SURFACE,
+            outline=COLOR_OUTLINE,
+            width=1.5,
+            tags="card_bg"
+        )
 
-    def _build_material_ui(self):
-        # Master Canvas for rounded background clipping
+    def _build_ui(self):
+        # 1. Main Canvas (handles rounded background + transparency mask)
         self.canvas = tk.Canvas(
             self.root,
             width=WIDGET_WIDTH,
             height=WIDGET_HEIGHT,
-            bg=KEY_TRANSPARENT,
-            highlightthickness=0
+            bg=COLOR_TRANSPARENT_KEY,
+            highlightthickness=0,
+            bd=0
         )
         self.canvas.pack(fill="both", expand=True)
 
-        # Draw outer subtle border and card body
-        self._draw_rounded_card(
-            self.canvas,
-            1, 1, WIDGET_WIDTH - 1, WIDGET_HEIGHT - 1,
-            radius=CORNER_RADIUS,
-            fill=M3_SURFACE_BG,
-            outline=M3_OUTLINE,
-            width=1.5
-        )
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, radius=24)
 
-        # Inner Content Frame embedded in Canvas
-        self.card_container = tk.Frame(self.canvas, bg=M3_SURFACE_BG)
-        self.canvas_window = self.canvas.create_window(
+        # 2. Inner Container inside the rounded card
+        self.card_frame = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
+        self.canvas.create_window(
             (WIDGET_WIDTH // 2, WIDGET_HEIGHT // 2),
-            window=self.card_container,
-            width=WIDGET_WIDTH - 8,
-            height=WIDGET_HEIGHT - 8
+            window=self.card_frame,
+            width=WIDGET_WIDTH - 16,
+            height=WIDGET_HEIGHT - 16
         )
 
-        # 1. Android M3 App Bar (Top Control & Drag Strip)
-        self.top_bar = tk.Frame(self.card_container, bg=M3_SURFACE_BG, height=36)
-        self.top_bar.pack(fill="x", side="top", padx=6, pady=(4, 2))
-        self.top_bar.pack_propagate(False)
+        # 3. Top Header Bar (Android Pill Handle & Controls)
+        self.header_frame = tk.Frame(self.card_frame, bg=COLOR_BG_SURFACE, height=36)
+        self.header_frame.pack(fill="x", side="top", pady=(2, 4))
+        self.header_frame.pack_propagate(False)
 
-        # Pill-shaped Gemini Brand Chip
-        self.brand_chip = tk.Frame(self.top_bar, bg=M3_CHIP_BG, padx=8, pady=2)
-        self.brand_chip.pack(side="left", padx=(4, 6))
+        # App Brand
+        self.brand_frame = tk.Frame(self.header_frame, bg=COLOR_BG_SURFACE)
+        self.brand_frame.pack(side="left")
 
         self.logo_label = tk.Label(
-            self.brand_chip,
-            text="✨",
-            bg=M3_CHIP_BG,
-            fg=M3_PRIMARY,
-            font=("Segoe UI Emoji", 9)
+            self.brand_frame,
+            text="✦",
+            bg=COLOR_BG_SURFACE,
+            fg=COLOR_PRIMARY,
+            font=("Segoe UI Symbol", 12, "bold")
         )
-        self.logo_label.pack(side="left")
+        self.logo_label.pack(side="left", padx=(4, 2))
 
         self.title_label = tk.Label(
-            self.brand_chip,
+            self.brand_frame,
             text="Gemini",
-            bg=M3_CHIP_BG,
-            fg=M3_PRIMARY,
-            font=("Segoe UI", 9, "bold")
+            bg=COLOR_BG_SURFACE,
+            fg=COLOR_TEXT_MAIN,
+            font=("Segoe UI", 10, "bold")
         )
-        self.title_label.pack(side="left", padx=(3, 0))
+        self.title_label.pack(side="left")
 
-        # Floating drag hint pill
-        self.drag_pill = tk.Label(
-            self.top_bar,
-            text="::: 상시 플로팅",
-            bg=M3_SURFACE_BG,
-            fg=M3_ON_SURFACE_VARIANT,
-            font=("Segoe UI", 8),
-            cursor="fleur"
+        # Android Drag Handle Pill (center indicator)
+        self.handle_canvas = tk.Canvas(
+            self.header_frame,
+            width=36,
+            height=8,
+            bg=COLOR_BG_SURFACE,
+            highlightthickness=0
         )
-        self.drag_pill.pack(side="left", padx=4)
+        self.handle_canvas.pack(side="left", expand=True)
+        # Rounded pill shape for drag handle
+        self.handle_canvas.create_oval(2, 2, 8, 6, fill=COLOR_HANDLE, outline=COLOR_HANDLE)
+        self.handle_canvas.create_rectangle(5, 2, 31, 6, fill=COLOR_HANDLE, outline=COLOR_HANDLE)
+        self.handle_canvas.create_oval(28, 2, 34, 6, fill=COLOR_HANDLE, outline=COLOR_HANDLE)
 
-        # Window Control Buttons (Material Icon Chips)
-        chip_btn_style = {
-            "bg": M3_CHIP_BG,
-            "fg": M3_ON_SURFACE,
-            "activebackground": M3_CHIP_HOVER,
-            "activeforeground": "#ffffff",
+        # Right Action Icons (Pin, Minimize/Hide to tray, Close)
+        icon_btn_style = {
+            "bg": COLOR_BG_SURFACE,
+            "fg": COLOR_TEXT_MUTED,
+            "activebackground": COLOR_BG_CARD,
+            "activeforeground": COLOR_TEXT_MAIN,
             "relief": "flat",
             "bd": 0,
-            "width": 3,
-            "font": ("Segoe UI", 9),
-            "cursor": "hand2"
+            "width": 2,
+            "cursor": "hand2",
+            "font": ("Segoe UI", 9)
         }
 
-        # Close button (Minimizes to Tray KakaoTalk-style)
-        self.btn_close = tk.Button(self.top_bar, text="✕", command=self.on_close, **chip_btn_style)
-        self.btn_close.pack(side="right", padx=(2, 4))
-        self.btn_close.bind("<Enter>", lambda e: self.btn_close.config(bg=M3_CLOSE_HOVER, fg="#ffffff"))
-        self.btn_close.bind("<Leave>", lambda e: self.btn_close.config(bg=M3_CHIP_BG, fg=M3_ON_SURFACE))
+        # Close button (Hides to Tray like KakaoTalk)
+        self.btn_close = tk.Button(
+            self.header_frame,
+            text="✕",
+            command=self.hide_to_tray,
+            **icon_btn_style
+        )
+        self.btn_close.pack(side="right", padx=(1, 2))
+        self.btn_close.bind("<Enter>", lambda e: self.btn_close.config(bg="#d93025", fg="#ffffff"))
+        self.btn_close.bind("<Leave>", lambda e: self.btn_close.config(bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED))
 
-        # Minimize to Tray button
-        self.btn_min = tk.Button(self.top_bar, text="—", command=self.hide_widget, **chip_btn_style)
-        self.btn_min.pack(side="right", padx=2)
-        self.btn_min.bind("<Enter>", lambda e: self.btn_min.config(bg=M3_CHIP_HOVER))
-        self.btn_min.bind("<Leave>", lambda e: self.btn_min.config(bg=M3_CHIP_BG))
-
-        # Pin / Always on top toggle chip
-        pin_color = M3_PRIMARY if self.always_on_top else M3_ON_SURFACE_VARIANT
+        # Always-on-Top Pin button
+        pin_color = COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED
         self.btn_pin = tk.Button(
-            self.top_bar,
+            self.header_frame,
             text="📌",
             command=self.toggle_pin,
-            bg=M3_CHIP_BG,
-            fg=pin_color,
-            activebackground=M3_CHIP_HOVER,
-            relief="flat",
-            bd=0,
-            width=3,
-            font=("Segoe UI", 9),
-            cursor="hand2"
+            **icon_btn_style
         )
-        self.btn_pin.pack(side="right", padx=2)
-        self.btn_pin.bind("<Enter>", lambda e: self.btn_pin.config(bg=M3_CHIP_HOVER))
-        self.btn_pin.bind("<Leave>", lambda e: self.btn_pin.config(bg=M3_CHIP_BG))
+        self.btn_pin.config(fg=pin_color)
+        self.btn_pin.pack(side="right", padx=1)
 
-        # 2. Main Body (Android Card Content)
-        self.body_frame = tk.Frame(self.card_container, bg=M3_SURFACE_BG)
-        self.body_frame.pack(fill="both", expand=True, padx=12, pady=(4, 8))
-
-        # Status & Toast Banner
+        # 4. Status Banner (Android Snackbar / Chip style)
         self.status_label = tk.Label(
-            self.body_frame,
-            text="질문 입력 후 Enter → Gemini에서 Ctrl+V",
-            bg=M3_SURFACE_BG,
-            fg=M3_ON_SURFACE_VARIANT,
+            self.card_frame,
+            text="질문을 작성하고 Enter를 누르세요",
+            bg=COLOR_BG_SURFACE,
+            fg=COLOR_TEXT_MUTED,
             font=("Segoe UI", 8),
             anchor="w"
         )
-        self.status_label.pack(fill="x", pady=(0, 6))
+        self.status_label.pack(fill="x", padx=4, pady=(0, 6))
 
-        # Material 3 Input Card Container
+        # 5. Input Field (Material 3 Outlined Box)
         self.input_card = tk.Frame(
-            self.body_frame,
-            bg=M3_SURFACE_VARIANT,
-            highlightbackground=M3_OUTLINE,
-            highlightcolor=M3_PRIMARY,
+            self.card_frame,
+            bg=COLOR_BG_CARD,
+            highlightbackground=COLOR_OUTLINE,
             highlightthickness=1,
             padx=8,
             pady=6
         )
-        self.input_card.pack(fill="both", expand=True)
+        self.input_card.pack(fill="both", expand=True, padx=2)
 
-        # 2-line Prompt Input Box
         self.text_input = tk.Text(
             self.input_card,
-            bg=M3_SURFACE_VARIANT,
-            fg=M3_ON_SURFACE,
-            insertbackground=M3_PRIMARY,
+            bg=COLOR_BG_CARD,
+            fg=COLOR_TEXT_MAIN,
+            insertbackground=COLOR_PRIMARY,
             font=("Segoe UI", 10),
-            height=2,
+            height=3,
             wrap="word",
             relief="flat",
             bd=0
         )
         self.text_input.pack(fill="both", expand=True)
         self.text_input.insert("1.0", self.placeholder_text)
-        self.text_input.config(fg=M3_ON_SURFACE_VARIANT)
+        self.text_input.config(fg=COLOR_TEXT_MUTED)
 
-        # 3. Bottom Action Bar (Material Capsule Actions)
-        self.bottom_bar = tk.Frame(self.card_container, bg=M3_SURFACE_BG)
-        self.bottom_bar.pack(fill="x", side="bottom", padx=12, pady=(0, 8))
+        # 6. Bottom Controls Bar
+        self.bottom_bar = tk.Frame(self.card_frame, bg=COLOR_BG_SURFACE)
+        self.bottom_bar.pack(fill="x", side="bottom", pady=(8, 2), padx=2)
 
         self.guide_label = tk.Label(
             self.bottom_bar,
-            text="Enter: 전송 | Shift+Enter: 줄바꿈 | Esc: 숨김",
-            bg=M3_SURFACE_BG,
-            fg=M3_ON_SURFACE_VARIANT,
+            text="Enter 전송 | Shift+Enter 줄바꿈 | Esc 숨김",
+            bg=COLOR_BG_SURFACE,
+            fg=COLOR_TEXT_MUTED,
             font=("Segoe UI", 7)
         )
-        self.guide_label.pack(side="left")
+        self.guide_label.pack(side="left", padx=2)
 
-        # Android Pill Send Button
+        # Material 3 Pill Button for Send
         self.btn_send = tk.Button(
             self.bottom_bar,
-            text="전송 ↵",
+            text="전송 ✦",
             command=self.submit_prompt,
-            bg=M3_PRIMARY,
-            fg=M3_ON_PRIMARY,
-            activebackground="#c2e7ff",
-            activeforeground=M3_ON_PRIMARY,
+            bg=COLOR_PRIMARY,
+            fg=COLOR_ON_PRIMARY,
+            activebackground=COLOR_PRIMARY_HOVER,
+            activeforeground=COLOR_ON_PRIMARY,
             relief="flat",
             bd=0,
             font=("Segoe UI", 9, "bold"),
-            padx=14,
-            pady=4,
+            padx=12,
+            pady=3,
             cursor="hand2"
         )
         self.btn_send.pack(side="right")
-        self.btn_send.bind("<Enter>", lambda e: self.btn_send.config(bg="#c2e7ff"))
-        self.btn_send.bind("<Leave>", lambda e: self.btn_send.config(bg=M3_PRIMARY))
+
+        # 7. Context Menu for Quick Settings
+        self._build_context_menu()
+
+    def _build_context_menu(self):
+        """Creates right-click settings context menu."""
+        self.context_menu = tk.Menu(self.root, tearoff=0, bg="#282a2c", fg="#e3e3e3", activebackground="#3c4043")
+        self.context_menu.add_command(label="📌 항상 위에 고정 토글", command=self.toggle_pin)
+        self.context_menu.add_command(label="📍 기본 위치로 리셋", command=self.reset_position)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="_ 트레이로 숨기기 (카톡 스타일)", command=self.hide_to_tray)
+        self.context_menu.add_command(label="✕ 완전 종료", command=self.quit_app)
 
     def _bind_events(self):
-        # Dragging events across top bar and canvas
-        drag_targets = (self.top_bar, self.brand_chip, self.logo_label, self.title_label, self.drag_pill, self.canvas)
-        for target in drag_targets:
-            target.bind("<Button-1>", self._start_drag)
-            target.bind("<B1-Motion>", self._do_drag)
-            target.bind("<ButtonRelease-1>", self._end_drag)
+        # Window Dragging on Header, Logo, Title, Handle Canvas
+        draggable_widgets = (
+            self.header_frame,
+            self.brand_frame,
+            self.logo_label,
+            self.title_label,
+            self.handle_canvas,
+            self.card_frame,
+            self.canvas
+        )
+        for w in draggable_widgets:
+            w.bind("<Button-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._do_drag)
+            w.bind("<ButtonRelease-1>", self._end_drag)
+            w.bind("<Button-3>", self._show_context_menu)
 
         # Placeholder focus events
         self.text_input.bind("<FocusIn>", self._on_focus_in)
         self.text_input.bind("<FocusOut>", self._on_focus_out)
 
-        # Keyboard shortcuts
+        # Enter vs Shift+Enter
         self.text_input.bind("<Return>", self._on_enter_pressed)
         self.text_input.bind("<Shift-Return>", self._on_shift_enter_pressed)
-        self.root.bind("<Escape>", lambda e: self.hide_widget())
+
+        # Escape key to hide to tray (KakaoTalk style)
+        self.root.bind("<Escape>", lambda e: self.hide_to_tray())
+
+        # Save position when moved
+        self.root.bind("<Configure>", lambda e: None)
+
+    def _show_context_menu(self, event):
+        try:
+            self.context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.context_menu.grab_release()
 
     def _start_drag(self, event):
         self.offset_x = event.x_root - self.root.winfo_x()
@@ -420,23 +434,22 @@ class GeminiWidget:
         self.root.geometry(f"+{new_x}+{new_y}")
 
     def _end_drag(self, event):
-        # Save position when user finishes dragging
         self.save_settings()
 
     def _on_focus_in(self, event):
         content = self.text_input.get("1.0", "end-1c")
         if content == self.placeholder_text:
             self.text_input.delete("1.0", "end")
-            self.text_input.config(fg=M3_ON_SURFACE)
-        self.input_card.config(highlightbackground=M3_PRIMARY)
+            self.text_input.config(fg=COLOR_TEXT_MAIN)
+        self.input_card.config(highlightbackground=COLOR_PRIMARY)
 
     def _on_focus_out(self, event):
         content = self.text_input.get("1.0", "end-1c").strip()
         if not content:
             self.text_input.delete("1.0", "end")
             self.text_input.insert("1.0", self.placeholder_text)
-            self.text_input.config(fg=M3_ON_SURFACE_VARIANT)
-        self.input_card.config(highlightbackground=M3_OUTLINE)
+            self.text_input.config(fg=COLOR_TEXT_MUTED)
+        self.input_card.config(highlightbackground=COLOR_OUTLINE)
 
     def _on_enter_pressed(self, event):
         self.submit_prompt()
@@ -459,7 +472,7 @@ class GeminiWidget:
     def submit_prompt(self):
         content = self.text_input.get("1.0", "end-1c").strip()
         if not content or content == self.placeholder_text:
-            self.flash_status("⚠️ 질문 내용을 먼저 입력해주세요", fg=M3_WARNING)
+            self.flash_status("⚠️ 질문을 먼저 입력해주세요", fg=COLOR_WARNING)
             return
 
         # 1. Copy prompt to clipboard
@@ -469,111 +482,104 @@ class GeminiWidget:
         self.open_gemini_browser()
 
         # 3. Visual feedback
-        self.flash_status("📋 복사 완료! Gemini에서 Ctrl+V로 붙여넣으세요", fg=M3_SUCCESS, duration=3000)
+        self.flash_status("✦ 클립보드 복사 완료! 웹에서 Ctrl+V 하세요", fg=COLOR_SUCCESS, duration=3000)
 
         # 4. Clear input
         self.text_input.delete("1.0", "end")
         self.text_input.insert("1.0", self.placeholder_text)
-        self.text_input.config(fg=M3_ON_SURFACE_VARIANT)
+        self.text_input.config(fg=COLOR_TEXT_MUTED)
         self.root.focus_set()
 
-    def flash_status(self, message: str, fg=M3_SUCCESS, duration=2500):
+    def flash_status(self, message: str, fg=COLOR_SUCCESS, duration=2500):
         if self.status_reset_timer:
             self.root.after_cancel(self.status_reset_timer)
         self.status_label.config(text=message, fg=fg)
         self.status_reset_timer = self.root.after(duration, self._reset_status)
 
     def _reset_status(self):
-        self.status_label.config(text="질문 입력 후 Enter → Gemini에서 Ctrl+V", fg=M3_ON_SURFACE_VARIANT)
+        self.status_label.config(text="질문을 작성하고 Enter를 누르세요", fg=COLOR_TEXT_MUTED)
         self.status_reset_timer = None
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
         self.root.attributes("-topmost", self.always_on_top)
-        pin_color = M3_PRIMARY if self.always_on_top else M3_ON_SURFACE_VARIANT
+        pin_color = COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED
         self.btn_pin.config(fg=pin_color)
-        state_str = "화면 상단 고정됨 (Always-on-top)" if self.always_on_top else "고정 해제됨"
-        self.flash_status(f"📌 {state_str}", fg=M3_PRIMARY, duration=1500)
+        state_str = "항상 위 고정 켜짐" if self.always_on_top else "항상 위 고정 꺼짐"
+        self.flash_status(f"📌 {state_str}", fg=COLOR_PRIMARY, duration=1500)
         self.save_settings()
 
-    # --- KakaoTalk-style Background & System Tray Operations ---
+    def reset_position(self):
+        """Resets widget position to default bottom-right."""
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        pos_x = screen_w - WIDGET_WIDTH - 50
+        pos_y = screen_h - WIDGET_HEIGHT - 90
+        self.root.geometry(f"+{pos_x}+{pos_y}")
+        self.save_settings()
+        self.flash_status("📍 위치가 기본값으로 복원되었습니다", fg=COLOR_PRIMARY, duration=1500)
 
-    def _setup_system_tray(self):
+    # -------------------------------------------------------------
+    # System Tray & Background Residency (KakaoTalk Style)
+    # -------------------------------------------------------------
+    def _setup_tray(self):
+        """Initializes system tray icon in a background daemon thread."""
         if not HAS_PYSTRAY:
             return
 
-        menu = pystray.Menu(
-            pystray.MenuItem("✨ Gemini 위젯 열기 / 숨기기", self.toggle_show_hide, default=True),
-            pystray.MenuItem("📌 항상 위에 고정", self._tray_toggle_pin, checked=lambda item: self.always_on_top),
-            pystray.MenuItem("📍 화면 중앙으로 위치 초기화", self.reset_position),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("❌ 완전 종료", self.exit_app)
-        )
+        def run_tray():
+            tray_img = create_tray_icon_image()
+            menu = pystray.Menu(
+                pystray.MenuItem("✨ Gemini 위젯 열기", self.show_from_tray, default=True),
+                pystray.MenuItem("📌 항상 위에 고정", self._tray_toggle_pin, checked=lambda item: self.always_on_top),
+                pystray.MenuItem("📍 기본 위치로 리셋", lambda: self.root.after(0, self.reset_position)),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("✕ 완전 종료", self._tray_quit)
+            )
+            self.tray_icon = pystray.Icon("gemini_widget", tray_img, "Gemini Quick Widget", menu)
+            self.tray_icon.run()
 
-        icon_image = create_tray_icon_image()
-        self.tray_icon = pystray.Icon("GeminiWidget", icon_image, "Gemini Floating Widget", menu)
-        self.tray_thread = threading.Thread(target=self.tray_icon.run, daemon=True)
-        self.tray_thread.start()
+        tray_thread = threading.Thread(target=run_tray, daemon=True)
+        tray_thread.start()
 
     def _tray_toggle_pin(self, icon, item):
         self.root.after(0, self.toggle_pin)
 
-    def show_widget(self):
-        """Restores widget onto the screen."""
-        self._is_hidden = False
-        self.root.after(0, self._restore_ui)
+    def _tray_quit(self, icon, item):
+        self.root.after(0, self.quit_app)
 
-    def _restore_ui(self):
+    def hide_to_tray(self):
+        """Minimizes window to background tray without killing process."""
+        self.save_settings()
+        self.root.withdraw()
+
+    def show_from_tray(self, icon=None, item=None):
+        """Restores window from background tray."""
+        self.root.after(0, self._restore_window)
+
+    def _restore_window(self):
         self.root.deiconify()
         self.root.attributes("-topmost", self.always_on_top)
         self.root.lift()
         self.root.focus_force()
+        self.text_input.focus_set()
 
-    def hide_widget(self):
-        """Hides widget to system tray (KakaoTalk style low-resource idle)."""
-        self._is_hidden = True
-        self.root.withdraw()
-        if self.tray_icon:
-            self.tray_icon.title = "Gemini Widget (백그라운드 실행 중 - 클릭하여 열기)"
-
-    def toggle_show_hide(self, icon=None, item=None):
-        if self._is_hidden:
-            self.show_widget()
-        else:
-            self.root.after(0, self.hide_widget)
-
-    def reset_position(self, icon=None, item=None):
-        def _do_reset():
-            sw = self.root.winfo_screenwidth()
-            sh = self.root.winfo_screenheight()
-            nx = (sw - WIDGET_WIDTH) // 2
-            ny = (sh - WIDGET_HEIGHT) // 2
-            self.root.geometry(f"+{nx}+{ny}")
-            self.show_widget()
-            self.save_settings()
-        self.root.after(0, _do_reset)
-
-    def on_close(self):
-        """
-        Close action: hides to tray like KakaoTalk so it remains instantly accessible.
-        If user explicitly wants to quit, they can right-click tray icon -> 완전 종료.
-        """
-        self.hide_widget()
-
-    def exit_app(self, icon=None, item=None):
-        """Completely terminates application."""
+    def quit_app(self):
+        """Completely terminates the application."""
         self.save_settings()
         if self.tray_icon:
             try:
                 self.tray_icon.stop()
             except Exception:
                 pass
-        self.root.after(0, self.root.destroy)
+        self.root.destroy()
+        sys.exit(0)
 
 
 def main():
     root = tk.Tk()
     app = GeminiWidget(root)
+    root.protocol("WM_DELETE_WINDOW", app.hide_to_tray)
     root.mainloop()
 
 

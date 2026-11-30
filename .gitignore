@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 .jules_state.md
+settings.json
