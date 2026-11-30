@@ -336,10 +336,20 @@ class PhotoWidget:
 
 
 def main():
-    ensure_single_instance()
-    root = tk.Tk()
-    PhotoWidget(root)
-    root.mainloop()
+    try:
+        ensure_single_instance()
+        root = tk.Tk()
+        PhotoWidget(root)
+        root.mainloop()
+    except Exception as e:
+        import traceback
+        from tkinter import messagebox
+        err_msg = traceback.format_exc()
+        logger.error(f"PhotoWidget startup crash: {err_msg}")
+        try:
+            messagebox.showerror("Photo Widget 오류", f"실행 중 오류가 발생했습니다:\n{e}\n\n로그: gemini_widget.log")
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
