@@ -52,11 +52,18 @@ class GooglePhotosPickerClient:
     def is_configured(self) -> bool:
         return HAS_GOOGLE_AUTH and os.path.exists(CREDENTIALS_FILE)
 
-    def authenticate(self) -> bool:
+    def authenticate(self, force_select_account: bool = False) -> bool:
         """Runs OAuth 2.0 flow or refreshes existing token."""
         if not self.is_configured():
             logger.warn("credentials.json not found for Google Photos OAuth")
             return False
+
+        if force_select_account and os.path.exists(TOKEN_FILE):
+            try:
+                os.remove(TOKEN_FILE)
+            except Exception:
+                pass
+            self.creds = None
 
         if os.path.exists(TOKEN_FILE):
             try:
@@ -73,7 +80,7 @@ class GooglePhotosPickerClient:
 
             if not self.creds:
                 flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
-                self.creds = flow.run_local_server(port=0)
+                self.creds = flow.run_local_server(port=0, prompt="select_account")
 
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
                 f.write(self.creds.to_json())

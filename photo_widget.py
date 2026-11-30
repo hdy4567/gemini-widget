@@ -232,8 +232,10 @@ class PhotoWidget:
         self.root.bind("<Enter>", self._on_hover_enter)
         self.root.bind("<Leave>", self._on_hover_leave)
 
-        # Right-click interval menu
+        # Right-click interval & account menu
         self.menu = tk.Menu(self.root, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        self.menu.add_command(label="👤 Google 계정 전환/선택", command=lambda: self.start_google_photos_picker(force_select=True))
+        self.menu.add_separator()
         for sec, label in [(5, "5초"), (10, "10초"), (30, "30초"), (60, "1분"), (300, "5분")]:
             self.menu.add_command(label=f"⏱ 전환 간격: {label}", command=lambda s=sec: self.set_interval(s))
         self.menu.add_separator()
@@ -360,13 +362,15 @@ class PhotoWidget:
             else:
                 self.img_label.config(image="", text="선택한 폴더에 이미지가 없습니다")
 
-    def start_google_photos_picker(self):
+    def start_google_photos_picker(self, force_select: bool = False):
         if not self.picker_client.is_configured():
             self.status_lbl.config(text="credentials.json 필요")
             return
         self.status_lbl.config(text="구글 포토 연결 중...")
 
         def run():
+            if force_select:
+                self.picker_client.authenticate(force_select_account=True)
             paths = self.picker_client.pick_and_download_photos(
                 status_cb=lambda m: self.root.after(0, lambda: self.status_lbl.config(text=m[:22]))
             )
