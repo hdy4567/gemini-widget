@@ -521,12 +521,29 @@ class GeminiWidget:
 
             threading.Thread(target=run_api, daemon=True).start()
         else:
-            # Fallback when API key is not configured: Copy to clipboard and open Gemini web
-            logger.info("API Key not set. Fallback to clipboard copy + browser.")
+            # Fallback when API key is not configured: Copy to clipboard and run UIA observer
+            logger.info("API Key not set. Running UIA observer dispatch.")
             self.copy_to_clipboard(content)
-            self.open_gemini_browser()
-            self.flash_status("🔑 API 키 등록 시 위젯 내 즉시 답변 (🔑 버튼)", fg=COLOR_PRIMARY, duration=4000)
-            self.root.after(1000, self.open_api_key_dialog)
+
+            def threadsafe_status_update(msg: str, color: str):
+                try:
+                    self.root.after(0, lambda: self.flash_status(msg, fg=color, duration=3500))
+                except Exception:
+                    pass
+
+            exclude_hwnds = [self.root.winfo_id()]
+            try:
+                parent_hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+                if parent_hwnd:
+                    exclude_hwnds.append(parent_hwnd)
+            except Exception:
+                pass
+
+            threading.Thread(
+                target=observer.dispatch_with_observation,
+                args=(content, GEMINI_URL, threadsafe_status_update, 1, exclude_hwnds),
+                daemon=True
+            ).start()
 
     def show_response_card(self, prompt: str, response_text: str):
         """Displays genuine Gemini API response in a clean, scrollable card next to the widget."""

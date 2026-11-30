@@ -8,13 +8,14 @@ import observer
 
 
 class TestGeminiObserver(unittest.TestCase):
+    @patch("observer.find_and_focus_gemini_input", return_value=True)
     @patch("observer.focus_web_content_area")
     @patch("observer.find_gemini_or_browser_window")
     @patch("observer.force_foreground_window")
     @patch("observer.simulate_paste_and_enter")
     @patch("observer.observe_return")
     def test_dispatch_success_first_attempt(
-        self, mock_observe_return, mock_paste, mock_force_fg, mock_find_win, mock_focus
+        self, mock_observe_return, mock_paste, mock_force_fg, mock_find_win, mock_focus, mock_uia
     ):
         """Tests successful observation, injection, and return check on first attempt."""
         mock_find_win.return_value = (12345, "Google Gemini - Microsoft Edge")
@@ -38,6 +39,7 @@ class TestGeminiObserver(unittest.TestCase):
         mock_observe_return.assert_called_once_with(12345, "Google Gemini - Microsoft Edge", poll_seconds=2.0)
         self.assertTrue(any("완료" in s[0] for s in status_updates))
 
+    @patch("observer.find_and_focus_gemini_input", return_value=False)
     @patch("observer.focus_web_content_area")
     @patch("webbrowser.open_new_tab")
     @patch("observer.find_gemini_or_browser_window")
@@ -45,7 +47,7 @@ class TestGeminiObserver(unittest.TestCase):
     @patch("observer.simulate_paste_and_enter")
     @patch("observer.observe_return")
     def test_dispatch_retry_on_unfulfilled(
-        self, mock_observe_return, mock_paste, mock_force_fg, mock_find_win, mock_browser_open, mock_focus
+        self, mock_observe_return, mock_paste, mock_force_fg, mock_find_win, mock_browser_open, mock_focus, mock_uia
     ):
         """Tests that when return observation fails, it refers to URL and retries."""
         # Attempt 1: window found, but observe_return returns False

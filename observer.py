@@ -12,6 +12,12 @@ import webbrowser
 from typing import Optional, Tuple, Callable, List
 import logger
 
+try:
+    import uiautomation as auto
+    HAS_UIA = True
+except ImportError:
+    HAS_UIA = False
+
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 
@@ -72,7 +78,7 @@ def find_gemini_or_browser_window(exclude_hwnds: Optional[List[int]] = None) -> 
     browser_match = None
 
     # Blacklist substrings that should never be matched
-    blacklist = ["antigravity", "visual studio", "gemini widget", "code", "readme", "powershell", "cmd.exe"]
+    blacklist = ["antigravity", "visual studio", "gemini widget", "gemini-widget", "code", "readme", "powershell", "cmd.exe"]
 
     def enum_cb(hwnd, _):
         nonlocal gemini_match, browser_match
@@ -137,6 +143,45 @@ def force_foreground_window(hwnd: int) -> bool:
     except Exception as e:
         logger.error(f"force_foreground_window error: {e}")
         return False
+
+
+def find_and_focus_gemini_input(hwnd: int, timeout: float = 4.0) -> bool:
+    """
+    Waits for the Gemini SPA page to load and locates the actual prompt input box
+    inside the browser DocumentControl via Windows UI Automation.
+    Directly focuses it so keystrokes never land in the address bar.
+    """
+    if not HAS_UIA or not hwnd:
+        return False
+
+    try:
+        with auto.UIAutomationInitializerInThread():
+            win = auto.ControlFromHandle(hwnd)
+            if not win:
+                return False
+
+            start_time = time.time()
+            keywords = ("gemini", "프롬프트", "입력", "ask", "prompt", "메시지")
+
+            while time.time() - start_time < timeout:
+                doc = win.DocumentControl(searchDepth=8)
+                if doc.Exists(0.2):
+                    # Search for EditControl inside the web document
+                    for depth in (4, 8):
+                        edit = doc.EditControl(searchDepth=depth)
+                        if edit.Exists(0.2):
+                            name_lower = (edit.Name or "").lower()
+                            if any(k in name_lower for k in keywords) or edit.IsKeyboardFocusable:
+                                edit.SetFocus()
+                                time.sleep(0.1)
+                                logger.info(f"UIA focused Gemini input box: Name={edit.Name!r}")
+                                return True
+                time.sleep(0.3)
+    except Exception as e:
+        logger.debug(f"UIA input search fallback: {e}")
+
+    logger.warn("UIA could not locate Gemini input box within timeout; using fallback focus")
+    return False
 
 
 def focus_web_content_area(hwnd: int):
@@ -257,8 +302,10 @@ def dispatch_with_observation(
             force_foreground_window(hwnd)
             time.sleep(0.35)
 
-            # Focus the web content area to ensure keystrokes go to the document, not the address bar
-            focus_web_content_area(hwnd)
+            # Wait for SPA load & focus the actual Gemini input box via UIA (fallback to web area click)
+            log("⏳ [2/3] 페이지 로딩 대기 및 입력창 포커싱 중...", "#fdd663")
+            if not find_and_focus_gemini_input(hwnd, timeout=4.0):
+                focus_web_content_area(hwnd)
             time.sleep(0.15)
 
             # Send Input & Enter

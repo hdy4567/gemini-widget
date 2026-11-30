@@ -53,10 +53,10 @@ class TestGeminiWidget(unittest.TestCase):
 
         mock_thread.assert_called_once()
 
-    @patch.object(widget.GeminiWidget, "open_gemini_browser")
+    @patch("threading.Thread")
     @patch.object(widget.GeminiWidget, "copy_to_clipboard")
-    def test_submit_prompt_without_api_key_fallback(self, mock_copy, mock_browser):
-        """When API key is missing, should copy prompt and open browser fallback."""
+    def test_submit_prompt_without_api_key_fallback(self, mock_copy, mock_thread):
+        """When API key is missing, should copy prompt and start observer thread."""
         self.app.api_client.api_key = ""
         test_text = "오늘 날씨 어때?"
         self.app.text_input.delete("1.0", "end")
@@ -65,7 +65,7 @@ class TestGeminiWidget(unittest.TestCase):
         self.app.submit_prompt()
 
         mock_copy.assert_called_once_with(test_text)
-        mock_browser.assert_called_once()
+        mock_thread.assert_called_once()
 
     def test_toggle_pin(self):
         """Pin toggle should flip always_on_top flag and update settings."""
