@@ -35,21 +35,21 @@ class TestGeminiWidget(unittest.TestCase):
         self.assertEqual(widget.WIDGET_HEIGHT, 240)
         self.assertAlmostEqual(widget.WIDGET_WIDTH / widget.WIDGET_HEIGHT, 4.0 / 3.0, places=2)
 
-    @patch("observer.dispatch_with_observation")
-    def test_submit_prompt_empty(self, mock_dispatch):
-        """Empty or placeholder submission should NOT start dispatch."""
+    @patch("widget.webbrowser.open_new_tab")
+    def test_submit_prompt_empty(self, mock_web_open):
+        """Empty or placeholder submission should NOT open browser."""
         self.app.text_input.delete("1.0", "end")
         self.app.submit_prompt()
-        mock_dispatch.assert_not_called()
+        mock_web_open.assert_not_called()
 
         self.app.text_input.insert("1.0", self.app.placeholder_text)
         self.app.submit_prompt()
-        mock_dispatch.assert_not_called()
+        mock_web_open.assert_not_called()
 
-    @patch("threading.Thread")
+    @patch("widget.webbrowser.open_new_tab")
     @patch.object(widget.GeminiWidget, "copy_to_clipboard")
-    def test_submit_prompt_valid(self, mock_copy, mock_thread):
-        """Valid prompt should copy to clipboard and start observer thread."""
+    def test_submit_prompt_valid(self, mock_copy, mock_web_open):
+        """Valid prompt should copy to clipboard and open Gemini URL."""
         test_text = "오늘 날씨 어때?"
         self.app.text_input.delete("1.0", "end")
         self.app.text_input.insert("1.0", test_text)
@@ -57,7 +57,7 @@ class TestGeminiWidget(unittest.TestCase):
         self.app.submit_prompt()
 
         mock_copy.assert_called_once_with(test_text)
-        mock_thread.assert_called_once()
+        mock_web_open.assert_called_once_with("https://gemini.google.com/app")
 
     def test_toggle_pin(self):
         """Pin toggle should flip always_on_top flag and update settings."""
