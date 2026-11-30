@@ -35,8 +35,10 @@ COLOR_TEXT_MUTED = "#94a3b8"
 USE_WIKIPEDIA_GEOSEARCH = True
 USE_EARTHVIEW_CURATED = False
 
-# Curated iconic Google Earth locations (name, lat, lon, zoom)
-EARTH_LOCATIONS = [
+CURATED_PROBABILITY = 0.20  # 20% Curated (UNESCO + Iconic), 80% Random Wikipedia GeoSearch
+
+# Unified curated list: Iconic Earth locations + UNESCO World Heritage sites
+CURATED_EARTH_LOCATIONS = [
     ("Seoul, South Korea", 37.5665, 126.9780, 12),
     ("Grand Canyon, USA", 36.1069, -112.1129, 12),
     ("Venice, Italy", 45.4408, 12.3155, 13),
@@ -47,6 +49,13 @@ EARTH_LOCATIONS = [
     ("Dubai Palm Jumeirah, UAE", 25.1124, 55.1390, 13),
     ("Santorini, Greece", 36.3932, 25.4615, 13),
     ("Malé Atoll, Maldives", 4.1755, 73.5093, 12),
+    # UNESCO World Heritage Sites
+    ("Machu Picchu, Peru (UNESCO)", -13.1631, -72.5450, 13),
+    ("Angkor Wat, Cambodia (UNESCO)", 13.4125, 103.8670, 13),
+    ("Giza Pyramids, Egypt (UNESCO)", 29.9792, 31.1342, 13),
+    ("Petra, Jordan (UNESCO)", 30.3285, 35.4444, 13),
+    ("Ha Long Bay, Vietnam (UNESCO)", 20.9101, 107.1839, 12),
+    ("Yellowstone, USA (UNESCO)", 44.4280, -110.5885, 11),
 ]
 
 
@@ -86,8 +95,8 @@ def find_wikipedia_landmark(lat: float, lon: float):
 
 
 def pick_earthview_curated():
-    """Returns a curated Earth View / UNESCO-style location (disabled when USE_EARTHVIEW_CURATED=False)."""
-    return random.choice(EARTH_LOCATIONS)
+    """Returns a curated Earth View / UNESCO location from the unified list."""
+    return random.choice(CURATED_EARTH_LOCATIONS)
 
 
 def reverse_geocode(lat: float, lon: float) -> str:
@@ -323,8 +332,8 @@ class EarthWidget:
         webbrowser.open_new_tab(f"https://earth.google.com/web/@{lat},{lon},15000a,35y,0h,0t,0r")
 
     def next_location(self):
-        # 10:1 ratio -> ~1/11 chance of curated EARTH_LOCATIONS, ~10/11 chance of dynamic random land
-        if USE_EARTHVIEW_CURATED or random.random() < (1.0 / 11.0):
+        # 20% Curated (UNESCO + Iconic), 80% Random Wikipedia GeoSearch
+        if USE_EARTHVIEW_CURATED or random.random() < CURATED_PROBABILITY:
             name, lat, lon, zoom = pick_earthview_curated()
             is_random = False
         else:
