@@ -181,54 +181,52 @@ class PhotoWidget:
 
         # Full-bleed Photo Display Area (fills entire card)
         self.img_label = tk.Label(
-            self.card, text="☁️ 버튼을 눌러 Google Photos 사진을 선택하세요",
-            bg=COLOR_BG_CARD, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 9),
-            wraplength=260
+            self.card, text="☁️\n\nGoogle Photos 사진을 선택하세요",
+            bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 10),
+            wraplength=240, justify="center"
         )
         self.img_label.place(x=0, y=0, relwidth=1, relheight=1)
 
-        # Hover Overlay Header (solid surface so text/icons have zero anti-alias fringe)
-        self.header = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
-
-        self.title_lbl = tk.Label(
-            self.header, text="Photos", bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MAIN,
-            font=("Segoe UI", 9, "bold")
-        )
-        self.title_lbl.pack(side="left", padx=8)
+        # Compact Floating Top-Right Action Pill (no clunky full-width bar)
+        PILL_BG = "#141820"
+        PILL_HOVER = "#252c3a"
+        self.header = tk.Frame(self.card, bg=PILL_BG, highlightbackground="#2d3545", highlightthickness=1)
 
         btn_cfg = {
-            "bg": COLOR_BG_SURFACE, "fg": COLOR_TEXT_MAIN,
-            "activebackground": COLOR_BG_CARD, "activeforeground": COLOR_TEXT_MAIN,
+            "bg": PILL_BG, "fg": "#d8dee9",
+            "activebackground": PILL_HOVER, "activeforeground": "#ffffff",
             "relief": "flat", "bd": 0, "width": 2, "cursor": "hand2", "font": ("Segoe UI", 9)
         }
-        tk.Button(self.header, text="✕", command=self.hide_to_tray, **btn_cfg).pack(side="right", padx=(0, 4))
-        tk.Button(self.header, text="—", command=self.hide_to_tray, **btn_cfg).pack(side="right")
+        tk.Button(self.header, text="✕", command=self.hide_to_tray, **btn_cfg).pack(side="right", padx=(0, 3), pady=2)
+        tk.Button(self.header, text="—", command=self.hide_to_tray, **btn_cfg).pack(side="right", pady=2)
         self.btn_pin = tk.Button(self.header, text="📌", command=self.toggle_pin, **btn_cfg)
-        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
-        self.btn_pin.pack(side="right")
-        tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right")
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else "#8892a4")
+        self.btn_pin.pack(side="right", pady=2)
+        tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right", pady=2)
         self.btn_design = tk.Button(self.header, text="🎨", command=self.show_design_menu, **btn_cfg)
-        self.btn_design.pack(side="right")
+        self.btn_design.pack(side="right", pady=2)
         self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
-        self.btn_desktop_pin.pack(side="right")
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else "#8892a4")
+        self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
 
-        # Hover Overlay Bottom Controls
-        self.bottom = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
+        # Compact Floating Bottom Playback Pill
+        self.bottom = tk.Frame(self.card, bg=PILL_BG, highlightbackground="#2d3545", highlightthickness=1)
 
         self.status_lbl = tk.Label(
-            self.bottom, text=f"{self.interval_sec}초 간격",
-            bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 7)
+            self.bottom, text=f"{self.interval_sec}s",
+            bg=PILL_BG, fg="#9aa5b1", font=("Segoe UI", 8)
         )
-        self.status_lbl.pack(side="left", padx=8)
+        self.status_lbl.pack(side="left", padx=(8, 4), pady=2)
 
         ctrl_cfg = {
-            "bg": COLOR_BG_CARD, "fg": COLOR_TEXT_MAIN, "relief": "flat",
-            "bd": 0, "font": ("Segoe UI", 8), "padx": 6, "cursor": "hand2"
+            "bg": PILL_BG, "fg": "#eceff4", "activebackground": PILL_HOVER,
+            "activeforeground": "#ffffff", "relief": "flat",
+            "bd": 0, "font": ("Segoe UI", 8), "padx": 5, "cursor": "hand2"
         }
-        tk.Button(self.bottom, text="▶", command=self.next_photo, **ctrl_cfg).pack(side="right", padx=(1, 4))
+        tk.Button(self.bottom, text="▶", command=self.next_photo, **ctrl_cfg).pack(side="right", padx=(0, 4), pady=2)
         self.btn_pause = tk.Button(self.bottom, text="⏸", command=self.toggle_pause, **ctrl_cfg)
-        self.btn_pause.pack(side="right", padx=1)
-        tk.Button(self.bottom, text="◀", command=self.prev_photo, **ctrl_cfg).pack(side="right", padx=1)
+        self.btn_pause.pack(side="right", pady=2)
+        tk.Button(self.bottom, text="◀", command=self.prev_photo, **ctrl_cfg).pack(side="right", pady=2)
 
         # Hover show/hide bindings
         self.root.bind("<Enter>", self._on_hover_enter)
@@ -256,8 +254,8 @@ class PhotoWidget:
             self.menu.grab_release()
 
     def _on_hover_enter(self, event=None):
-        self.header.place(relx=0.5, y=8, anchor="n", relwidth=0.92, height=28)
-        self.bottom.place(relx=0.5, rely=1.0, y=-8, anchor="s", relwidth=0.92, height=26)
+        self.header.place(relx=1.0, x=-12, y=12, anchor="ne")
+        self.bottom.place(relx=0.5, rely=1.0, y=-12, anchor="s")
         self.header.lift()
         self.bottom.lift()
 
@@ -408,10 +406,15 @@ class PhotoWidget:
                 pts.append((cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)))
             draw.polygon(pts, fill=255)
         else:
-            draw.rounded_rectangle((0, 0, w, h), radius=24, fill=255)
+            draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, fill=255)
 
         bg = Image.new("RGBA", (w, h), (1, 1, 1, 255))
         bg.paste(img, (0, 0), mask)
+
+        # Subtle glass rim highlight for premium Android/iOS widget look
+        if shape == "rounded":
+            rim = ImageDraw.Draw(bg)
+            rim.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, outline=(255, 255, 255, 45), width=2)
         return bg
 
     def show_current_photo(self):
