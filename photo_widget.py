@@ -56,6 +56,7 @@ class PhotoWidget:
         self.always_on_top = self.settings.get("always_on_top", True)
         self.interval_sec = self.settings.get("interval_sec", 10)
         self.folder_path = self.settings.get("folder_path", "")
+        self.shape = self.settings.get("shape", "rounded")
         self.paused = False
         self.desktop_pinned = False
 
@@ -79,6 +80,7 @@ class PhotoWidget:
             "always_on_top": True,
             "interval_sec": 10,
             "folder_path": "",
+            "shape": "rounded",
         }
         if os.path.exists(SETTINGS_FILE):
             try:
@@ -93,6 +95,7 @@ class PhotoWidget:
             self.settings["always_on_top"] = self.always_on_top
             self.settings["interval_sec"] = self.interval_sec
             self.settings["folder_path"] = self.folder_path
+            self.settings["shape"] = self.shape
             if self.root.state() == "normal":
                 self.settings["x"] = self.root.winfo_x()
                 self.settings["y"] = self.root.winfo_y()
@@ -125,12 +128,39 @@ class PhotoWidget:
         self.root.geometry(f"+{px}+{py}")
 
     def _draw_rounded_card(self, canvas, w, h, r=36):
-        pts = [
-            r, 2, w - r, 2, w - 2, 2, w - 2, r,
-            w - 2, h - r, w - 2, h - 2, w - r, h - 2, r, h - 2,
-            2, h - 2, 2, h - r, 2, r, 2, 2,
-        ]
-        canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2)
+        canvas.delete("frame_bg")
+        shape = getattr(self, "shape", "rounded")
+        if shape == "circle":
+            canvas.create_oval(2, 2, w - 2, h - 2, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+        elif shape == "pill":
+            r_pill = min(w, h) // 2 - 4
+            pts = [
+                r_pill, 2, w - r_pill, 2, w - 2, 2, w - 2, r_pill,
+                w - 2, h - r_pill, w - 2, h - 2, w - r_pill, h - 2, r_pill, h - 2,
+                2, h - 2, 2, h - r_pill, 2, r_pill, 2, 2,
+            ]
+            canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+        elif shape == "polaroid":
+            canvas.create_rectangle(2, 2, w - 2, h - 2, fill="#f8f9fa", outline="#dee2e6", width=2, tags="frame_bg")
+        elif shape == "flower":
+            cx, cy = w // 2, h // 2
+            rx, ry = w // 2 - 8, h // 2 - 8
+            import math
+            pts = []
+            for i in range(48):
+                ang = (2 * math.pi * i) / 48
+                scallop = 1.0 + 0.06 * math.cos(8 * ang)
+                pts.extend([cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)])
+            canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+        else:
+            r = 36
+            pts = [
+                r, 2, w - r, 2, w - 2, 2, w - 2, r,
+                w - 2, h - r, w - 2, h - 2, w - r, h - 2, r, h - 2,
+                2, h - 2, 2, h - r, 2, r, 2, 2,
+            ]
+            canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+        canvas.tag_lower("frame_bg")
 
     def _build_ui(self):
         self.canvas = tk.Canvas(
@@ -167,6 +197,8 @@ class PhotoWidget:
         self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
         self.btn_pin.pack(side="right")
         tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right")
+        self.btn_design = tk.Button(self.header, text="🎨", command=self.show_design_menu, **btn_cfg)
+        self.btn_design.pack(side="right")
         self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
         self.btn_desktop_pin.pack(side="right")
 
@@ -228,6 +260,31 @@ class PhotoWidget:
         if self.desktop_pinned:
             return
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
+
+    def show_design_menu(self):
+        design_menu = tk.Menu(self.root, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        shapes = [
+            ("rounded", "⬜ 둥글둥글 라운드 (기본)"),
+            ("circle", "⚪ 원형 액자 (Circle)"),
+            ("pill", "💊 캡슐형 (Pill)"),
+            ("polaroid", "🖼 폴라로이드 액자 (Polaroid)"),
+            ("flower", "🌸 구글 포토 꽃잎 (Flower)"),
+        ]
+        for key, label in shapes:
+            mark = "✓ " if self.shape == key else "   "
+            design_menu.add_command(label=f"{mark}{label}", command=lambda s=key: self.set_shape(s))
+        try:
+            x = self.btn_design.winfo_rootx()
+            y = self.btn_design.winfo_rooty() + self.btn_design.winfo_height()
+            design_menu.tk_popup(x, y)
+        finally:
+            design_menu.grab_release()
+
+    def set_shape(self, shape: str):
+        self.shape = shape
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT)
+        self.save_settings()
+        self.status_lbl.config(text=f"디자인: {shape}")
 
     def toggle_desktop_pin(self):
         self.desktop_pinned = not self.desktop_pinned
