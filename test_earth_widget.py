@@ -26,10 +26,13 @@ class TestEarthWidget(unittest.TestCase):
         self.assertGreater(x, 0)
         self.assertGreater(y, 0)
 
+    @patch("earth_widget.requests.get", side_effect=Exception("No CDP"))
     @patch("webbrowser.open_new_tab")
-    def test_open_in_earth(self, mock_open):
-        self.app.current_index = 0
+    def test_open_in_earth(self, mock_open, mock_get):
+        import time
+        self.app.current_coords = (37.5665, 126.9780)
         self.app.open_in_earth()
+        time.sleep(0.15)
         mock_open.assert_called_once()
         self.assertIn("earth.google.com/web/@", mock_open.call_args[0][0])
 
