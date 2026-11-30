@@ -73,10 +73,8 @@ class TestGeminiObserver(unittest.TestCase):
         self.assertTrue(result)
         # Should have called paste & enter twice (initial + 1 retry)
         self.assertEqual(mock_paste.call_count, 2)
-        # Should have re-opened browser URL during retry
-        mock_browser_open.assert_called_with("https://gemini.google.com/app")
-        # Should contain retry message in status updates
-        self.assertTrue(any("재전송" in s[0] or "재시도" in s[0] for s in status_updates))
+        # Should contain retry/strategy switch message in status updates
+        self.assertTrue(any("재시도" in s[0] or "CLICK_FALLBACK" in s[0] for s in status_updates))
 
 
 if __name__ == "__main__":

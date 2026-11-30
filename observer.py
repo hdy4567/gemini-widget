@@ -184,6 +184,28 @@ def find_and_focus_gemini_input(hwnd: int, timeout: float = 4.0) -> bool:
     return False
 
 
+def get_uia_input_text(hwnd: int) -> Optional[str]:
+    """Reads current text inside the Gemini UIA input box if accessible."""
+    if not HAS_UIA or not hwnd:
+        return None
+    try:
+        with auto.UIAutomationInitializerInThread():
+            win = auto.ControlFromHandle(hwnd)
+            if not win:
+                return None
+            doc = win.DocumentControl(searchDepth=8)
+            if doc.Exists(0.2):
+                edit = doc.EditControl(searchDepth=8)
+                if edit.Exists(0.2):
+                    try:
+                        return edit.GetValuePattern().Value
+                    except Exception:
+                        return None
+    except Exception:
+        pass
+    return None
+
+
 def focus_web_content_area(hwnd: int):
     """
     Ensures keyboard focus is transferred to the web document body/input,
@@ -296,36 +318,43 @@ def dispatch_with_observation(
                 logger.info(f"Gemini window appeared after {attempt_i * 0.25:.2f}s: HWND={hwnd}")
                 break
 
-    for attempt in range(max_retries + 1):
+    strategies = ["UIA_FOCUS", "CLICK_FALLBACK", "URL_RELOAD_RETRY"]
+    for attempt in range(max(max_retries + 1, len(strategies))):
+        strategy = strategies[attempt] if attempt < len(strategies) else "URL_RELOAD_RETRY"
         if hwnd:
-            log(f"🎯 [2/3] 창 활성화 및 텍스트 자동 입력 중 (시도 {attempt + 1})...", "#fdd663")
+            log(f"🎯 [2/3] 전략({strategy}) 실행 중 (시도 {attempt + 1})...", "#fdd663")
             force_foreground_window(hwnd)
             time.sleep(0.35)
 
-            # Wait for SPA load & focus the actual Gemini input box via UIA (fallback to web area click)
-            log("⏳ [2/3] 페이지 로딩 대기 및 입력창 포커싱 중...", "#fdd663")
-            if not find_and_focus_gemini_input(hwnd, timeout=4.0):
+            if strategy == "UIA_FOCUS":
+                if not find_and_focus_gemini_input(hwnd, timeout=4.0):
+                    focus_web_content_area(hwnd)
+            elif strategy == "CLICK_FALLBACK":
                 focus_web_content_area(hwnd)
-            time.sleep(0.15)
+            else:
+                webbrowser.open_new_tab(target_url)
+                time.sleep(2.0)
+                hwnd, title = find_gemini_or_browser_window(exclude_hwnds)
+                if hwnd:
+                    force_foreground_window(hwnd)
+                    if not find_and_focus_gemini_input(hwnd, timeout=3.0):
+                        focus_web_content_area(hwnd)
 
-            # Send Input & Enter
+            time.sleep(0.15)
             simulate_paste_and_enter()
 
-            # Step 3: Observe Return
-            log("👀 [3/3] 객체 관측: 응답 리턴 대기 중...", "#8ab4f8")
+            # Step 3: Observe Return (Reward check)
+            log("👀 [3/3] 객체 관측: 입력 반영 및 리턴 검증 중...", "#8ab4f8")
             success = observe_return(hwnd, title, poll_seconds=2.0)
 
             if success:
-                log("✅ [완료] Gemini 전송 및 리턴 확인 완료!", "#81c995")
-                logger.info(f"Dispatch succeeded on attempt {attempt + 1}")
+                log(f"✅ [완료] 전략({strategy})으로 전송 및 리턴 확인!", "#81c995")
+                logger.info(f"Dispatch succeeded with strategy={strategy} on attempt {attempt + 1}")
                 return True
 
         if attempt < max_retries:
-            log(f"🔄 미완료 감지: 주소({target_url}) 참조 후 재전송 시도 중...", "#f28b82")
-            logger.warn(f"Attempt {attempt + 1} did not confirm return. Retrying with URL {target_url}...")
-            webbrowser.open_new_tab(target_url)
-            time.sleep(1.5)
-            hwnd, title = find_gemini_or_browser_window(exclude_hwnds)
+            log(f"🔄 보상=0 (미완료): 다음 전략으로 재시도 중...", "#f28b82")
+            logger.warn(f"Strategy {strategy} failed reward check. Switching strategy...")
 
     log("📋 전송 완료 (Gemini 창에서 Enter 확인 권장)", "#8ab4f8")
     logger.info("Dispatch finished fallback.")
