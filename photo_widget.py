@@ -143,15 +143,15 @@ class PhotoWidget:
             window=self.card, width=WIDGET_WIDTH - 20, height=WIDGET_HEIGHT - 20
         )
 
-        # Header
+        # Header (minimalist floating overlay)
         self.header = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
-        self.header.pack(fill="x", pady=(2, 4))
+        self.header.pack(fill="x", pady=(2, 2))
 
         self.title_lbl = tk.Label(
-            self.header, text="🖼 Photos", bg=COLOR_BG_SURFACE, fg=COLOR_PRIMARY,
+            self.header, text="Google Photos", bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MAIN,
             font=("Segoe UI", 9, "bold")
         )
-        self.title_lbl.pack(side="left", padx=4)
+        self.title_lbl.pack(side="left", padx=6)
 
         btn_cfg = {
             "bg": COLOR_BG_SURFACE, "fg": COLOR_TEXT_MUTED,
@@ -164,15 +164,14 @@ class PhotoWidget:
         self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
         self.btn_pin.pack(side="right")
         tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right")
-        tk.Button(self.header, text="📁", command=self.choose_local_folder, **btn_cfg).pack(side="right")
 
-        # Image Display Area
+        # Full-bleed Photo Display Area (Google Photos Standard Widget style)
         self.img_label = tk.Label(
-            self.card, text="📁 폴더 또는 ☁️ 구글 포토를 선택하세요",
+            self.card, text="☁️ 버튼을 눌러 Google Photos 사진을 선택하세요",
             bg=COLOR_BG_CARD, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 9),
             wraplength=260
         )
-        self.img_label.pack(fill="both", expand=True, padx=4, pady=2)
+        self.img_label.pack(fill="both", expand=True, padx=2, pady=2)
 
         # Bottom Controls
         self.bottom = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
