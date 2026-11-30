@@ -219,21 +219,29 @@ class PhotoWidget:
             self.menu.grab_release()
 
     def _start_drag(self, event):
+        if self.desktop_pinned:
+            return
         self.offset_x = event.x_root - self.root.winfo_x()
         self.offset_y = event.y_root - self.root.winfo_y()
 
     def _do_drag(self, event):
+        if self.desktop_pinned:
+            return
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
 
     def toggle_desktop_pin(self):
         self.desktop_pinned = not self.desktop_pinned
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
+            self.root.attributes("-topmost", False)
+            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
         ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
         if not ok and self.desktop_pinned:
             self.desktop_pinned = False
             self.status_lbl.config(text="WorkerW 고정 실패")
             return
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        self.status_lbl.config(text="바탕화면 고정됨" if self.desktop_pinned else "고정 해제됨")
+        self.status_lbl.config(text="바탕화면 고정됨 (이동 잠금)" if self.desktop_pinned else "고정 해제됨")
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top

@@ -508,15 +508,21 @@ class GeminiWidget:
             self.context_menu.grab_release()
 
     def _start_drag(self, event):
+        if self.desktop_pinned:
+            return
         self.offset_x = event.x_root - self.root.winfo_x()
         self.offset_y = event.y_root - self.root.winfo_y()
 
     def _do_drag(self, event):
+        if self.desktop_pinned:
+            return
         new_x = event.x_root - self.offset_x
         new_y = event.y_root - self.offset_y
         self.root.geometry(f"+{new_x}+{new_y}")
 
     def _end_drag(self, event):
+        if self.desktop_pinned:
+            return
         self.save_settings()
 
     def _update_placeholder(self, event=None):
@@ -968,13 +974,17 @@ class GeminiWidget:
 
     def toggle_desktop_pin(self):
         self.desktop_pinned = not self.desktop_pinned
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
+            self.root.attributes("-topmost", False)
+            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
         ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
         if not ok and self.desktop_pinned:
             self.desktop_pinned = False
             self.flash_status("⚠️ 바탕화면(WorkerW) 결합 실패", fg=COLOR_WARNING, duration=2000)
             return
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        msg = "🖥 바탕화면에 고정됨 (WorkerW)" if self.desktop_pinned else "🖥 바탕화면 고정 해제"
+        msg = "🖥 바탕화면에 고정됨 (이동 잠금)" if self.desktop_pinned else "🖥 바탕화면 고정 해제"
         self.flash_status(msg, fg=COLOR_PRIMARY, duration=1800)
 
     def toggle_pin(self):
