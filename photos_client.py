@@ -158,6 +158,13 @@ class GooglePhotosPickerClient:
 
         items = items_resp.json().get("mediaItems", [])
         os.makedirs(CACHE_DIR, exist_ok=True)
+        for old_name in os.listdir(CACHE_DIR):
+            old_path = os.path.join(CACHE_DIR, old_name)
+            if os.path.isfile(old_path):
+                try:
+                    os.remove(old_path)
+                except Exception:
+                    pass
         saved_paths = []
 
         for idx, item in enumerate(items):
