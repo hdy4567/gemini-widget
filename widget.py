@@ -106,7 +106,8 @@ class GeminiWidget:
             "y": None,
             "always_on_top": True,
             "opacity": 0.98,
-            "minimize_to_tray": True
+            "minimize_to_tray": True,
+            "target_url": GEMINI_URL
         }
         if os.path.exists(SETTINGS_FILE):
             try:
@@ -121,6 +122,8 @@ class GeminiWidget:
         """Persists current configuration to disk."""
         try:
             self.settings["always_on_top"] = self.always_on_top
+            if hasattr(self, "url_var"):
+                self.settings["target_url"] = self.url_var.get().strip() or GEMINI_URL
             self.settings["opacity"] = self.opacity
             if self.root.winfo_exists():
                 self.settings["x"] = self.root.winfo_x()
@@ -329,7 +332,34 @@ class GeminiWidget:
             font=("Segoe UI", 8),
             anchor="w"
         )
-        self.status_label.pack(fill="x", padx=4, pady=(0, 6))
+        self.status_label.pack(fill="x", padx=4, pady=(0, 4))
+
+        # 4.5 Target URL Bar
+        self.url_frame = tk.Frame(self.card_frame, bg=COLOR_BG_SURFACE)
+        self.url_frame.pack(fill="x", padx=2, pady=(0, 6))
+
+        self.url_label = tk.Label(
+            self.url_frame,
+            text="🌐",
+            bg=COLOR_BG_SURFACE,
+            fg=COLOR_TEXT_MUTED,
+            font=("Segoe UI", 8)
+        )
+        self.url_label.pack(side="left", padx=(2, 4))
+
+        self.url_var = tk.StringVar(value=self.settings.get("target_url", GEMINI_URL))
+        self.url_entry = tk.Entry(
+            self.url_frame,
+            textvariable=self.url_var,
+            bg=COLOR_BG_CARD,
+            fg=COLOR_TEXT_MUTED,
+            insertbackground=COLOR_PRIMARY,
+            font=("Segoe UI", 8),
+            relief="flat",
+            bd=2
+        )
+        self.url_entry.pack(fill="x", expand=True, side="left")
+        self.url_entry.bind("<FocusOut>", lambda e: self.save_settings())
 
         # 5. Input Field (Material 3 Outlined Box)
         self.input_card = tk.Frame(
@@ -539,9 +569,12 @@ class GeminiWidget:
             except Exception:
                 pass
 
+            target_url = self.url_var.get().strip() or GEMINI_URL
+            self.save_settings()
+
             threading.Thread(
                 target=observer.dispatch_with_observation,
-                args=(content, GEMINI_URL, threadsafe_status_update, 1, exclude_hwnds),
+                args=(content, target_url, threadsafe_status_update, 1, exclude_hwnds),
                 daemon=True
             ).start()
 
