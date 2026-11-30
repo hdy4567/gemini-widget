@@ -63,6 +63,8 @@ class PhotoWidget:
         self.interval_sec = self.settings.get("interval_sec", 10)
         self.folder_path = self.settings.get("folder_path", "")
         self.shape = self.settings.get("shape", "rounded")
+        self.widget_width = max(180, min(800, int(self.settings.get("width", WIDGET_WIDTH))))
+        self.widget_height = max(140, min(600, int(self.settings.get("height", WIDGET_HEIGHT))))
         self.paused = False
         self.desktop_pinned = False
 
@@ -104,6 +106,8 @@ class PhotoWidget:
             self.settings["interval_sec"] = self.interval_sec
             self.settings["folder_path"] = self.folder_path
             self.settings["shape"] = self.shape
+            self.settings["width"] = self.widget_width
+            self.settings["height"] = self.widget_height
             if self.root.state() == "normal":
                 self.settings["x"] = self.root.winfo_x()
                 self.settings["y"] = self.root.winfo_y()
@@ -114,7 +118,7 @@ class PhotoWidget:
 
     def _setup_window(self):
         self.root.title("Gemini Photo Widget")
-        self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}")
+        self.root.geometry(f"{self.widget_width}x{self.widget_height}")
         self.root.resizable(False, False)
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", self.always_on_top)
@@ -128,11 +132,11 @@ class PhotoWidget:
         screen_h = self.root.winfo_screenheight()
         sx, sy = self.settings.get("x"), self.settings.get("y")
         if sx is not None and sy is not None:
-            px = max(0, min(sx, screen_w - WIDGET_WIDTH))
-            py = max(0, min(sy, screen_h - WIDGET_HEIGHT))
+            px = max(0, min(sx, screen_w - self.widget_width))
+            py = max(0, min(sy, screen_h - self.widget_height))
         else:
-            px = screen_w - WIDGET_WIDTH - 50
-            py = max(40, screen_h - WIDGET_HEIGHT - 360)
+            px = screen_w - self.widget_width - 50
+            py = max(40, screen_h - self.widget_height - 360)
         self.root.geometry(f"+{px}+{py}")
 
     def _draw_rounded_card(self, canvas, w, h, r=36):
@@ -167,16 +171,16 @@ class PhotoWidget:
 
     def _build_ui(self):
         self.canvas = tk.Canvas(
-            self.root, width=WIDGET_WIDTH, height=WIDGET_HEIGHT,
+            self.root, width=self.widget_width, height=self.widget_height,
             bg=COLOR_TRANSPARENT_KEY, highlightthickness=0
         )
         self.canvas.pack(fill="both", expand=True)
-        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, r=16)
+        self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height, r=16)
 
         self.card = tk.Frame(self.canvas, bg=COLOR_TRANSPARENT_KEY)
-        self.canvas.create_window(
-            (WIDGET_WIDTH // 2, WIDGET_HEIGHT // 2),
-            window=self.card, width=WIDGET_WIDTH - 4, height=WIDGET_HEIGHT - 4
+        self.card_win = self.canvas.create_window(
+            (self.widget_width // 2, self.widget_height // 2),
+            window=self.card, width=self.widget_width - 4, height=self.widget_height - 4
         )
 
         # Full-bleed Photo Display Area (fills entire card)
@@ -228,12 +232,26 @@ class PhotoWidget:
         self.btn_pause.pack(side="right", pady=2)
         tk.Button(self.bottom, text="◀", command=self.prev_photo, **ctrl_cfg).pack(side="right", pady=2)
 
+        # Hover Resize Grip (bottom-right)
+        self.resize_grip = tk.Label(
+            self.card, text="↘", bg=PILL_BG, fg="#9aa5b1",
+            font=("Segoe UI", 8, "bold"), cursor="size_nw_se", padx=3, pady=0
+        )
+        self.resize_grip.bind("<Button-1>", self._start_resize)
+        self.resize_grip.bind("<B1-Motion>", self._do_resize)
+        self.resize_grip.bind("<ButtonRelease-1>", self._end_resize)
+
         # Hover show/hide bindings
         self.root.bind("<Enter>", self._on_hover_enter)
         self.root.bind("<Leave>", self._on_hover_leave)
 
-        # Right-click interval & account menu
+        # Right-click interval, size & account menu
         self.menu = tk.Menu(self.root, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        size_menu = tk.Menu(self.menu, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        for w, h, label in [(240, 180, "소형 (240×180)"), (320, 240, "기본 (320×240)"), (420, 315, "중형 (420×315)"), (520, 390, "대형 (520×390)")]:
+            size_menu.add_command(label=label, command=lambda ww=w, hh=h: self.set_size(ww, hh))
+        self.menu.add_cascade(label="📐 크기 조절", menu=size_menu)
+        self.menu.add_separator()
         self.menu.add_command(label="👤 Google 계정 전환/선택", command=lambda: self.start_google_photos_picker(force_select=True))
         self.menu.add_separator()
         for sec, label in [(5, "5초"), (10, "10초"), (30, "30초"), (60, "1분"), (300, "5분")]:
@@ -258,8 +276,10 @@ class PhotoWidget:
     def _on_hover_enter(self, event=None):
         self.header.place(relx=1.0, x=-12, y=12, anchor="ne")
         self.bottom.place(relx=0.5, rely=1.0, y=-12, anchor="s")
+        self.resize_grip.place(relx=1.0, rely=1.0, x=-8, y=-8, anchor="se")
         self.header.lift()
         self.bottom.lift()
+        self.resize_grip.lift()
 
     def _on_hover_leave(self, event=None):
         px, py = self.root.winfo_pointerxy()
@@ -269,6 +289,42 @@ class PhotoWidget:
             return
         self.header.place_forget()
         self.bottom.place_forget()
+        self.resize_grip.place_forget()
+
+    def _start_resize(self, event):
+        if self.desktop_pinned:
+            return
+        self._resize_start_x = event.x_root
+        self._resize_start_y = event.y_root
+        self._resize_orig_w = self.widget_width
+        self._resize_orig_h = self.widget_height
+
+    def _do_resize(self, event):
+        if self.desktop_pinned:
+            return
+        nw = max(180, min(800, self._resize_orig_w + (event.x_root - self._resize_start_x)))
+        nh = max(140, min(600, self._resize_orig_h + (event.y_root - self._resize_start_y)))
+        self.set_size(nw, nh, refresh_photo=False)
+
+    def _end_resize(self, event):
+        if self.desktop_pinned:
+            return
+        if self.image_paths:
+            self.show_current_photo()
+        self.save_settings()
+
+    def set_size(self, w: int, h: int, refresh_photo: bool = True):
+        self.widget_width = max(180, min(800, int(w)))
+        self.widget_height = max(140, min(600, int(h)))
+        self.root.geometry(f"{self.widget_width}x{self.widget_height}")
+        self.canvas.config(width=self.widget_width, height=self.widget_height)
+        self.canvas.coords(self.card_win, self.widget_width // 2, self.widget_height // 2)
+        self.canvas.itemconfig(self.card_win, width=self.widget_width - 4, height=self.widget_height - 4)
+        self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height)
+        if refresh_photo:
+            if self.image_paths:
+                self.show_current_photo()
+            self.save_settings()
 
     def _start_drag(self, event):
         if self.desktop_pinned:
@@ -302,7 +358,7 @@ class PhotoWidget:
 
     def set_shape(self, shape: str):
         self.shape = shape
-        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT)
+        self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height)
         if self.image_paths:
             self.show_current_photo()
         self.save_settings()
@@ -384,7 +440,7 @@ class PhotoWidget:
 
     def _apply_shape_mask(self, img: Image.Image) -> Image.Image:
         """Masks the image directly into the selected frame shape with transparent corners."""
-        w, h = WIDGET_WIDTH - 24, WIDGET_HEIGHT - 64
+        w, h = self.widget_width - 8, self.widget_height - 8
         img = ImageOps.fit(img.convert("RGBA"), (w, h), Image.Resampling.LANCZOS)
         mask = Image.new("L", (w, h), 0)
         draw = ImageDraw.Draw(mask)
