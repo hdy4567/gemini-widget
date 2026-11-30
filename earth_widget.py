@@ -340,19 +340,28 @@ class EarthWidget:
         def _navigate():
             try:
                 import websocket
-                tabs = requests.get("http://127.0.0.1:9222/json", timeout=1.0).json()
-                for tab in tabs:
-                    if tab.get("type") == "page" and "earth.google.com" in tab.get("url", ""):
-                        ws_url = tab.get("webSocketDebuggerUrl")
-                        if ws_url:
-                            ws = websocket.create_connection(ws_url, timeout=5)
-                            ws.send(json.dumps({
-                                "id": 1,
-                                "method": "Page.navigate",
-                                "params": {"url": earth_url}
-                            }))
-                            ws.close()
-                            return
+                import cdp_client
+                if cdp_client.is_cdp_available():
+                    tabs = requests.get(f"http://127.0.0.1:{cdp_client.CDP_PORT}/json", timeout=1.0).json()
+                    for tab in tabs:
+                        if tab.get("type") == "page" and "earth.google.com" in tab.get("url", ""):
+                            ws_url = tab.get("webSocketDebuggerUrl")
+                            if ws_url:
+                                ws = websocket.create_connection(ws_url, timeout=5)
+                                ws.send(json.dumps({
+                                    "id": 1,
+                                    "method": "Page.navigate",
+                                    "params": {"url": earth_url}
+                                }))
+                                ws.close()
+                                return
+                    # CDP running but no earth tab yet -> open 1st earth tab in CDP
+                    requests.put(f"http://127.0.0.1:{cdp_client.CDP_PORT}/json/new?{earth_url}", timeout=2.0)
+                    return
+                else:
+                    # Launch CDP browser with earth_url so subsequent clicks reuse this tab
+                    if cdp_client.ensure_cdp_browser(earth_url):
+                        return
             except Exception:
                 pass
             webbrowser.open_new_tab(earth_url)
