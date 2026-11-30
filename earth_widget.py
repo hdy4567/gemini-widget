@@ -32,8 +32,8 @@ COLOR_PRIMARY = "#38bdf8"
 COLOR_TEXT_MAIN = "#f0f9ff"
 COLOR_TEXT_MUTED = "#94a3b8"
 
-USE_WIKIPEDIA_GEOSEARCH = False
-USE_EARTHVIEW_CURATED = True
+USE_WIKIPEDIA_GEOSEARCH = True
+USE_EARTHVIEW_CURATED = False
 
 # Curated iconic Google Earth locations (name, lat, lon, zoom)
 EARTH_LOCATIONS = [
