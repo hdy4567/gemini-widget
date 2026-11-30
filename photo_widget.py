@@ -176,25 +176,32 @@ class PhotoWidget:
         self.card = tk.Frame(self.canvas, bg=COLOR_TRANSPARENT_KEY)
         self.canvas.create_window(
             (WIDGET_WIDTH // 2, WIDGET_HEIGHT // 2),
-            window=self.card, width=WIDGET_WIDTH - 8, height=WIDGET_HEIGHT - 8
+            window=self.card, width=WIDGET_WIDTH - 4, height=WIDGET_HEIGHT - 4
         )
 
-        # Header (minimalist transparent overlay)
-        self.header = tk.Frame(self.card, bg=COLOR_TRANSPARENT_KEY)
-        self.header.pack(fill="x", pady=(0, 2))
+        # Full-bleed Photo Display Area (fills entire card)
+        self.img_label = tk.Label(
+            self.card, text="☁️ 버튼을 눌러 Google Photos 사진을 선택하세요",
+            bg=COLOR_BG_CARD, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 9),
+            wraplength=260
+        )
+        self.img_label.place(x=0, y=0, relwidth=1, relheight=1)
+
+        # Hover Overlay Header (solid surface so text/icons have zero anti-alias fringe)
+        self.header = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
 
         self.title_lbl = tk.Label(
-            self.header, text="Photos", bg=COLOR_TRANSPARENT_KEY, fg=COLOR_TEXT_MAIN,
+            self.header, text="Photos", bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MAIN,
             font=("Segoe UI", 9, "bold")
         )
-        self.title_lbl.pack(side="left", padx=6)
+        self.title_lbl.pack(side="left", padx=8)
 
         btn_cfg = {
-            "bg": COLOR_TRANSPARENT_KEY, "fg": COLOR_TEXT_MAIN,
+            "bg": COLOR_BG_SURFACE, "fg": COLOR_TEXT_MAIN,
             "activebackground": COLOR_BG_CARD, "activeforeground": COLOR_TEXT_MAIN,
             "relief": "flat", "bd": 0, "width": 2, "cursor": "hand2", "font": ("Segoe UI", 9)
         }
-        tk.Button(self.header, text="✕", command=self.hide_to_tray, **btn_cfg).pack(side="right")
+        tk.Button(self.header, text="✕", command=self.hide_to_tray, **btn_cfg).pack(side="right", padx=(0, 4))
         tk.Button(self.header, text="—", command=self.hide_to_tray, **btn_cfg).pack(side="right")
         self.btn_pin = tk.Button(self.header, text="📌", command=self.toggle_pin, **btn_cfg)
         self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
@@ -205,32 +212,27 @@ class PhotoWidget:
         self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
         self.btn_desktop_pin.pack(side="right")
 
-        # Full-bleed Photo Display Area (Google Photos Standard Widget style)
-        self.img_label = tk.Label(
-            self.card, text="☁️ 버튼을 눌러 Google Photos 사진을 선택하세요",
-            bg=COLOR_BG_CARD, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 9),
-            wraplength=260
-        )
-        self.img_label.pack(fill="both", expand=True, padx=2, pady=2)
-
-        # Bottom Controls
+        # Hover Overlay Bottom Controls
         self.bottom = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
-        self.bottom.pack(fill="x", pady=(4, 0))
 
         self.status_lbl = tk.Label(
             self.bottom, text=f"{self.interval_sec}초 간격",
             bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 7)
         )
-        self.status_lbl.pack(side="left", padx=4)
+        self.status_lbl.pack(side="left", padx=8)
 
         ctrl_cfg = {
             "bg": COLOR_BG_CARD, "fg": COLOR_TEXT_MAIN, "relief": "flat",
             "bd": 0, "font": ("Segoe UI", 8), "padx": 6, "cursor": "hand2"
         }
-        tk.Button(self.bottom, text="▶", command=self.next_photo, **ctrl_cfg).pack(side="right", padx=1)
+        tk.Button(self.bottom, text="▶", command=self.next_photo, **ctrl_cfg).pack(side="right", padx=(1, 4))
         self.btn_pause = tk.Button(self.bottom, text="⏸", command=self.toggle_pause, **ctrl_cfg)
         self.btn_pause.pack(side="right", padx=1)
         tk.Button(self.bottom, text="◀", command=self.prev_photo, **ctrl_cfg).pack(side="right", padx=1)
+
+        # Hover show/hide bindings
+        self.root.bind("<Enter>", self._on_hover_enter)
+        self.root.bind("<Leave>", self._on_hover_leave)
 
         # Right-click interval menu
         self.menu = tk.Menu(self.root, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
@@ -252,6 +254,21 @@ class PhotoWidget:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
             self.menu.grab_release()
+
+    def _on_hover_enter(self, event=None):
+        self.header.place(relx=0.5, y=8, anchor="n", relwidth=0.92, height=28)
+        self.bottom.place(relx=0.5, rely=1.0, y=-8, anchor="s", relwidth=0.92, height=26)
+        self.header.lift()
+        self.bottom.lift()
+
+    def _on_hover_leave(self, event=None):
+        px, py = self.root.winfo_pointerxy()
+        rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+        rw, rh = self.root.winfo_width(), self.root.winfo_height()
+        if rx <= px <= rx + rw and ry <= py <= ry + rh:
+            return
+        self.header.place_forget()
+        self.bottom.place_forget()
 
     def _start_drag(self, event):
         if self.desktop_pinned:
