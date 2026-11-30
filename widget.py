@@ -303,6 +303,15 @@ class GeminiWidget:
         self.btn_close.bind("<Enter>", lambda e: self.btn_close.config(bg="#d93025", fg="#ffffff"))
         self.btn_close.bind("<Leave>", lambda e: self.btn_close.config(bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED))
 
+        # Minimize button (between Pin and Close)
+        self.btn_min = tk.Button(
+            self.header_frame,
+            text="—",
+            command=self.hide_to_tray,
+            **icon_btn_style
+        )
+        self.btn_min.pack(side="right", padx=1)
+
         # Always-on-Top Pin button
         pin_color = COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED
         self.btn_pin = tk.Button(
