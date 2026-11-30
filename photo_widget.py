@@ -1,0 +1,332 @@
+"""
+Google Photos Floating Slideshow Widget (Material You Rounded Purple Design)
+- Displays photos from Google Photos Picker API or a local/synced folder.
+- Automatically cycles through photos at configurable intervals (default: 10s).
+- Single-instance PID guard (photo_widget.pid) so only 1 photo widget runs at a time.
+"""
+
+import os
+import sys
+import json
+import threading
+import tkinter as tk
+from tkinter import filedialog
+from PIL import Image, ImageTk, ImageOps
+import photos_client
+import logger
+
+WIDGET_WIDTH = 320
+WIDGET_HEIGHT = 240
+SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_settings.json")
+PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_widget.pid")
+
+COLOR_TRANSPARENT_KEY = "#010101"
+COLOR_BG_SURFACE = "#1d1b26"
+COLOR_BG_CARD = "#292536"
+COLOR_OUTLINE = "#a855f7"
+COLOR_PRIMARY = "#d0bcff"
+COLOR_ON_PRIMARY = "#381e72"
+COLOR_TEXT_MAIN = "#f3edf7"
+COLOR_TEXT_MUTED = "#cac4d0"
+
+
+def ensure_single_instance():
+    current_pid = os.getpid()
+    if os.path.exists(PID_FILE):
+        try:
+            with open(PID_FILE, "r", encoding="utf-8") as f:
+                old_pid = int(f.read().strip())
+            if old_pid and old_pid != current_pid:
+                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
+        except Exception:
+            pass
+    try:
+        with open(PID_FILE, "w", encoding="utf-8") as f:
+            f.write(str(current_pid))
+    except Exception:
+        pass
+
+
+class PhotoWidget:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.settings = self.load_settings()
+        self.always_on_top = self.settings.get("always_on_top", True)
+        self.interval_sec = self.settings.get("interval_sec", 10)
+        self.folder_path = self.settings.get("folder_path", "")
+        self.paused = False
+
+        self.picker_client = photos_client.GooglePhotosPickerClient()
+        self.image_paths = []
+        self.current_index = 0
+        self.current_photo_ref = None
+        self.slide_timer = None
+        self.offset_x = 0
+        self.offset_y = 0
+
+        self._setup_window()
+        self._build_ui()
+        self._bind_events()
+        self._load_initial_images()
+
+    def load_settings(self) -> dict:
+        defaults = {
+            "x": None,
+            "y": None,
+            "always_on_top": True,
+            "interval_sec": 10,
+            "folder_path": "",
+        }
+        if os.path.exists(SETTINGS_FILE):
+            try:
+                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                    defaults.update(json.load(f))
+            except Exception:
+                pass
+        return defaults
+
+    def save_settings(self):
+        try:
+            self.settings["always_on_top"] = self.always_on_top
+            self.settings["interval_sec"] = self.interval_sec
+            self.settings["folder_path"] = self.folder_path
+            if self.root.state() == "normal":
+                self.settings["x"] = self.root.winfo_x()
+                self.settings["y"] = self.root.winfo_y()
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.settings, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _setup_window(self):
+        self.root.title("Gemini Photo Widget")
+        self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}")
+        self.root.resizable(False, False)
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", self.always_on_top)
+        self.root.configure(bg=COLOR_TRANSPARENT_KEY)
+        try:
+            self.root.attributes("-transparentcolor", COLOR_TRANSPARENT_KEY)
+        except Exception:
+            self.root.configure(bg=COLOR_BG_SURFACE)
+
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        sx, sy = self.settings.get("x"), self.settings.get("y")
+        if sx is not None and sy is not None:
+            px = max(0, min(sx, screen_w - WIDGET_WIDTH))
+            py = max(0, min(sy, screen_h - WIDGET_HEIGHT))
+        else:
+            px = screen_w - WIDGET_WIDTH - 50
+            py = max(40, screen_h - WIDGET_HEIGHT - 360)
+        self.root.geometry(f"+{px}+{py}")
+
+    def _draw_rounded_card(self, canvas, w, h, r=36):
+        pts = [
+            r, 2, w - r, 2, w - 2, 2, w - 2, r,
+            w - 2, h - r, w - 2, h - 2, w - r, h - 2, r, h - 2,
+            2, h - 2, 2, h - r, 2, r, 2, 2,
+        ]
+        canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2)
+
+    def _build_ui(self):
+        self.canvas = tk.Canvas(
+            self.root, width=WIDGET_WIDTH, height=WIDGET_HEIGHT,
+            bg=COLOR_TRANSPARENT_KEY, highlightthickness=0
+        )
+        self.canvas.pack(fill="both", expand=True)
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, r=36)
+
+        self.card = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
+        self.canvas.create_window(
+            (WIDGET_WIDTH // 2, WIDGET_HEIGHT // 2),
+            window=self.card, width=WIDGET_WIDTH - 20, height=WIDGET_HEIGHT - 20
+        )
+
+        # Header
+        self.header = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
+        self.header.pack(fill="x", pady=(2, 4))
+
+        self.title_lbl = tk.Label(
+            self.header, text="🖼 Photos", bg=COLOR_BG_SURFACE, fg=COLOR_PRIMARY,
+            font=("Segoe UI", 9, "bold")
+        )
+        self.title_lbl.pack(side="left", padx=4)
+
+        btn_cfg = {
+            "bg": COLOR_BG_SURFACE, "fg": COLOR_TEXT_MUTED,
+            "activebackground": COLOR_BG_CARD, "activeforeground": COLOR_TEXT_MAIN,
+            "relief": "flat", "bd": 0, "width": 2, "cursor": "hand2", "font": ("Segoe UI", 9)
+        }
+        tk.Button(self.header, text="✕", command=self.quit_app, **btn_cfg).pack(side="right")
+        tk.Button(self.header, text="—", command=self.root.iconify, **btn_cfg).pack(side="right")
+        self.btn_pin = tk.Button(self.header, text="📌", command=self.toggle_pin, **btn_cfg)
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
+        self.btn_pin.pack(side="right")
+        tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right")
+        tk.Button(self.header, text="📁", command=self.choose_local_folder, **btn_cfg).pack(side="right")
+
+        # Image Display Area
+        self.img_label = tk.Label(
+            self.card, text="📁 폴더 또는 ☁️ 구글 포토를 선택하세요",
+            bg=COLOR_BG_CARD, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 9),
+            wraplength=260
+        )
+        self.img_label.pack(fill="both", expand=True, padx=4, pady=2)
+
+        # Bottom Controls
+        self.bottom = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
+        self.bottom.pack(fill="x", pady=(4, 0))
+
+        self.status_lbl = tk.Label(
+            self.bottom, text=f"{self.interval_sec}초 간격",
+            bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 7)
+        )
+        self.status_lbl.pack(side="left", padx=4)
+
+        ctrl_cfg = {
+            "bg": COLOR_BG_CARD, "fg": COLOR_TEXT_MAIN, "relief": "flat",
+            "bd": 0, "font": ("Segoe UI", 8), "padx": 6, "cursor": "hand2"
+        }
+        tk.Button(self.bottom, text="▶", command=self.next_photo, **ctrl_cfg).pack(side="right", padx=1)
+        self.btn_pause = tk.Button(self.bottom, text="⏸", command=self.toggle_pause, **ctrl_cfg)
+        self.btn_pause.pack(side="right", padx=1)
+        tk.Button(self.bottom, text="◀", command=self.prev_photo, **ctrl_cfg).pack(side="right", padx=1)
+
+        # Right-click interval menu
+        self.menu = tk.Menu(self.root, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        for sec, label in [(5, "5초"), (10, "10초"), (30, "30초"), (60, "1분"), (300, "5분")]:
+            self.menu.add_command(label=f"⏱ 전환 간격: {label}", command=lambda s=sec: self.set_interval(s))
+        self.menu.add_separator()
+        self.menu.add_command(label="✕ 종료", command=self.quit_app)
+
+    def _bind_events(self):
+        for w in (self.header, self.title_lbl, self.canvas, self.card):
+            w.bind("<Button-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._do_drag)
+            w.bind("<ButtonRelease-1>", lambda e: self.save_settings())
+            w.bind("<Button-3>", self._show_menu)
+        self.img_label.bind("<Button-3>", self._show_menu)
+
+    def _show_menu(self, event):
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    def _start_drag(self, event):
+        self.offset_x = event.x_root - self.root.winfo_x()
+        self.offset_y = event.y_root - self.root.winfo_y()
+
+    def _do_drag(self, event):
+        self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
+
+    def toggle_pin(self):
+        self.always_on_top = not self.always_on_top
+        self.root.attributes("-topmost", self.always_on_top)
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
+        self.save_settings()
+
+    def set_interval(self, sec: int):
+        self.interval_sec = sec
+        self.status_lbl.config(text=f"{sec}초 간격")
+        self.save_settings()
+        self._schedule_next()
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        self.btn_pause.config(text="▶" if self.paused else "⏸")
+        if not self.paused:
+            self._schedule_next()
+
+    def _load_initial_images(self):
+        if self.folder_path and os.path.isdir(self.folder_path):
+            self.image_paths = photos_client.list_local_images(self.folder_path)
+        if not self.image_paths:
+            self.image_paths = photos_client.list_cached_images()
+        if self.image_paths:
+            self.show_current_photo()
+            self._schedule_next()
+
+    def choose_local_folder(self):
+        folder = filedialog.askdirectory(title="사진 폴더 선택")
+        if folder:
+            self.folder_path = folder
+            self.save_settings()
+            self.image_paths = photos_client.list_local_images(folder)
+            self.current_index = 0
+            if self.image_paths:
+                self.show_current_photo()
+                self._schedule_next()
+            else:
+                self.img_label.config(image="", text="선택한 폴더에 이미지가 없습니다")
+
+    def start_google_photos_picker(self):
+        if not self.picker_client.is_configured():
+            self.status_lbl.config(text="credentials.json 필요")
+            return
+        self.status_lbl.config(text="구글 포토 연결 중...")
+
+        def run():
+            paths = self.picker_client.pick_and_download_photos(
+                status_cb=lambda m: self.root.after(0, lambda: self.status_lbl.config(text=m[:22]))
+            )
+            if paths:
+                self.image_paths = paths
+                self.current_index = 0
+                self.root.after(0, self.show_current_photo)
+                self.root.after(0, self._schedule_next)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def show_current_photo(self):
+        if not self.image_paths:
+            return
+        path = self.image_paths[self.current_index % len(self.image_paths)]
+        try:
+            img = Image.open(path)
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((286, 152), Image.Resampling.LANCZOS)
+            self.current_photo_ref = ImageTk.PhotoImage(img)
+            self.img_label.config(image=self.current_photo_ref, text="")
+            self.status_lbl.config(
+                text=f"{self.current_index + 1}/{len(self.image_paths)} ({self.interval_sec}s)"
+            )
+        except Exception as e:
+            logger.warn(f"Failed to load image {path}: {e}")
+
+    def next_photo(self):
+        if not self.image_paths:
+            return
+        self.current_index = (self.current_index + 1) % len(self.image_paths)
+        self.show_current_photo()
+        self._schedule_next()
+
+    def prev_photo(self):
+        if not self.image_paths:
+            return
+        self.current_index = (self.current_index - 1) % len(self.image_paths)
+        self.show_current_photo()
+        self._schedule_next()
+
+    def _schedule_next(self):
+        if self.slide_timer:
+            self.root.after_cancel(self.slide_timer)
+        if not self.paused and self.image_paths:
+            self.slide_timer = self.root.after(self.interval_sec * 1000, self.next_photo)
+
+    def quit_app(self):
+        self.save_settings()
+        self.root.destroy()
+        sys.exit(0)
+
+
+def main():
+    ensure_single_instance()
+    root = tk.Tk()
+    PhotoWidget(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
