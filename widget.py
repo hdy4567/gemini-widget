@@ -17,6 +17,7 @@ import ctypes
 import observer
 import logger
 import api_client
+import desktop_pin
 
 try:
     import pyperclip
@@ -36,19 +37,19 @@ WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
 
-# Material 3 Dark Theme Colors
+# Material You / Google Create-My-Widget Rounded Purple Theme
 COLOR_TRANSPARENT_KEY = "#010101"
-COLOR_BG_SURFACE = "#1e1f22"       # M3 Surface Container
-COLOR_BG_CARD = "#2b2b2e"          # M3 Surface Container High
-COLOR_OUTLINE = "#444746"          # M3 Outline Variant
-COLOR_PRIMARY = "#a8c7fa"          # M3 Primary Blue Accent
-COLOR_PRIMARY_HOVER = "#c2e7ff"
-COLOR_ON_PRIMARY = "#041e49"       # Text on Primary Button
-COLOR_TEXT_MAIN = "#e3e3e3"        # On Surface
-COLOR_TEXT_MUTED = "#8e918f"       # On Surface Variant
+COLOR_BG_SURFACE = "#1d1b26"       # Material You Dark Purple Surface
+COLOR_BG_CARD = "#292536"          # Elevated Pill Container
+COLOR_OUTLINE = "#a855f7"          # Soft Purple Outer Glow
+COLOR_PRIMARY = "#d0bcff"          # Material You Lavender Primary
+COLOR_PRIMARY_HOVER = "#eaddff"
+COLOR_ON_PRIMARY = "#381e72"       # Deep Purple Text on Primary
+COLOR_TEXT_MAIN = "#f3edf7"        # Soft White-Lavender
+COLOR_TEXT_MUTED = "#cac4d0"       # M3 On Surface Variant
 COLOR_SUCCESS = "#a8dab5"          # Green snackbar
 COLOR_WARNING = "#f28b82"          # Red snackbar
-COLOR_HANDLE = "#5f6368"           # Android drag handle pill
+COLOR_HANDLE = "#9a82db"           # Rounded Purple Pill Handle
 
 
 def create_tray_icon_image():
@@ -90,6 +91,9 @@ class GeminiWidget:
         self.tray_icon = None
         self.api_client = api_client.GeminiWebApiClient()
         self.response_window = None
+        self.task_window = None
+        self.task_memos = self.settings.get("task_memos", [])
+        self.desktop_pinned = self.settings.get("desktop_pinned", False)
 
         self.offset_x = 0
         self.offset_y = 0
@@ -227,7 +231,7 @@ class GeminiWidget:
         )
         self.canvas.pack(fill="both", expand=True)
 
-        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, radius=24)
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, radius=36)
 
         # 2. Inner Container inside the rounded card
         self.card_frame = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
@@ -303,6 +307,15 @@ class GeminiWidget:
         self.btn_close.bind("<Enter>", lambda e: self.btn_close.config(bg="#d93025", fg="#ffffff"))
         self.btn_close.bind("<Leave>", lambda e: self.btn_close.config(bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED))
 
+        # Minimize button (between Pin and Close)
+        self.btn_min = tk.Button(
+            self.header_frame,
+            text="—",
+            command=self.hide_to_tray,
+            **icon_btn_style
+        )
+        self.btn_min.pack(side="right", padx=1)
+
         # Always-on-Top Pin button
         pin_color = COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED
         self.btn_pin = tk.Button(
@@ -322,6 +335,28 @@ class GeminiWidget:
             **icon_btn_style
         )
         self.btn_api_key.pack(side="right", padx=1)
+
+        # Task Memo List Button (left of API Key button)
+        self.btn_tasks = tk.Button(
+            self.header_frame,
+            text="📝",
+            command=self.toggle_task_drawer,
+            **icon_btn_style
+        )
+        self.btn_tasks.pack(side="right", padx=1)
+
+        # WorkerW Desktop Pin Button (leftmost of right-side buttons)
+        self.btn_desktop_pin = tk.Button(
+            self.header_frame,
+            text="🖥",
+            command=self.toggle_desktop_pin,
+            **icon_btn_style
+        )
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
+        self.btn_desktop_pin.pack(side="right", padx=1)
+
+        if self.desktop_pinned:
+            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
 
         # 4. Status Banner (Android Snackbar / Chip style)
         self.status_label = tk.Label(
@@ -477,15 +512,21 @@ class GeminiWidget:
             self.context_menu.grab_release()
 
     def _start_drag(self, event):
+        if self.desktop_pinned:
+            return
         self.offset_x = event.x_root - self.root.winfo_x()
         self.offset_y = event.y_root - self.root.winfo_y()
 
     def _do_drag(self, event):
+        if self.desktop_pinned:
+            return
         new_x = event.x_root - self.offset_x
         new_y = event.y_root - self.offset_y
         self.root.geometry(f"+{new_x}+{new_y}")
 
     def _end_drag(self, event):
+        if self.desktop_pinned:
+            return
         self.save_settings()
 
     def _update_placeholder(self, event=None):
@@ -679,6 +720,163 @@ class GeminiWidget:
         )
         btn_web.pack(side="right")
 
+    def send_task_memo(self, memo_text: str):
+        """Inserts memo text into the main widget input box and triggers submit_prompt."""
+        if not memo_text.strip():
+            return
+        self.text_input.delete("1.0", "end")
+        self.text_input.insert("1.0", memo_text.strip())
+        self._update_placeholder()
+        self.submit_prompt()
+
+    def toggle_task_drawer(self):
+        """Toggles the Task Memo list window (same height=240, resizable width, scrollable)."""
+        if self.task_window and self.task_window.winfo_exists():
+            self.task_window.destroy()
+            self.task_window = None
+            return
+
+        self.task_window = tk.Toplevel(self.root)
+        self.task_window.title("Task Memos")
+        self.task_window.geometry(f"280x{WIDGET_HEIGHT}")
+        self.task_window.minsize(220, WIDGET_HEIGHT)
+        self.task_window.maxsize(700, WIDGET_HEIGHT)
+        self.task_window.resizable(True, False)
+        self.task_window.configure(bg=COLOR_BG_SURFACE)
+        self.task_window.attributes("-topmost", self.always_on_top)
+
+        wx = self.root.winfo_x()
+        wy = self.root.winfo_y()
+        target_x = max(10, wx - 290) if wx > 300 else wx + WIDGET_WIDTH + 10
+        self.task_window.geometry(f"+{target_x}+{wy}")
+
+        header = tk.Frame(self.task_window, bg=COLOR_BG_SURFACE, padx=10, pady=6)
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text="📝 Task 메모 (클릭 시 즉시 전송)",
+            bg=COLOR_BG_SURFACE,
+            fg=COLOR_PRIMARY,
+            font=("Segoe UI", 9, "bold")
+        ).pack(side="left")
+
+        add_frame = tk.Frame(self.task_window, bg=COLOR_BG_SURFACE, padx=8, pady=4)
+        add_frame.pack(fill="x")
+
+        memo_var = tk.StringVar()
+        memo_entry = tk.Entry(
+            add_frame,
+            textvariable=memo_var,
+            bg=COLOR_BG_CARD,
+            fg=COLOR_TEXT_MAIN,
+            insertbackground=COLOR_PRIMARY,
+            font=("Segoe UI", 9),
+            relief="flat",
+            bd=3
+        )
+        memo_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+        list_container = tk.Frame(self.task_window, bg=COLOR_BG_SURFACE, padx=8, pady=4)
+        list_container.pack(fill="both", expand=True)
+
+        scrollbar = tk.Scrollbar(list_container, orient="vertical")
+        scrollbar.pack(side="right", fill="y")
+
+        canvas = tk.Canvas(
+            list_container,
+            bg=COLOR_BG_SURFACE,
+            highlightthickness=0,
+            yscrollcommand=scrollbar.set
+        )
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.config(command=canvas.yview)
+
+        inner_frame = tk.Frame(canvas, bg=COLOR_BG_SURFACE)
+        canvas_window = canvas.create_window((0, 0), window=inner_frame, anchor="nw")
+
+        def _on_frame_configure(event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _on_canvas_configure(event):
+            canvas.itemconfig(canvas_window, width=event.width)
+
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        inner_frame.bind("<Configure>", _on_frame_configure)
+        canvas.bind("<Configure>", _on_canvas_configure)
+        canvas.bind("<MouseWheel>", _on_mousewheel)
+        inner_frame.bind("<MouseWheel>", _on_mousewheel)
+
+        def render_memos():
+            for child in inner_frame.winfo_children():
+                child.destroy()
+            for idx, text in enumerate(self.task_memos):
+                row = tk.Frame(inner_frame, bg=COLOR_BG_CARD, pady=2, padx=4)
+                row.pack(fill="x", pady=2)
+                row.bind("<MouseWheel>", _on_mousewheel)
+
+                btn_memo = tk.Button(
+                    row,
+                    text=text,
+                    command=lambda t=text: self.send_task_memo(t),
+                    bg=COLOR_BG_CARD,
+                    fg=COLOR_TEXT_MAIN,
+                    activebackground=COLOR_OUTLINE,
+                    activeforeground="#ffffff",
+                    relief="flat",
+                    bd=0,
+                    anchor="w",
+                    font=("Segoe UI", 9),
+                    cursor="hand2"
+                )
+                btn_memo.pack(side="left", fill="x", expand=True)
+                btn_memo.bind("<MouseWheel>", _on_mousewheel)
+
+                btn_del = tk.Button(
+                    row,
+                    text="✕",
+                    command=lambda i=idx: delete_memo(i),
+                    bg=COLOR_BG_CARD,
+                    fg=COLOR_TEXT_MUTED,
+                    relief="flat",
+                    bd=0,
+                    font=("Segoe UI", 8),
+                    cursor="hand2"
+                )
+                btn_del.pack(side="right", padx=2)
+            _on_frame_configure()
+
+        def add_memo(event=None):
+            txt = memo_var.get().strip()
+            if txt:
+                self.task_memos.append(txt)
+                memo_var.set("")
+                self.save_settings()
+                render_memos()
+
+        def delete_memo(index: int):
+            if 0 <= index < len(self.task_memos):
+                self.task_memos.pop(index)
+                self.save_settings()
+                render_memos()
+
+        memo_entry.bind("<Return>", add_memo)
+        tk.Button(
+            add_frame,
+            text="+",
+            command=add_memo,
+            bg=COLOR_PRIMARY,
+            fg=COLOR_ON_PRIMARY,
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 9, "bold"),
+            width=3,
+            cursor="hand2"
+        ).pack(side="right")
+
+        render_memos()
+
     def open_api_key_dialog(self):
         """Opens a modal dialog to input or update the Gemini API key."""
         dialog = tk.Toplevel(self.root)
@@ -778,6 +976,21 @@ class GeminiWidget:
         self.status_label.config(text="질문을 작성하고 Enter를 누르세요", fg=COLOR_TEXT_MUTED)
         self.status_reset_timer = None
 
+    def toggle_desktop_pin(self):
+        self.desktop_pinned = not self.desktop_pinned
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
+            self.root.attributes("-topmost", False)
+            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
+        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
+        if not ok and self.desktop_pinned:
+            self.desktop_pinned = False
+            self.flash_status("⚠️ 바탕화면(WorkerW) 결합 실패", fg=COLOR_WARNING, duration=2000)
+            return
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
+        msg = "🖥 바탕화면에 고정됨 (이동 잠금)" if self.desktop_pinned else "🖥 바탕화면 고정 해제"
+        self.flash_status(msg, fg=COLOR_PRIMARY, duration=1800)
+
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
         self.root.attributes("-topmost", self.always_on_top)
@@ -854,7 +1067,29 @@ class GeminiWidget:
         sys.exit(0)
 
 
+PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widget.pid")
+
+
+def ensure_single_instance():
+    """Terminates any previous widget instance so only 1 task stays alive."""
+    current_pid = os.getpid()
+    if os.path.exists(PID_FILE):
+        try:
+            with open(PID_FILE, "r", encoding="utf-8") as f:
+                old_pid = int(f.read().strip())
+            if old_pid and old_pid != current_pid:
+                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
+        except Exception:
+            pass
+    try:
+        with open(PID_FILE, "w", encoding="utf-8") as f:
+            f.write(str(current_pid))
+    except Exception:
+        pass
+
+
 def main():
+    ensure_single_instance()
     root = tk.Tk()
     app = GeminiWidget(root)
     root.protocol("WM_DELETE_WINDOW", app.hide_to_tray)

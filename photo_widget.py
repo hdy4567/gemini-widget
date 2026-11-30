@@ -1,0 +1,584 @@
+"""
+Google Photos Floating Slideshow Widget (Material You Rounded Purple Design)
+- Displays photos from Google Photos Picker API or a local/synced folder.
+- Automatically cycles through photos at configurable intervals (default: 10s).
+- Single-instance PID guard (photo_widget.pid) so only 1 photo widget runs at a time.
+"""
+
+import os
+import sys
+import json
+import threading
+import tkinter as tk
+from tkinter import filedialog
+from PIL import Image, ImageTk, ImageOps, ImageDraw
+import photos_client
+import logger
+import desktop_pin
+
+try:
+    import pystray
+    HAS_PYSTRAY = True
+except ImportError:
+    HAS_PYSTRAY = False
+
+WIDGET_WIDTH = 320
+WIDGET_HEIGHT = 240
+SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_settings.json")
+PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_widget.pid")
+
+# Business-Standard Clean Slate Theme
+COLOR_TRANSPARENT_KEY = "#010101"
+COLOR_BG_SURFACE = "#1f242d"
+COLOR_BG_CARD = "#282e38"
+COLOR_OUTLINE = "#3b4252"
+COLOR_PRIMARY = "#4f8cff"
+COLOR_ON_PRIMARY = "#ffffff"
+COLOR_TEXT_MAIN = "#eceff4"
+COLOR_TEXT_MUTED = "#9aa5b1"
+
+
+def ensure_single_instance():
+    current_pid = os.getpid()
+    if os.path.exists(PID_FILE):
+        try:
+            with open(PID_FILE, "r", encoding="utf-8") as f:
+                old_pid = int(f.read().strip())
+            if old_pid and old_pid != current_pid:
+                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
+        except Exception:
+            pass
+    try:
+        with open(PID_FILE, "w", encoding="utf-8") as f:
+            f.write(str(current_pid))
+    except Exception:
+        pass
+
+
+class PhotoWidget:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.settings = self.load_settings()
+        self.always_on_top = self.settings.get("always_on_top", True)
+        self.interval_sec = self.settings.get("interval_sec", 10)
+        self.folder_path = self.settings.get("folder_path", "")
+        self.shape = self.settings.get("shape", "rounded")
+        self.widget_width = max(180, min(800, int(self.settings.get("width", WIDGET_WIDTH))))
+        self.widget_height = max(140, min(600, int(self.settings.get("height", WIDGET_HEIGHT))))
+        self.paused = False
+        self.desktop_pinned = False
+
+        self.picker_client = photos_client.GooglePhotosPickerClient()
+        self.image_paths = []
+        self.current_index = 0
+        self.current_photo_ref = None
+        self.slide_timer = None
+        self.tray_icon = None
+        self.offset_x = 0
+        self.offset_y = 0
+
+        self._setup_window()
+        self._build_ui()
+        self._bind_events()
+        self._load_initial_images()
+        self._setup_tray()
+
+    def load_settings(self) -> dict:
+        defaults = {
+            "x": None,
+            "y": None,
+            "always_on_top": True,
+            "interval_sec": 10,
+            "folder_path": "",
+            "shape": "rounded",
+            "desktop_pinned": False,
+        }
+        if os.path.exists(SETTINGS_FILE):
+            try:
+                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                    defaults.update(json.load(f))
+            except Exception:
+                pass
+        return defaults
+
+    def save_settings(self):
+        try:
+            self.settings["always_on_top"] = self.always_on_top
+            self.settings["interval_sec"] = self.interval_sec
+            self.settings["folder_path"] = self.folder_path
+            self.settings["shape"] = self.shape
+            self.settings["desktop_pinned"] = self.desktop_pinned
+            self.settings["width"] = self.widget_width
+            self.settings["height"] = self.widget_height
+            if self.root.state() == "normal":
+                self.settings["x"] = self.root.winfo_x()
+                self.settings["y"] = self.root.winfo_y()
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.settings, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _setup_window(self):
+        self.root.title("Gemini Photo Widget")
+        self.root.geometry(f"{self.widget_width}x{self.widget_height}")
+        self.root.resizable(False, False)
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", self.always_on_top)
+        self.root.configure(bg=COLOR_TRANSPARENT_KEY)
+        try:
+            self.root.attributes("-transparentcolor", COLOR_TRANSPARENT_KEY)
+        except Exception:
+            self.root.configure(bg=COLOR_BG_SURFACE)
+
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        sx, sy = self.settings.get("x"), self.settings.get("y")
+        if sx is not None and sy is not None:
+            px = max(0, min(sx, screen_w - self.widget_width))
+            py = max(0, min(sy, screen_h - self.widget_height))
+        else:
+            px = screen_w - self.widget_width - 50
+            py = max(40, screen_h - self.widget_height - 360)
+        self.root.geometry(f"+{px}+{py}")
+
+    def _draw_rounded_card(self, canvas, w, h, r=36):
+        canvas.delete("frame_bg")
+        shape = getattr(self, "shape", "rounded")
+        if shape == "circle":
+            canvas.create_oval(2, 2, w - 2, h - 2, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+        elif shape == "pill":
+            # Draw true pill without vertical chord artifacts
+            d = h - 4
+            canvas.create_oval(2, 2, 2 + d, h - 2, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+            canvas.create_oval(w - 2 - d, 2, w - 2, h - 2, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+            canvas.create_rectangle(2 + d // 2, 2, w - 2 - d // 2, h - 2, fill=COLOR_BG_SURFACE, outline="", tags="frame_bg")
+            canvas.create_line(2 + d // 2, 2, w - 2 - d // 2, 2, fill=COLOR_OUTLINE, width=2, tags="frame_bg")
+            canvas.create_line(2 + d // 2, h - 2, w - 2 - d // 2, h - 2, fill=COLOR_OUTLINE, width=2, tags="frame_bg")
+        elif shape == "polaroid":
+            canvas.create_rectangle(2, 2, w - 2, h - 2, fill="#f8f9fa", outline="#dee2e6", width=2, tags="frame_bg")
+        elif shape == "flower":
+            cx, cy = w // 2, h // 2
+            rx, ry = w // 2 - 8, h // 2 - 8
+            import math
+            pts = []
+            for i in range(48):
+                ang = (2 * math.pi * i) / 48
+                scallop = 1.0 + 0.06 * math.cos(8 * ang)
+                pts.extend([cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)])
+            canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+        else:
+            # Default Android-style transparent frame: no opaque box behind the photo
+            pass
+        canvas.tag_lower("frame_bg")
+
+    def _build_ui(self):
+        self.canvas = tk.Canvas(
+            self.root, width=self.widget_width, height=self.widget_height,
+            bg=COLOR_TRANSPARENT_KEY, highlightthickness=0
+        )
+        self.canvas.pack(fill="both", expand=True)
+        self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height, r=16)
+
+        self.card = tk.Frame(self.canvas, bg=COLOR_TRANSPARENT_KEY)
+        self.card_win = self.canvas.create_window(
+            (self.widget_width // 2, self.widget_height // 2),
+            window=self.card, width=self.widget_width - 4, height=self.widget_height - 4
+        )
+
+        # Full-bleed Photo Display Area (fills entire card)
+        self.img_label = tk.Label(
+            self.card, text="☁️\n\nGoogle Photos 사진을 선택하세요",
+            bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 10),
+            wraplength=240, justify="center"
+        )
+        self.img_label.place(x=0, y=0, relwidth=1, relheight=1)
+
+        # Compact Floating Top-Right Action Pill (no clunky full-width bar)
+        PILL_BG = "#141820"
+        PILL_HOVER = "#252c3a"
+        self.header = tk.Frame(self.card, bg=PILL_BG, highlightbackground="#2d3545", highlightthickness=1)
+
+        btn_cfg = {
+            "bg": PILL_BG, "fg": "#d8dee9",
+            "activebackground": PILL_HOVER, "activeforeground": "#ffffff",
+            "relief": "flat", "bd": 0, "width": 2, "cursor": "hand2", "font": ("Segoe UI", 9)
+        }
+        tk.Button(self.header, text="✕", command=self.hide_to_tray, **btn_cfg).pack(side="right", padx=(0, 3), pady=2)
+        tk.Button(self.header, text="—", command=self.hide_to_tray, **btn_cfg).pack(side="right", pady=2)
+        self.btn_pin = tk.Button(self.header, text="📌", command=self.toggle_pin, **btn_cfg)
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else "#8892a4")
+        self.btn_pin.pack(side="right", pady=2)
+        tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right", pady=2)
+        self.btn_design = tk.Button(self.header, text="🎨", command=self.show_design_menu, **btn_cfg)
+        self.btn_design.pack(side="right", pady=2)
+        self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else "#8892a4")
+        self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
+
+        # Compact Floating Bottom Playback Pill
+        self.bottom = tk.Frame(self.card, bg=PILL_BG, highlightbackground="#2d3545", highlightthickness=1)
+
+        self.status_lbl = tk.Label(
+            self.bottom, text=f"{self.interval_sec}s",
+            bg=PILL_BG, fg="#9aa5b1", font=("Segoe UI", 8)
+        )
+        self.status_lbl.pack(side="left", padx=(8, 4), pady=2)
+
+        ctrl_cfg = {
+            "bg": PILL_BG, "fg": "#eceff4", "activebackground": PILL_HOVER,
+            "activeforeground": "#ffffff", "relief": "flat",
+            "bd": 0, "font": ("Segoe UI", 8), "padx": 5, "cursor": "hand2"
+        }
+        tk.Button(self.bottom, text="▶", command=self.next_photo, **ctrl_cfg).pack(side="right", padx=(0, 4), pady=2)
+        self.btn_pause = tk.Button(self.bottom, text="⏸", command=self.toggle_pause, **ctrl_cfg)
+        self.btn_pause.pack(side="right", pady=2)
+        tk.Button(self.bottom, text="◀", command=self.prev_photo, **ctrl_cfg).pack(side="right", pady=2)
+
+        # Hover Resize Grip (bottom-right)
+        self.resize_grip = tk.Label(
+            self.card, text="↘", bg=PILL_BG, fg="#9aa5b1",
+            font=("Segoe UI", 8, "bold"), cursor="size_nw_se", padx=3, pady=0
+        )
+        self.resize_grip.bind("<Button-1>", self._start_resize)
+        self.resize_grip.bind("<B1-Motion>", self._do_resize)
+        self.resize_grip.bind("<ButtonRelease-1>", self._end_resize)
+
+        # Hover show/hide bindings
+        self.root.bind("<Enter>", self._on_hover_enter)
+        self.root.bind("<Leave>", self._on_hover_leave)
+
+        # Right-click interval, size & account menu
+        self.menu = tk.Menu(self.root, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        size_menu = tk.Menu(self.menu, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        for w, h, label in [(240, 180, "소형 (240×180)"), (320, 240, "기본 (320×240)"), (420, 315, "중형 (420×315)"), (520, 390, "대형 (520×390)")]:
+            size_menu.add_command(label=label, command=lambda ww=w, hh=h: self.set_size(ww, hh))
+        self.menu.add_cascade(label="📐 크기 조절", menu=size_menu)
+        self.menu.add_separator()
+        self.menu.add_command(label="👤 Google 계정 전환/선택", command=lambda: self.start_google_photos_picker(force_select=True))
+        self.menu.add_separator()
+        for sec, label in [(5, "5초"), (10, "10초"), (30, "30초"), (60, "1분"), (300, "5분")]:
+            self.menu.add_command(label=f"⏱ 전환 간격: {label}", command=lambda s=sec: self.set_interval(s))
+        self.menu.add_separator()
+        self.menu.add_command(label="✕ 종료", command=self.quit_app)
+
+    def _bind_events(self):
+        for w in (self.header, self.canvas, self.card, self.img_label):
+            w.bind("<Button-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._do_drag)
+            w.bind("<ButtonRelease-1>", lambda e: self.save_settings())
+            w.bind("<Button-3>", self._show_menu)
+        self.img_label.bind("<Button-3>", self._show_menu)
+
+    def _show_menu(self, event):
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    def _on_hover_enter(self, event=None):
+        self.header.place(relx=1.0, x=-12, y=12, anchor="ne")
+        self.bottom.place(relx=0.5, rely=1.0, y=-12, anchor="s")
+        self.resize_grip.place(relx=1.0, rely=1.0, x=-8, y=-8, anchor="se")
+        self.header.lift()
+        self.bottom.lift()
+        self.resize_grip.lift()
+
+    def _on_hover_leave(self, event=None):
+        px, py = self.root.winfo_pointerxy()
+        rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+        rw, rh = self.root.winfo_width(), self.root.winfo_height()
+        if rx <= px <= rx + rw and ry <= py <= ry + rh:
+            return
+        self.header.place_forget()
+        self.bottom.place_forget()
+        self.resize_grip.place_forget()
+
+    def _start_resize(self, event):
+        if self.desktop_pinned:
+            return
+        self._resize_start_x = event.x_root
+        self._resize_start_y = event.y_root
+        self._resize_orig_w = self.widget_width
+        self._resize_orig_h = self.widget_height
+
+    def _do_resize(self, event):
+        if self.desktop_pinned:
+            return
+        nw = max(180, min(800, self._resize_orig_w + (event.x_root - self._resize_start_x)))
+        nh = max(140, min(600, self._resize_orig_h + (event.y_root - self._resize_start_y)))
+        self.set_size(nw, nh, refresh_photo=False)
+
+    def _end_resize(self, event):
+        if self.desktop_pinned:
+            return
+        if self.image_paths:
+            self.show_current_photo()
+        self.save_settings()
+
+    def set_size(self, w: int, h: int, refresh_photo: bool = True):
+        self.widget_width = max(180, min(800, int(w)))
+        self.widget_height = max(140, min(600, int(h)))
+        self.root.geometry(f"{self.widget_width}x{self.widget_height}")
+        self.canvas.config(width=self.widget_width, height=self.widget_height)
+        self.canvas.coords(self.card_win, self.widget_width // 2, self.widget_height // 2)
+        self.canvas.itemconfig(self.card_win, width=self.widget_width - 4, height=self.widget_height - 4)
+        self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height)
+        if refresh_photo:
+            if self.image_paths:
+                self.show_current_photo()
+            self.save_settings()
+
+    def _start_drag(self, event):
+        if self.desktop_pinned:
+            return
+        self.offset_x = event.x_root - self.root.winfo_x()
+        self.offset_y = event.y_root - self.root.winfo_y()
+
+    def _do_drag(self, event):
+        if self.desktop_pinned:
+            return
+        self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
+
+    def show_design_menu(self):
+        design_menu = tk.Menu(self.root, tearoff=0, bg=COLOR_BG_CARD, fg=COLOR_TEXT_MAIN)
+        shapes = [
+            ("rounded", "⬜ 둥글둥글 라운드 (기본)"),
+            ("circle", "⚪ 원형 액자 (Circle)"),
+            ("pill", "💊 캡슐형 (Pill)"),
+            ("polaroid", "🖼 폴라로이드 액자 (Polaroid)"),
+            ("flower", "🌸 구글 포토 꽃잎 (Flower)"),
+        ]
+        for key, label in shapes:
+            mark = "✓ " if self.shape == key else "   "
+            design_menu.add_command(label=f"{mark}{label}", command=lambda s=key: self.set_shape(s))
+        try:
+            x = self.btn_design.winfo_rootx()
+            y = self.btn_design.winfo_rooty() + self.btn_design.winfo_height()
+            design_menu.tk_popup(x, y)
+        finally:
+            design_menu.grab_release()
+
+    def set_shape(self, shape: str):
+        self.shape = shape
+        self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height)
+        if self.image_paths:
+            self.show_current_photo()
+        self.save_settings()
+        self.status_lbl.config(text=f"디자인: {shape}")
+
+    def toggle_desktop_pin(self):
+        self.desktop_pinned = not self.desktop_pinned
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
+            self.root.attributes("-topmost", False)
+            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
+        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
+        if not ok and self.desktop_pinned:
+            self.desktop_pinned = False
+            self.status_lbl.config(text="WorkerW 고정 실패")
+            return
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
+        self.status_lbl.config(text="바탕화면 고정됨 (이동 잠금)" if self.desktop_pinned else "고정 해제됨")
+
+    def toggle_pin(self):
+        self.always_on_top = not self.always_on_top
+        self.root.attributes("-topmost", self.always_on_top)
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
+        self.save_settings()
+
+    def set_interval(self, sec: int):
+        self.interval_sec = sec
+        self.status_lbl.config(text=f"{sec}초 간격")
+        self.save_settings()
+        self._schedule_next()
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        self.btn_pause.config(text="▶" if self.paused else "⏸")
+        if not self.paused:
+            self._schedule_next()
+
+    def _load_initial_images(self):
+        if self.folder_path and os.path.isdir(self.folder_path):
+            self.image_paths = photos_client.list_local_images(self.folder_path)
+        if not self.image_paths:
+            self.image_paths = photos_client.list_cached_images()
+        if self.image_paths:
+            self.show_current_photo()
+            self._schedule_next()
+
+    def choose_local_folder(self):
+        folder = filedialog.askdirectory(title="사진 폴더 선택")
+        if folder:
+            self.folder_path = folder
+            self.save_settings()
+            self.image_paths = photos_client.list_local_images(folder)
+            self.current_index = 0
+            if self.image_paths:
+                self.show_current_photo()
+                self._schedule_next()
+            else:
+                self.img_label.config(image="", text="선택한 폴더에 이미지가 없습니다")
+
+    def start_google_photos_picker(self, force_select: bool = False):
+        if not self.picker_client.is_configured():
+            self.status_lbl.config(text="credentials.json 필요")
+            return
+        self.status_lbl.config(text="구글 포토 연결 중...")
+
+        def run():
+            if force_select:
+                self.picker_client.authenticate(force_select_account=True)
+            paths = self.picker_client.pick_and_download_photos(
+                status_cb=lambda m: self.root.after(0, lambda: self.status_lbl.config(text=m[:22]))
+            )
+            if paths:
+                self.image_paths = paths
+                self.current_index = 0
+                self.root.after(0, self.show_current_photo)
+                self.root.after(0, self._schedule_next)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _apply_shape_mask(self, img: Image.Image) -> Image.Image:
+        """Masks the image directly into the selected frame shape with transparent corners."""
+        w, h = self.widget_width - 8, self.widget_height - 8
+        img = ImageOps.fit(img.convert("RGBA"), (w, h), Image.Resampling.LANCZOS)
+        mask = Image.new("L", (w, h), 0)
+        draw = ImageDraw.Draw(mask)
+        shape = getattr(self, "shape", "rounded")
+
+        if shape == "circle":
+            d = min(w, h)
+            ox, oy = (w - d) // 2, (h - d) // 2
+            draw.ellipse((ox, oy, ox + d, oy + d), fill=255)
+        elif shape == "pill":
+            r = min(w, h) // 2
+            draw.rounded_rectangle((0, 0, w, h), radius=r, fill=255)
+        elif shape == "polaroid":
+            draw.rectangle((4, 4, w - 4, h - 14), fill=255)
+        elif shape == "flower":
+            import math
+            cx, cy = w // 2, h // 2
+            rx, ry = w // 2 - 4, h // 2 - 4
+            pts = []
+            for i in range(60):
+                ang = (2 * math.pi * i) / 60
+                scallop = 1.0 + 0.06 * math.cos(8 * ang)
+                pts.append((cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)))
+            draw.polygon(pts, fill=255)
+        else:
+            draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, fill=255)
+
+        bg = Image.new("RGBA", (w, h), (1, 1, 1, 255))
+        bg.paste(img, (0, 0), mask)
+
+        # Subtle glass rim highlight for premium Android/iOS widget look
+        if shape == "rounded":
+            rim = ImageDraw.Draw(bg)
+            rim.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, outline=(255, 255, 255, 45), width=2)
+        return bg
+
+    def show_current_photo(self):
+        if not self.image_paths:
+            return
+        path = self.image_paths[self.current_index % len(self.image_paths)]
+        try:
+            img = Image.open(path)
+            img = ImageOps.exif_transpose(img)
+            shaped = self._apply_shape_mask(img)
+            self.current_photo_ref = ImageTk.PhotoImage(shaped)
+            self.img_label.config(image=self.current_photo_ref, text="", bg=COLOR_TRANSPARENT_KEY)
+            self.status_lbl.config(
+                text=f"{self.current_index + 1}/{len(self.image_paths)} ({self.interval_sec}s)"
+            )
+        except Exception as e:
+            logger.warn(f"Failed to load image {path}: {e}")
+
+    def next_photo(self):
+        if not self.image_paths:
+            return
+        self.current_index = (self.current_index + 1) % len(self.image_paths)
+        self.show_current_photo()
+        self._schedule_next()
+
+    def prev_photo(self):
+        if not self.image_paths:
+            return
+        self.current_index = (self.current_index - 1) % len(self.image_paths)
+        self.show_current_photo()
+        self._schedule_next()
+
+    def _schedule_next(self):
+        if self.slide_timer:
+            self.root.after_cancel(self.slide_timer)
+        if not self.paused and self.image_paths:
+            self.slide_timer = self.root.after(self.interval_sec * 1000, self.next_photo)
+
+    def _setup_tray(self):
+        """Initializes system tray icon so PhotoWidget stays alive in the tray."""
+        if not HAS_PYSTRAY:
+            return
+
+        def create_tray_img():
+            img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            draw.rounded_rectangle([4, 4, 60, 60], radius=14, fill="#4f8cff")
+            draw.rounded_rectangle([14, 18, 50, 46], radius=4, fill="#ffffff")
+            draw.polygon([(18, 42), (28, 30), (36, 38), (42, 32), (48, 42)], fill="#4f8cff")
+            return img
+
+        def run_tray():
+            menu = pystray.Menu(
+                pystray.MenuItem("🖼 포토 위젯 열기", self.show_from_tray, default=True),
+                pystray.MenuItem("📌 항상 위에 고정", lambda icon, item: self.root.after(0, self.toggle_pin), checked=lambda item: self.always_on_top),
+                pystray.MenuItem("🖥 바탕화면 고정", lambda icon, item: self.root.after(0, self.toggle_desktop_pin), checked=lambda item: self.desktop_pinned),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("✕ 완전 종료", lambda icon, item: self.root.after(0, self.quit_app)),
+            )
+            self.tray_icon = pystray.Icon("gemini_photo_widget", create_tray_img(), "Gemini Photo Widget", menu)
+            self.tray_icon.run()
+
+        threading.Thread(target=run_tray, daemon=True).start()
+
+    def hide_to_tray(self):
+        self.save_settings()
+        self.root.withdraw()
+
+    def show_from_tray(self, icon=None, item=None):
+        self.root.after(0, self._restore_window)
+
+    def _restore_window(self):
+        self.root.deiconify()
+        self.root.lift()
+
+    def quit_app(self):
+        self.save_settings()
+        if self.tray_icon:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                pass
+        self.root.destroy()
+        sys.exit(0)
+
+
+def main():
+    try:
+        ensure_single_instance()
+        root = tk.Tk()
+        PhotoWidget(root)
+        root.mainloop()
+    except Exception as e:
+        import traceback
+        from tkinter import messagebox
+        err_msg = traceback.format_exc()
+        logger.error(f"PhotoWidget startup crash: {err_msg}")
+        try:
+            messagebox.showerror("Photo Widget 오류", f"실행 중 오류가 발생했습니다:\n{e}\n\n로그: gemini_widget.log")
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()
