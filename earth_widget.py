@@ -332,34 +332,12 @@ class EarthWidget:
         webbrowser.open_new_tab(f"https://earth.google.com/web/@{lat},{lon},15000a,35y,0h,0t,0r")
 
     def next_location(self):
-        # 20% Curated (UNESCO + Iconic), 80% Random Wikipedia GeoSearch
-        if USE_EARTHVIEW_CURATED or random.random() < CURATED_PROBABILITY:
-            name, lat, lon, zoom = pick_earthview_curated()
-            is_random = False
-        else:
-            lat, lon, zoom = pick_random_land_coords()
-            name = f"Exploring ({lat:.2f}, {lon:.2f})..."
-            is_random = True
-
+        name, lat, lon, zoom = random.choice(CURATED_EARTH_LOCATIONS)
         self.current_coords = (lat, lon)
         self.loc_lbl.config(text=f"📍 {name}")
 
         def load():
             try:
-                nonlocal lat, lon
-                if is_random:
-                    if USE_WIKIPEDIA_GEOSEARCH:
-                        wiki_name, w_lat, w_lon = find_wikipedia_landmark(lat, lon)
-                        if wiki_name:
-                            lat, lon = w_lat, w_lon
-                            self.current_coords = (lat, lon)
-                            self.root.after(0, lambda n=wiki_name: self.loc_lbl.config(text=f"📍 {n}"))
-                        else:
-                            resolved = reverse_geocode(lat, lon)
-                            self.root.after(0, lambda r=resolved: self.loc_lbl.config(text=f"📍 {r}"))
-                    else:
-                        resolved = reverse_geocode(lat, lon)
-                        self.root.after(0, lambda r=resolved: self.loc_lbl.config(text=f"📍 {r}"))
                 img = fetch_satellite_tile(lat, lon, zoom)
                 img = img.resize((288, 152), Image.Resampling.LANCZOS)
                 self.root.after(0, lambda: self._set_image(img))
