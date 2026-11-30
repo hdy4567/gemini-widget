@@ -13,6 +13,7 @@ import math
 import random
 import threading
 import webbrowser
+from collections import deque
 import tkinter as tk
 import requests
 from PIL import Image, ImageTk, ImageDraw
@@ -165,9 +166,14 @@ class EarthWidget:
         self.offset_x = 0
         self.offset_y = 0
 
+        self.prefetch_queue = deque()
+        self.queue_lock = threading.Lock()
+        self.refill_running = False
+
         self._setup_window()
         self._build_ui()
         self._bind_events()
+        self._trigger_refill()
         self.next_location()
 
     def load_settings(self) -> dict:
@@ -331,20 +337,79 @@ class EarthWidget:
         lat, lon = self.current_coords
         webbrowser.open_new_tab(f"https://earth.google.com/web/@{lat},{lon},15000a,35y,0h,0t,0r")
 
-    def next_location(self):
-        name, lat, lon, zoom = random.choice(CURATED_EARTH_LOCATIONS)
-        self.current_coords = (lat, lon)
-        self.loc_lbl.config(text=f"📍 {name}")
+    def _build_one_item(self):
+        """Fetches 1 Earth item (80% local/random Wikipedia, 20% curated UNESCO/EarthView)."""
+        if random.random() < CURATED_PROBABILITY:
+            name, lat, lon, zoom = pick_earthview_curated()
+        else:
+            lat, lon, zoom = pick_random_land_coords()
+            wiki_name, w_lat, w_lon = find_wikipedia_landmark(lat, lon)
+            if wiki_name:
+                lat, lon = w_lat, w_lon
+                name = wiki_name
+            else:
+                name = reverse_geocode(lat, lon)
+        img = fetch_satellite_tile(lat, lon, zoom)
+        img = img.resize((288, 152), Image.Resampling.LANCZOS)
+        return (name, lat, lon, img)
 
-        def load():
+    def _trigger_refill(self):
+        """Asynchronously refills prefetch_queue up to 5 items whenever length <= 4."""
+        with self.queue_lock:
+            if self.refill_running or len(self.prefetch_queue) >= 5:
+                return
+            self.refill_running = True
+
+        def worker():
             try:
-                img = fetch_satellite_tile(lat, lon, zoom)
-                img = img.resize((288, 152), Image.Resampling.LANCZOS)
-                self.root.after(0, lambda: self._set_image(img))
-            except Exception as e:
-                logger.warn(f"Earth tile fetch failed: {e}")
+                while True:
+                    with self.queue_lock:
+                        if len(self.prefetch_queue) >= 5:
+                            break
+                    try:
+                        item = self._build_one_item()
+                        with self.queue_lock:
+                            self.prefetch_queue.append(item)
+                    except Exception as e:
+                        logger.warn(f"Prefetch item failed: {e}")
+                        break
+            finally:
+                with self.queue_lock:
+                    self.refill_running = False
 
-        threading.Thread(target=load, daemon=True).start()
+        threading.Thread(target=worker, daemon=True).start()
+
+    def next_location(self):
+        item = None
+        with self.queue_lock:
+            if self.prefetch_queue:
+                item = self.prefetch_queue.popleft()
+            need_refill = len(self.prefetch_queue) <= 4
+
+        if need_refill:
+            self._trigger_refill()
+
+        if item:
+            name, lat, lon, img = item
+            self.current_coords = (lat, lon)
+            self.loc_lbl.config(text=f"📍 {name}")
+            self._set_image(img)
+        else:
+            # Instant fallback while queue warms up
+            name, lat, lon, zoom = pick_earthview_curated()
+            self.current_coords = (lat, lon)
+            self.loc_lbl.config(text=f"📍 {name}")
+
+            def load_now():
+                try:
+                    img = fetch_satellite_tile(lat, lon, zoom)
+                    img = img.resize((288, 152), Image.Resampling.LANCZOS)
+                    self.root.after(0, lambda: self._set_image(img))
+                except Exception as e:
+                    logger.warn(f"Earth tile fetch failed: {e}")
+
+            threading.Thread(target=load_now, daemon=True).start()
+
         if self.slide_timer:
             self.root.after_cancel(self.slide_timer)
         self.slide_timer = self.root.after(self.interval_sec * 1000, self.next_location)
