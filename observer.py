@@ -11,6 +11,7 @@ import ctypes
 import webbrowser
 from typing import Optional, Tuple, Callable, List
 import logger
+import cdp_client
 
 try:
     import uiautomation as auto
@@ -301,7 +302,11 @@ def dispatch_with_observation(
         if status_callback:
             status_callback(msg, color)
 
-    # Step 1: Search for existing Gemini / Browser window
+    # Primary Strategy: Real DOM observation & injection via CDP
+    if cdp_client.dispatch_via_cdp(prompt, target_url=target_url, status_cb=status_callback):
+        return True
+
+    # Step 1: Fallback - Search for existing Gemini / Browser window
     log("🔍 [1/3] Gemini 창 및 객체 탐색 중...", "#8ab4f8")
     hwnd, title = find_gemini_or_browser_window(exclude_hwnds)
 

@@ -3,3 +3,4 @@ __pycache__/
 .jules_state.md
 settings.json
 gemini_widget.log
+cdp_profile/
