@@ -93,7 +93,7 @@ class GeminiWidget:
         self.response_window = None
         self.task_window = None
         self.task_memos = self.settings.get("task_memos", [])
-        self.desktop_pinned = False
+        self.desktop_pinned = self.settings.get("desktop_pinned", False)
 
         self.offset_x = 0
         self.offset_y = 0
@@ -352,7 +352,11 @@ class GeminiWidget:
             command=self.toggle_desktop_pin,
             **icon_btn_style
         )
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
         self.btn_desktop_pin.pack(side="right", padx=1)
+
+        if self.desktop_pinned:
+            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
 
         # 4. Status Banner (Android Snackbar / Chip style)
         self.status_label = tk.Label(

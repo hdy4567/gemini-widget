@@ -91,6 +91,7 @@ class PhotoWidget:
             "interval_sec": 10,
             "folder_path": "",
             "shape": "rounded",
+            "desktop_pinned": False,
         }
         if os.path.exists(SETTINGS_FILE):
             try:
@@ -106,6 +107,7 @@ class PhotoWidget:
             self.settings["interval_sec"] = self.interval_sec
             self.settings["folder_path"] = self.folder_path
             self.settings["shape"] = self.shape
+            self.settings["desktop_pinned"] = self.desktop_pinned
             self.settings["width"] = self.widget_width
             self.settings["height"] = self.widget_height
             if self.root.state() == "normal":
