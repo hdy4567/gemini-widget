@@ -11,7 +11,7 @@ import json
 import threading
 import tkinter as tk
 from tkinter import filedialog
-from PIL import Image, ImageTk, ImageOps
+from PIL import Image, ImageTk, ImageOps, ImageDraw
 import photos_client
 import logger
 import desktop_pin
@@ -283,6 +283,8 @@ class PhotoWidget:
     def set_shape(self, shape: str):
         self.shape = shape
         self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT)
+        if self.image_paths:
+            self.show_current_photo()
         self.save_settings()
         self.status_lbl.config(text=f"디자인: {shape}")
 
@@ -358,6 +360,40 @@ class PhotoWidget:
 
         threading.Thread(target=run, daemon=True).start()
 
+    def _apply_shape_mask(self, img: Image.Image) -> Image.Image:
+        """Masks the image directly into the selected frame shape with transparent corners."""
+        w, h = WIDGET_WIDTH - 24, WIDGET_HEIGHT - 64
+        img = ImageOps.fit(img.convert("RGBA"), (w, h), Image.Resampling.LANCZOS)
+        mask = Image.new("L", (w, h), 0)
+        draw = ImageDraw.Draw(mask)
+        shape = getattr(self, "shape", "rounded")
+
+        if shape == "circle":
+            d = min(w, h)
+            ox, oy = (w - d) // 2, (h - d) // 2
+            draw.ellipse((ox, oy, ox + d, oy + d), fill=255)
+        elif shape == "pill":
+            r = min(w, h) // 2
+            draw.rounded_rectangle((0, 0, w, h), radius=r, fill=255)
+        elif shape == "polaroid":
+            draw.rectangle((4, 4, w - 4, h - 14), fill=255)
+        elif shape == "flower":
+            import math
+            cx, cy = w // 2, h // 2
+            rx, ry = w // 2 - 4, h // 2 - 4
+            pts = []
+            for i in range(60):
+                ang = (2 * math.pi * i) / 60
+                scallop = 1.0 + 0.06 * math.cos(8 * ang)
+                pts.append((cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)))
+            draw.polygon(pts, fill=255)
+        else:
+            draw.rounded_rectangle((0, 0, w, h), radius=24, fill=255)
+
+        bg = Image.new("RGBA", (w, h), (29, 27, 38, 255))
+        bg.paste(img, (0, 0), mask)
+        return bg
+
     def show_current_photo(self):
         if not self.image_paths:
             return
@@ -365,9 +401,9 @@ class PhotoWidget:
         try:
             img = Image.open(path)
             img = ImageOps.exif_transpose(img)
-            img.thumbnail((286, 152), Image.Resampling.LANCZOS)
-            self.current_photo_ref = ImageTk.PhotoImage(img)
-            self.img_label.config(image=self.current_photo_ref, text="")
+            shaped = self._apply_shape_mask(img)
+            self.current_photo_ref = ImageTk.PhotoImage(shaped)
+            self.img_label.config(image=self.current_photo_ref, text="", bg=COLOR_BG_SURFACE)
             self.status_lbl.config(
                 text=f"{self.current_index + 1}/{len(self.image_paths)} ({self.interval_sec}s)"
             )
