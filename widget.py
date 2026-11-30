@@ -36,19 +36,19 @@ WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
 
-# Material 3 Dark Theme Colors
+# Material 3 Purple Glow Dark Theme Colors
 COLOR_TRANSPARENT_KEY = "#010101"
-COLOR_BG_SURFACE = "#1e1f22"       # M3 Surface Container
-COLOR_BG_CARD = "#2b2b2e"          # M3 Surface Container High
-COLOR_OUTLINE = "#444746"          # M3 Outline Variant
-COLOR_PRIMARY = "#a8c7fa"          # M3 Primary Blue Accent
-COLOR_PRIMARY_HOVER = "#c2e7ff"
-COLOR_ON_PRIMARY = "#041e49"       # Text on Primary Button
-COLOR_TEXT_MAIN = "#e3e3e3"        # On Surface
-COLOR_TEXT_MUTED = "#8e918f"       # On Surface Variant
+COLOR_BG_SURFACE = "#16141f"       # Deep Purple Dark Surface
+COLOR_BG_CARD = "#211d30"          # Elevated Purple Card
+COLOR_OUTLINE = "#a855f7"          # Vibrant Purple Outer Border
+COLOR_PRIMARY = "#c084fc"          # Lavender Purple Accent
+COLOR_PRIMARY_HOVER = "#d8b4fe"
+COLOR_ON_PRIMARY = "#1e1035"       # Text on Primary Button
+COLOR_TEXT_MAIN = "#f3e8ff"        # Soft White-Lavender Text
+COLOR_TEXT_MUTED = "#a78bfa"       # Muted Lavender Text
 COLOR_SUCCESS = "#a8dab5"          # Green snackbar
 COLOR_WARNING = "#f28b82"          # Red snackbar
-COLOR_HANDLE = "#5f6368"           # Android drag handle pill
+COLOR_HANDLE = "#7e22ce"           # Purple drag handle pill
 
 
 def create_tray_icon_image():
@@ -227,7 +227,7 @@ class GeminiWidget:
         )
         self.canvas.pack(fill="both", expand=True)
 
-        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, radius=24)
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, radius=30)
 
         # 2. Inner Container inside the rounded card
         self.card_frame = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
