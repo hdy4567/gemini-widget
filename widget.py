@@ -91,6 +91,9 @@ class GeminiWidget:
         self.tray_icon = None
         self.api_client = api_client.GeminiWebApiClient()
         self.response_window = None
+        self.task_window = None
+        self.task_memos = self.settings.get("task_memos", [])
+        self.desktop_pinned = False
 
         self.offset_x = 0
         self.offset_y = 0
@@ -332,6 +335,24 @@ class GeminiWidget:
             **icon_btn_style
         )
         self.btn_api_key.pack(side="right", padx=1)
+
+        # Task Memo List Button (left of API Key button)
+        self.btn_tasks = tk.Button(
+            self.header_frame,
+            text="📝",
+            command=self.toggle_task_drawer,
+            **icon_btn_style
+        )
+        self.btn_tasks.pack(side="right", padx=1)
+
+        # WorkerW Desktop Pin Button (leftmost of right-side buttons)
+        self.btn_desktop_pin = tk.Button(
+            self.header_frame,
+            text="🖥",
+            command=self.toggle_desktop_pin,
+            **icon_btn_style
+        )
+        self.btn_desktop_pin.pack(side="right", padx=1)
 
         # 4. Status Banner (Android Snackbar / Chip style)
         self.status_label = tk.Label(
