@@ -335,7 +335,29 @@ class EarthWidget:
 
     def open_in_earth(self):
         lat, lon = self.current_coords
-        webbrowser.open_new_tab(f"https://earth.google.com/web/@{lat},{lon},15000a,35y,0h,0t,0r")
+        earth_url = f"https://earth.google.com/web/@{lat},{lon},15000a,35y,0h,0t,0r"
+
+        def _navigate():
+            try:
+                import websocket
+                tabs = requests.get("http://127.0.0.1:9222/json", timeout=1.0).json()
+                for tab in tabs:
+                    if tab.get("type") == "page" and "earth.google.com" in tab.get("url", ""):
+                        ws_url = tab.get("webSocketDebuggerUrl")
+                        if ws_url:
+                            ws = websocket.create_connection(ws_url, timeout=5)
+                            ws.send(json.dumps({
+                                "id": 1,
+                                "method": "Page.navigate",
+                                "params": {"url": earth_url}
+                            }))
+                            ws.close()
+                            return
+            except Exception:
+                pass
+            webbrowser.open_new_tab(earth_url)
+
+        threading.Thread(target=_navigate, daemon=True).start()
 
     def _build_one_item(self):
         """Fetches 1 Earth item (80% local/random Wikipedia, 20% curated UNESCO/EarthView)."""
