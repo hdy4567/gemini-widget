@@ -14,7 +14,6 @@ import webbrowser
 import tkinter as tk
 from tkinter import font
 import ctypes
-import observer
 
 try:
     import pyperclip
@@ -272,7 +271,7 @@ class GeminiWidget:
         self.handle_canvas.create_rectangle(5, 2, 31, 6, fill=COLOR_HANDLE, outline=COLOR_HANDLE)
         self.handle_canvas.create_oval(28, 2, 34, 6, fill=COLOR_HANDLE, outline=COLOR_HANDLE)
 
-        # Right Action Icons (Pin, Minimize/Hide to tray, Close)
+        # Right Action Icons (Pin, Close)
         icon_btn_style = {
             "bg": COLOR_BG_SURFACE,
             "fg": COLOR_TEXT_MUTED,
@@ -414,9 +413,6 @@ class GeminiWidget:
 
         # Escape key to hide to tray (KakaoTalk style)
         self.root.bind("<Escape>", lambda e: self.hide_to_tray())
-
-        # Save position when moved
-        self.root.bind("<Configure>", lambda e: None)
 
     def _show_context_menu(self, event):
         try:
