@@ -14,6 +14,8 @@ import webbrowser
 import tkinter as tk
 from tkinter import font
 import ctypes
+import observer
+import logger
 
 try:
     import pyperclip
@@ -340,8 +342,18 @@ class GeminiWidget:
             bd=0
         )
         self.text_input.pack(fill="both", expand=True)
-        self.text_input.insert("1.0", self.placeholder_text)
-        self.text_input.config(fg=COLOR_TEXT_MUTED)
+
+        # Zero-leak Overlay Placeholder Label (no fake text in Text buffer)
+        self.placeholder_label = tk.Label(
+            self.text_input,
+            text=self.placeholder_text,
+            bg=COLOR_BG_CARD,
+            fg=COLOR_TEXT_MUTED,
+            font=("Segoe UI", 10),
+            cursor="xterm"
+        )
+        self.placeholder_label.place(x=2, y=2)
+        self.placeholder_label.bind("<Button-1>", lambda e: self.text_input.focus_set())
 
         # 6. Bottom Controls Bar
         self.bottom_bar = tk.Frame(self.card_frame, bg=COLOR_BG_SURFACE)
@@ -403,7 +415,8 @@ class GeminiWidget:
             w.bind("<ButtonRelease-1>", self._end_drag)
             w.bind("<Button-3>", self._show_context_menu)
 
-        # Placeholder focus events
+        # Text change & focus events for zero-leak placeholder
+        self.text_input.bind("<KeyRelease>", self._update_placeholder)
         self.text_input.bind("<FocusIn>", self._on_focus_in)
         self.text_input.bind("<FocusOut>", self._on_focus_out)
 
@@ -432,20 +445,20 @@ class GeminiWidget:
     def _end_drag(self, event):
         self.save_settings()
 
+    def _update_placeholder(self, event=None):
+        text = self.text_input.get("1.0", "end-1c")
+        if text:
+            self.placeholder_label.place_forget()
+        else:
+            self.placeholder_label.place(x=2, y=2)
+
     def _on_focus_in(self, event):
-        content = self.text_input.get("1.0", "end-1c")
-        if content == self.placeholder_text:
-            self.text_input.delete("1.0", "end")
-            self.text_input.config(fg=COLOR_TEXT_MAIN)
         self.input_card.config(highlightbackground=COLOR_PRIMARY)
+        self._update_placeholder()
 
     def _on_focus_out(self, event):
-        content = self.text_input.get("1.0", "end-1c").strip()
-        if not content:
-            self.text_input.delete("1.0", "end")
-            self.text_input.insert("1.0", self.placeholder_text)
-            self.text_input.config(fg=COLOR_TEXT_MUTED)
         self.input_card.config(highlightbackground=COLOR_OUTLINE)
+        self._update_placeholder()
 
     def _on_enter_pressed(self, event):
         self.submit_prompt()
@@ -467,24 +480,44 @@ class GeminiWidget:
 
     def submit_prompt(self):
         content = self.text_input.get("1.0", "end-1c").strip()
-        if not content or content == self.placeholder_text:
+        logger.info(f"submit_prompt triggered. Raw content length: {len(content)}, content: {content!r}")
+
+        if not content:
             self.flash_status("⚠️ 질문을 먼저 입력해주세요", fg=COLOR_WARNING)
             return
 
         # 1. Copy prompt to clipboard
         self.copy_to_clipboard(content)
+        logger.info(f"Copied to clipboard: {content!r}")
 
-        # 2. Open Gemini in browser
-        self.open_gemini_browser()
-
-        # 3. Visual feedback
-        self.flash_status("✦ 클립보드 복사 완료! 웹에서 Ctrl+V 하세요", fg=COLOR_SUCCESS, duration=3000)
-
-        # 4. Clear input
+        # 2. Clear input cleanly (no placeholder in buffer)
         self.text_input.delete("1.0", "end")
-        self.text_input.insert("1.0", self.placeholder_text)
-        self.text_input.config(fg=COLOR_TEXT_MUTED)
+        self._update_placeholder()
         self.root.focus_set()
+
+        # 3. Thread-safe status update callback
+        def threadsafe_status_update(msg: str, color: str):
+            try:
+                self.root.after(0, lambda: self.flash_status(msg, fg=color, duration=3500))
+            except Exception:
+                pass
+
+        # 4. Gather widget's own HWNDs to exclude from observer search
+        exclude_hwnds = [self.root.winfo_id()]
+        try:
+            parent_hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            if parent_hwnd:
+                exclude_hwnds.append(parent_hwnd)
+        except Exception:
+            pass
+        logger.debug(f"Widget exclude_hwnds: {exclude_hwnds}")
+
+        # 5. Asynchronous Object Observation, Focus, Auto-Input & Retry Dispatcher
+        threading.Thread(
+            target=observer.dispatch_with_observation,
+            args=(content, GEMINI_URL, threadsafe_status_update, 1, exclude_hwnds),
+            daemon=True
+        ).start()
 
     def flash_status(self, message: str, fg=COLOR_SUCCESS, duration=2500):
         if self.status_reset_timer:

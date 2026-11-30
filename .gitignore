@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 .jules_state.md
 settings.json
+gemini_widget.log
