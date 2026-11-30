@@ -47,6 +47,41 @@ EARTH_LOCATIONS = [
 ]
 
 
+def pick_random_land_coords():
+    """Picks random coordinates within major continental bounding boxes (avoids empty ocean)."""
+    regions = [
+        (35.0, 55.0, -10.0, 40.0),     # Europe
+        (20.0, 50.0, 70.0, 140.0),     # Asia
+        (25.0, 50.0, -125.0, -70.0),   # North America
+        (-35.0, 5.0, -75.0, -35.0),    # South America
+        (-30.0, 30.0, -15.0, 45.0),    # Africa
+        (-38.0, -15.0, 115.0, 152.0),  # Australia
+    ]
+    lat_min, lat_max, lon_min, lon_max = random.choice(regions)
+    lat = round(random.uniform(lat_min, lat_max), 4)
+    lon = round(random.uniform(lon_min, lon_max), 4)
+    zoom = random.randint(10, 13)
+    return lat, lon, zoom
+
+
+def reverse_geocode(lat: float, lon: float) -> str:
+    """Dynamically resolves (lat, lon) to 'City, Country' via Nominatim."""
+    try:
+        url = f"https://nominatim.openstreetmap.org/reverse?format=json&lat={lat}&lon={lon}&zoom=10&accept-language=en"
+        r = requests.get(url, timeout=4, headers={"User-Agent": "GeminiEarthWidget/1.0"})
+        if r.status_code == 200:
+            addr = r.json().get("address", {})
+            place = addr.get("city") or addr.get("town") or addr.get("state") or addr.get("region")
+            country = addr.get("country")
+            if place and country:
+                return f"{place}, {country}"
+            if country:
+                return country
+    except Exception:
+        pass
+    return f"Earth ({lat:.2f}, {lon:.2f})"
+
+
 def _latlon_to_tile(lat: float, lon: float, zoom: int):
     lat_rad = math.radians(lat)
     n = 2.0 ** zoom
@@ -89,6 +124,7 @@ class EarthWidget:
         self.desktop_pinned = self.settings.get("desktop_pinned", False)
         self.interval_sec = self.settings.get("interval_sec", 30)
         self.current_index = 0
+        self.current_coords = (37.5665, 126.9780)
         self.current_photo_ref = None
         self.slide_timer = None
         self.offset_x = 0
@@ -257,16 +293,27 @@ class EarthWidget:
         self.save_settings()
 
     def open_in_earth(self):
-        name, lat, lon, zoom = EARTH_LOCATIONS[self.current_index % len(EARTH_LOCATIONS)]
+        lat, lon = self.current_coords
         webbrowser.open_new_tab(f"https://earth.google.com/web/@{lat},{lon},15000a,35y,0h,0t,0r")
 
     def next_location(self):
-        self.current_index = random.randrange(len(EARTH_LOCATIONS))
-        name, lat, lon, zoom = EARTH_LOCATIONS[self.current_index]
+        # 10:1 ratio -> ~1/11 chance of curated EARTH_LOCATIONS, ~10/11 chance of dynamic random land
+        if random.random() < (1.0 / 11.0):
+            name, lat, lon, zoom = random.choice(EARTH_LOCATIONS)
+            is_random = False
+        else:
+            lat, lon, zoom = pick_random_land_coords()
+            name = f"Exploring ({lat:.2f}, {lon:.2f})..."
+            is_random = True
+
+        self.current_coords = (lat, lon)
         self.loc_lbl.config(text=f"📍 {name}")
 
         def load():
             try:
+                if is_random:
+                    resolved = reverse_geocode(lat, lon)
+                    self.root.after(0, lambda: self.loc_lbl.config(text=f"📍 {resolved}"))
                 img = fetch_satellite_tile(lat, lon, zoom)
                 img = img.resize((288, 152), Image.Resampling.LANCZOS)
                 self.root.after(0, lambda: self._set_image(img))
