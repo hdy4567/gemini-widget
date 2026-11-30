@@ -16,6 +16,12 @@ import photos_client
 import logger
 import desktop_pin
 
+try:
+    import pystray
+    HAS_PYSTRAY = True
+except ImportError:
+    HAS_PYSTRAY = False
+
 WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_settings.json")
@@ -65,6 +71,7 @@ class PhotoWidget:
         self.current_index = 0
         self.current_photo_ref = None
         self.slide_timer = None
+        self.tray_icon = None
         self.offset_x = 0
         self.offset_y = 0
 
@@ -72,6 +79,7 @@ class PhotoWidget:
         self._build_ui()
         self._bind_events()
         self._load_initial_images()
+        self._setup_tray()
 
     def load_settings(self) -> dict:
         defaults = {
@@ -191,8 +199,8 @@ class PhotoWidget:
             "activebackground": COLOR_BG_CARD, "activeforeground": COLOR_TEXT_MAIN,
             "relief": "flat", "bd": 0, "width": 2, "cursor": "hand2", "font": ("Segoe UI", 9)
         }
-        tk.Button(self.header, text="✕", command=self.quit_app, **btn_cfg).pack(side="right")
-        tk.Button(self.header, text="—", command=self.root.iconify, **btn_cfg).pack(side="right")
+        tk.Button(self.header, text="✕", command=self.hide_to_tray, **btn_cfg).pack(side="right")
+        tk.Button(self.header, text="—", command=self.hide_to_tray, **btn_cfg).pack(side="right")
         self.btn_pin = tk.Button(self.header, text="📌", command=self.toggle_pin, **btn_cfg)
         self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
         self.btn_pin.pack(side="right")
@@ -430,8 +438,50 @@ class PhotoWidget:
         if not self.paused and self.image_paths:
             self.slide_timer = self.root.after(self.interval_sec * 1000, self.next_photo)
 
+    def _setup_tray(self):
+        """Initializes system tray icon so PhotoWidget stays alive in the tray."""
+        if not HAS_PYSTRAY:
+            return
+
+        def create_tray_img():
+            img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            draw.rounded_rectangle([4, 4, 60, 60], radius=14, fill="#4f8cff")
+            draw.rounded_rectangle([14, 18, 50, 46], radius=4, fill="#ffffff")
+            draw.polygon([(18, 42), (28, 30), (36, 38), (42, 32), (48, 42)], fill="#4f8cff")
+            return img
+
+        def run_tray():
+            menu = pystray.Menu(
+                pystray.MenuItem("🖼 포토 위젯 열기", self.show_from_tray, default=True),
+                pystray.MenuItem("📌 항상 위에 고정", lambda icon, item: self.root.after(0, self.toggle_pin), checked=lambda item: self.always_on_top),
+                pystray.MenuItem("🖥 바탕화면 고정", lambda icon, item: self.root.after(0, self.toggle_desktop_pin), checked=lambda item: self.desktop_pinned),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("✕ 완전 종료", lambda icon, item: self.root.after(0, self.quit_app)),
+            )
+            self.tray_icon = pystray.Icon("gemini_photo_widget", create_tray_img(), "Gemini Photo Widget", menu)
+            self.tray_icon.run()
+
+        threading.Thread(target=run_tray, daemon=True).start()
+
+    def hide_to_tray(self):
+        self.save_settings()
+        self.root.withdraw()
+
+    def show_from_tray(self, icon=None, item=None):
+        self.root.after(0, self._restore_window)
+
+    def _restore_window(self):
+        self.root.deiconify()
+        self.root.lift()
+
     def quit_app(self):
         self.save_settings()
+        if self.tray_icon:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                pass
         self.root.destroy()
         sys.exit(0)
 
