@@ -240,7 +240,7 @@ class PhotoWidget:
         self.menu.add_command(label="✕ 종료", command=self.quit_app)
 
     def _bind_events(self):
-        for w in (self.header, self.title_lbl, self.canvas, self.card):
+        for w in (self.header, self.canvas, self.card, self.img_label):
             w.bind("<Button-1>", self._start_drag)
             w.bind("<B1-Motion>", self._do_drag)
             w.bind("<ButtonRelease-1>", lambda e: self.save_settings())
