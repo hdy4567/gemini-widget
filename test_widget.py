@@ -43,9 +43,21 @@ class TestGeminiWidget(unittest.TestCase):
         mock_dispatch.assert_not_called()
 
     @patch("threading.Thread")
+    def test_submit_prompt_with_api_key(self, mock_thread):
+        """When API key is present, should start Web API request thread."""
+        self.app.api_client.api_key = "dummy_test_api_key"
+        self.app.text_input.delete("1.0", "end")
+        self.app.text_input.insert("1.0", "오늘 할일 알려줘")
+
+        self.app.submit_prompt()
+
+        mock_thread.assert_called_once()
+
+    @patch.object(widget.GeminiWidget, "open_gemini_browser")
     @patch.object(widget.GeminiWidget, "copy_to_clipboard")
-    def test_submit_prompt_valid(self, mock_copy, mock_thread):
-        """Valid prompt should copy to clipboard and start observer thread."""
+    def test_submit_prompt_without_api_key_fallback(self, mock_copy, mock_browser):
+        """When API key is missing, should copy prompt and open browser fallback."""
+        self.app.api_client.api_key = ""
         test_text = "오늘 날씨 어때?"
         self.app.text_input.delete("1.0", "end")
         self.app.text_input.insert("1.0", test_text)
@@ -53,7 +65,7 @@ class TestGeminiWidget(unittest.TestCase):
         self.app.submit_prompt()
 
         mock_copy.assert_called_once_with(test_text)
-        mock_thread.assert_called_once()
+        mock_browser.assert_called_once()
 
     def test_toggle_pin(self):
         """Pin toggle should flip always_on_top flag and update settings."""

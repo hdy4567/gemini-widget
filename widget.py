@@ -16,6 +16,7 @@ from tkinter import font
 import ctypes
 import observer
 import logger
+import api_client
 
 try:
     import pyperclip
@@ -87,6 +88,8 @@ class GeminiWidget:
         self.placeholder_text = "Gemini에게 물어볼 내용을 입력하세요..."
         self.status_reset_timer = None
         self.tray_icon = None
+        self.api_client = api_client.GeminiWebApiClient()
+        self.response_window = None
 
         self.offset_x = 0
         self.offset_y = 0
@@ -308,6 +311,15 @@ class GeminiWidget:
         self.btn_pin.config(fg=pin_color)
         self.btn_pin.pack(side="right", padx=1)
 
+        # Gemini API Key Button
+        self.btn_api_key = tk.Button(
+            self.header_frame,
+            text="🔑",
+            command=self.open_api_key_dialog,
+            **icon_btn_style
+        )
+        self.btn_api_key.pack(side="right", padx=1)
+
         # 4. Status Banner (Android Snackbar / Chip style)
         self.status_label = tk.Label(
             self.card_frame,
@@ -394,6 +406,7 @@ class GeminiWidget:
         self.context_menu = tk.Menu(self.root, tearoff=0, bg="#282a2c", fg="#e3e3e3", activebackground="#3c4043")
         self.context_menu.add_command(label="📌 항상 위에 고정 토글", command=self.toggle_pin)
         self.context_menu.add_command(label="📍 기본 위치로 리셋", command=self.reset_position)
+        self.context_menu.add_command(label="🔑 Gemini API 키 설정", command=self.open_api_key_dialog)
         self.context_menu.add_separator()
         self.context_menu.add_command(label="_ 트레이로 숨기기 (카톡 스타일)", command=self.hide_to_tray)
         self.context_menu.add_command(label="✕ 완전 종료", command=self.quit_app)
@@ -480,44 +493,230 @@ class GeminiWidget:
 
     def submit_prompt(self):
         content = self.text_input.get("1.0", "end-1c").strip()
-        logger.info(f"submit_prompt triggered. Raw content length: {len(content)}, content: {content!r}")
+        logger.info(f"submit_prompt triggered: {content!r} (len={len(content)})")
 
         if not content:
             self.flash_status("⚠️ 질문을 먼저 입력해주세요", fg=COLOR_WARNING)
             return
 
-        # 1. Copy prompt to clipboard
-        self.copy_to_clipboard(content)
-        logger.info(f"Copied to clipboard: {content!r}")
-
-        # 2. Clear input cleanly (no placeholder in buffer)
+        # 1. Clear input cleanly
         self.text_input.delete("1.0", "end")
         self._update_placeholder()
         self.root.focus_set()
 
-        # 3. Thread-safe status update callback
-        def threadsafe_status_update(msg: str, color: str):
-            try:
-                self.root.after(0, lambda: self.flash_status(msg, fg=color, duration=3500))
-            except Exception:
-                pass
+        # 2. Check if API Key is configured for Genuine Web API integration
+        if self.api_client.api_key:
+            self.flash_status("🌐 [1/2] Gemini Web API 요청 전송 중...", fg=COLOR_PRIMARY, duration=5000)
 
-        # 4. Gather widget's own HWNDs to exclude from observer search
-        exclude_hwnds = [self.root.winfo_id()]
-        try:
-            parent_hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
-            if parent_hwnd:
-                exclude_hwnds.append(parent_hwnd)
-        except Exception:
-            pass
-        logger.debug(f"Widget exclude_hwnds: {exclude_hwnds}")
+            def run_api():
+                res = self.api_client.generate_content(
+                    content,
+                    status_cb=lambda msg, col: self.root.after(0, lambda: self.flash_status(msg, fg=col, duration=4000))
+                )
+                if res.get("success"):
+                    self.root.after(0, lambda: self.show_response_card(content, res.get("text", "")))
+                    self.root.after(0, lambda: self.flash_status("✨ 실제 응답 수신 완료!", fg=COLOR_SUCCESS, duration=3500))
+                else:
+                    self.root.after(0, lambda: self.flash_status(f"❌ {res.get('message', 'API 오류')}", fg=COLOR_WARNING, duration=4000))
 
-        # 5. Asynchronous Object Observation, Focus, Auto-Input & Retry Dispatcher
-        threading.Thread(
-            target=observer.dispatch_with_observation,
-            args=(content, GEMINI_URL, threadsafe_status_update, 1, exclude_hwnds),
-            daemon=True
-        ).start()
+            threading.Thread(target=run_api, daemon=True).start()
+        else:
+            # Fallback when API key is not configured: Copy to clipboard and open Gemini web
+            logger.info("API Key not set. Fallback to clipboard copy + browser.")
+            self.copy_to_clipboard(content)
+            self.open_gemini_browser()
+            self.flash_status("🔑 API 키 등록 시 위젯 내 즉시 답변 (🔑 버튼)", fg=COLOR_PRIMARY, duration=4000)
+            self.root.after(1000, self.open_api_key_dialog)
+
+    def show_response_card(self, prompt: str, response_text: str):
+        """Displays genuine Gemini API response in a clean, scrollable card next to the widget."""
+        if self.response_window and self.response_window.winfo_exists():
+            self.response_window.destroy()
+
+        self.response_window = tk.Toplevel(self.root)
+        self.response_window.title("Gemini Response")
+        self.response_window.geometry("380x320")
+        self.response_window.configure(bg="#1e1f20")
+        self.response_window.attributes("-topmost", self.always_on_top)
+
+        # Position next to widget
+        wx = self.root.winfo_x()
+        wy = self.root.winfo_y()
+        target_x = max(10, wx - 390) if wx > 400 else wx + WIDGET_WIDTH + 15
+        self.response_window.geometry(f"+{target_x}+{wy}")
+
+        # Header
+        header = tk.Frame(self.response_window, bg="#282a2c", height=32)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+
+        title_lbl = tk.Label(
+            header,
+            text=f"✨ Gemini: {prompt[:16]}...",
+            bg="#282a2c",
+            fg="#8ab4f8",
+            font=("Segoe UI", 9, "bold")
+        )
+        title_lbl.pack(side="left", padx=8)
+
+        btn_close = tk.Button(
+            header,
+            text="✕",
+            command=self.response_window.destroy,
+            bg="#282a2c",
+            fg="#e3e3e3",
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 8),
+            cursor="hand2"
+        )
+        btn_close.pack(side="right", padx=6)
+
+        # Response Text Box (Scrollable)
+        text_frame = tk.Frame(self.response_window, bg="#1e1f20", padx=8, pady=8)
+        text_frame.pack(fill="both", expand=True)
+
+        scrollbar = tk.Scrollbar(text_frame)
+        scrollbar.pack(side="right", fill="y")
+
+        resp_text_widget = tk.Text(
+            text_frame,
+            bg="#1e1f20",
+            fg="#e3e3e3",
+            font=("Segoe UI", 10),
+            wrap="word",
+            relief="flat",
+            bd=0,
+            yscrollcommand=scrollbar.set
+        )
+        resp_text_widget.pack(fill="both", expand=True)
+        scrollbar.config(command=resp_text_widget.yview)
+
+        resp_text_widget.insert("1.0", response_text)
+        resp_text_widget.config(state="disabled")
+
+        # Bottom Action Bar
+        bottom = tk.Frame(self.response_window, bg="#1e1f20", padx=8, pady=6)
+        bottom.pack(fill="x", side="bottom")
+
+        btn_copy = tk.Button(
+            bottom,
+            text="📋 답변 복사",
+            command=lambda: [self.copy_to_clipboard(response_text), self.flash_status("📋 답변 복사 완료!", fg=COLOR_SUCCESS)],
+            bg="#8ab4f8",
+            fg="#131314",
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=3,
+            cursor="hand2"
+        )
+        btn_copy.pack(side="left")
+
+        btn_web = tk.Button(
+            bottom,
+            text="🌐 웹에서 열기",
+            command=lambda: webbrowser.open_new_tab(GEMINI_URL),
+            bg="#3c4043",
+            fg="#e3e3e3",
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=3,
+            cursor="hand2"
+        )
+        btn_web.pack(side="right")
+
+    def open_api_key_dialog(self):
+        """Opens a modal dialog to input or update the Gemini API key."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Gemini API 키 설정")
+        dialog.geometry("380x200")
+        dialog.configure(bg="#1e1f20")
+        dialog.attributes("-topmost", True)
+        dialog.resizable(False, False)
+
+        wx = self.root.winfo_x()
+        wy = self.root.winfo_y()
+        dialog.geometry(f"+{wx - 30}+{wy + 20}")
+
+        pad_frame = tk.Frame(dialog, bg="#1e1f20", padx=16, pady=16)
+        pad_frame.pack(fill="both", expand=True)
+
+        lbl_title = tk.Label(
+            pad_frame,
+            text="🔑 Gemini Web API 키 설정",
+            bg="#1e1f20",
+            fg="#8ab4f8",
+            font=("Segoe UI", 11, "bold")
+        )
+        lbl_title.pack(anchor="w", pady=(0, 6))
+
+        lbl_sub = tk.Label(
+            pad_frame,
+            text="Google AI Studio에서 무료로 발급받은 API 키를 입력하면\n실제 Web API로 위젯 내에서 즉시 응답을 받습니다.",
+            bg="#1e1f20",
+            fg="#9aa0a6",
+            font=("Segoe UI", 8),
+            justify="left"
+        )
+        lbl_sub.pack(anchor="w", pady=(0, 10))
+
+        entry_var = tk.StringVar(value=self.api_client.api_key or "")
+        entry_box = tk.Entry(
+            pad_frame,
+            textvariable=entry_var,
+            bg="#282a2c",
+            fg="#e3e3e3",
+            insertbackground="#8ab4f8",
+            relief="flat",
+            font=("Segoe UI", 9),
+            bd=4
+        )
+        entry_box.pack(fill="x", pady=(0, 14))
+
+        btn_frame = tk.Frame(pad_frame, bg="#1e1f20")
+        btn_frame.pack(fill="x")
+
+        def on_save():
+            k = entry_var.get().strip()
+            if k:
+                self.api_client.set_api_key(k)
+                logger.info("API Key successfully set by user")
+                self.flash_status("🔑 API 키 저장 완료!", fg=COLOR_SUCCESS)
+            dialog.destroy()
+
+        btn_save = tk.Button(
+            btn_frame,
+            text="저장",
+            command=on_save,
+            bg="#8ab4f8",
+            fg="#131314",
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 9, "bold"),
+            padx=14,
+            pady=4,
+            cursor="hand2"
+        )
+        btn_save.pack(side="left")
+
+        btn_get_key = tk.Button(
+            btn_frame,
+            text="무료 API 키 발급받기 ↗",
+            command=lambda: webbrowser.open_new_tab("https://aistudio.google.com/app/apikey"),
+            bg="#3c4043",
+            fg="#8ab4f8",
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 8),
+            padx=10,
+            pady=4,
+            cursor="hand2"
+        )
+        btn_get_key.pack(side="right")
 
     def flash_status(self, message: str, fg=COLOR_SUCCESS, duration=2500):
         if self.status_reset_timer:
