@@ -145,13 +145,13 @@ class PhotoWidget:
         if shape == "circle":
             canvas.create_oval(2, 2, w - 2, h - 2, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
         elif shape == "pill":
-            r_pill = min(w, h) // 2 - 4
-            pts = [
-                r_pill, 2, w - r_pill, 2, w - 2, 2, w - 2, r_pill,
-                w - 2, h - r_pill, w - 2, h - 2, w - r_pill, h - 2, r_pill, h - 2,
-                2, h - 2, 2, h - r_pill, 2, r_pill, 2, 2,
-            ]
-            canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+            # Draw true pill without vertical chord artifacts
+            d = h - 4
+            canvas.create_oval(2, 2, 2 + d, h - 2, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+            canvas.create_oval(w - 2 - d, 2, w - 2, h - 2, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+            canvas.create_rectangle(2 + d // 2, 2, w - 2 - d // 2, h - 2, fill=COLOR_BG_SURFACE, outline="", tags="frame_bg")
+            canvas.create_line(2 + d // 2, 2, w - 2 - d // 2, 2, fill=COLOR_OUTLINE, width=2, tags="frame_bg")
+            canvas.create_line(2 + d // 2, h - 2, w - 2 - d // 2, h - 2, fill=COLOR_OUTLINE, width=2, tags="frame_bg")
         elif shape == "polaroid":
             canvas.create_rectangle(2, 2, w - 2, h - 2, fill="#f8f9fa", outline="#dee2e6", width=2, tags="frame_bg")
         elif shape == "flower":
