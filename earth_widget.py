@@ -32,6 +32,9 @@ COLOR_PRIMARY = "#38bdf8"
 COLOR_TEXT_MAIN = "#f0f9ff"
 COLOR_TEXT_MUTED = "#94a3b8"
 
+USE_WIKIPEDIA_GEOSEARCH = True
+USE_EARTHVIEW_CURATED = False
+
 # Curated iconic Google Earth locations (name, lat, lon, zoom)
 EARTH_LOCATIONS = [
     ("Seoul, South Korea", 37.5665, 126.9780, 12),
@@ -62,6 +65,29 @@ def pick_random_land_coords():
     lon = round(random.uniform(lon_min, lon_max), 4)
     zoom = random.randint(10, 13)
     return lat, lon, zoom
+
+
+def find_wikipedia_landmark(lat: float, lon: float):
+    """Finds a notable Wikipedia landmark within 10km of (lat, lon)."""
+    try:
+        url = (
+            f"https://en.wikipedia.org/w/api.php?action=query&list=geosearch"
+            f"&gscoord={lat}|{lon}&gsradius=10000&gslimit=5&format=json"
+        )
+        r = requests.get(url, timeout=4, headers={"User-Agent": "GeminiEarthWidget/1.0"})
+        if r.status_code == 200:
+            items = r.json().get("query", {}).get("geosearch", [])
+            if items:
+                pick = random.choice(items)
+                return pick.get("title"), pick.get("lat", lat), pick.get("lon", lon)
+    except Exception:
+        pass
+    return None, lat, lon
+
+
+def pick_earthview_curated():
+    """Returns a curated Earth View / UNESCO-style location (disabled when USE_EARTHVIEW_CURATED=False)."""
+    return random.choice(EARTH_LOCATIONS)
 
 
 def reverse_geocode(lat: float, lon: float) -> str:
@@ -298,8 +324,8 @@ class EarthWidget:
 
     def next_location(self):
         # 10:1 ratio -> ~1/11 chance of curated EARTH_LOCATIONS, ~10/11 chance of dynamic random land
-        if random.random() < (1.0 / 11.0):
-            name, lat, lon, zoom = random.choice(EARTH_LOCATIONS)
+        if USE_EARTHVIEW_CURATED or random.random() < (1.0 / 11.0):
+            name, lat, lon, zoom = pick_earthview_curated()
             is_random = False
         else:
             lat, lon, zoom = pick_random_land_coords()
@@ -311,9 +337,20 @@ class EarthWidget:
 
         def load():
             try:
+                nonlocal lat, lon
                 if is_random:
-                    resolved = reverse_geocode(lat, lon)
-                    self.root.after(0, lambda: self.loc_lbl.config(text=f"📍 {resolved}"))
+                    if USE_WIKIPEDIA_GEOSEARCH:
+                        wiki_name, w_lat, w_lon = find_wikipedia_landmark(lat, lon)
+                        if wiki_name:
+                            lat, lon = w_lat, w_lon
+                            self.current_coords = (lat, lon)
+                            self.root.after(0, lambda n=wiki_name: self.loc_lbl.config(text=f"📍 {n}"))
+                        else:
+                            resolved = reverse_geocode(lat, lon)
+                            self.root.after(0, lambda r=resolved: self.loc_lbl.config(text=f"📍 {r}"))
+                    else:
+                        resolved = reverse_geocode(lat, lon)
+                        self.root.after(0, lambda r=resolved: self.loc_lbl.config(text=f"📍 {r}"))
                 img = fetch_satellite_tile(lat, lon, zoom)
                 img = img.resize((288, 152), Image.Resampling.LANCZOS)
                 self.root.after(0, lambda: self._set_image(img))
