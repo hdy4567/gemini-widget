@@ -1,0 +1,299 @@
+"""
+Google Earth Satellite View Floating Widget
+- Displays curated Google Earth View satellite imagery with location & country.
+- Click 🌐 to open the exact coordinates in Google Earth Web (earth.google.com).
+- Supports WorkerW/HWND_BOTTOM desktop pinning (🖥), drag lock, and single-instance PID guard.
+"""
+
+import io
+import os
+import sys
+import json
+import math
+import random
+import threading
+import webbrowser
+import tkinter as tk
+import requests
+from PIL import Image, ImageTk, ImageDraw
+import desktop_pin
+import logger
+
+WIDGET_WIDTH = 320
+WIDGET_HEIGHT = 240
+SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "earth_settings.json")
+PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "earth_widget.pid")
+
+COLOR_TRANSPARENT_KEY = "#010101"
+COLOR_BG_SURFACE = "#131722"
+COLOR_BG_CARD = "#1c2233"
+COLOR_OUTLINE = "#38bdf8"
+COLOR_PRIMARY = "#38bdf8"
+COLOR_TEXT_MAIN = "#f0f9ff"
+COLOR_TEXT_MUTED = "#94a3b8"
+
+# Curated iconic Google Earth locations (name, lat, lon, zoom)
+EARTH_LOCATIONS = [
+    ("Seoul, South Korea", 37.5665, 126.9780, 12),
+    ("Grand Canyon, USA", 36.1069, -112.1129, 12),
+    ("Venice, Italy", 45.4408, 12.3155, 13),
+    ("Bora Bora, French Polynesia", -16.5004, -151.7415, 12),
+    ("Mount Fuji, Japan", 35.3606, 138.7274, 12),
+    ("Sahara Eye, Mauritania", 21.1240, -11.4020, 11),
+    ("Great Barrier Reef, Australia", -18.2871, 147.6992, 11),
+    ("Dubai Palm Jumeirah, UAE", 25.1124, 55.1390, 13),
+    ("Santorini, Greece", 36.3932, 25.4615, 13),
+    ("Malé Atoll, Maldives", 4.1755, 73.5093, 12),
+]
+
+
+def _latlon_to_tile(lat: float, lon: float, zoom: int):
+    lat_rad = math.radians(lat)
+    n = 2.0 ** zoom
+    xtile = int((lon + 180.0) / 360.0 * n)
+    ytile = int((1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n)
+    return xtile, ytile
+
+
+def fetch_satellite_tile(lat: float, lon: float, zoom: int = 12) -> Image.Image:
+    """Fetches a Google satellite tile for the given coordinates."""
+    x, y = _latlon_to_tile(lat, lon, zoom)
+    url = f"https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={zoom}"
+    resp = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
+    resp.raise_for_status()
+    return Image.open(io.BytesIO(resp.content)).convert("RGBA")
+
+
+def ensure_single_instance():
+    current_pid = os.getpid()
+    if os.path.exists(PID_FILE):
+        try:
+            with open(PID_FILE, "r", encoding="utf-8") as f:
+                old_pid = int(f.read().strip())
+            if old_pid and old_pid != current_pid:
+                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
+        except Exception:
+            pass
+    try:
+        with open(PID_FILE, "w", encoding="utf-8") as f:
+            f.write(str(current_pid))
+    except Exception:
+        pass
+
+
+class EarthWidget:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.settings = self.load_settings()
+        self.always_on_top = self.settings.get("always_on_top", True)
+        self.desktop_pinned = self.settings.get("desktop_pinned", False)
+        self.interval_sec = self.settings.get("interval_sec", 30)
+        self.current_index = 0
+        self.current_photo_ref = None
+        self.slide_timer = None
+        self.offset_x = 0
+        self.offset_y = 0
+
+        self._setup_window()
+        self._build_ui()
+        self._bind_events()
+        self.next_location()
+
+    def load_settings(self) -> dict:
+        defaults = {
+            "x": None,
+            "y": None,
+            "always_on_top": True,
+            "desktop_pinned": False,
+            "interval_sec": 30,
+        }
+        if os.path.exists(SETTINGS_FILE):
+            try:
+                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                    defaults.update(json.load(f))
+            except Exception:
+                pass
+        return defaults
+
+    def save_settings(self):
+        try:
+            self.settings["always_on_top"] = self.always_on_top
+            self.settings["desktop_pinned"] = self.desktop_pinned
+            self.settings["interval_sec"] = self.interval_sec
+            if self.root.state() == "normal":
+                self.settings["x"] = self.root.winfo_x()
+                self.settings["y"] = self.root.winfo_y()
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.settings, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _setup_window(self):
+        self.root.title("Google Earth Widget")
+        self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}")
+        self.root.resizable(False, False)
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", self.always_on_top)
+        self.root.configure(bg=COLOR_TRANSPARENT_KEY)
+        try:
+            self.root.attributes("-transparentcolor", COLOR_TRANSPARENT_KEY)
+        except Exception:
+            self.root.configure(bg=COLOR_BG_SURFACE)
+
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        sx, sy = self.settings.get("x"), self.settings.get("y")
+        if sx is not None and sy is not None:
+            px = max(0, min(sx, screen_w - WIDGET_WIDTH))
+            py = max(0, min(sy, screen_h - WIDGET_HEIGHT))
+        else:
+            px = max(40, screen_w - WIDGET_WIDTH - 390)
+            py = max(40, screen_h - WIDGET_HEIGHT - 360)
+        self.root.geometry(f"+{px}+{py}")
+
+    def _draw_rounded_card(self, canvas, w, h, r=28):
+        pts = [
+            r, 2, w - r, 2, w - 2, 2, w - 2, r,
+            w - 2, h - r, w - 2, h - 2, w - r, h - 2, r, h - 2,
+            2, h - 2, 2, h - r, 2, r, 2, 2,
+        ]
+        canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2)
+
+    def _build_ui(self):
+        self.canvas = tk.Canvas(
+            self.root, width=WIDGET_WIDTH, height=WIDGET_HEIGHT,
+            bg=COLOR_TRANSPARENT_KEY, highlightthickness=0
+        )
+        self.canvas.pack(fill="both", expand=True)
+        self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, r=28)
+
+        self.card = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
+        self.canvas.create_window(
+            (WIDGET_WIDTH // 2, WIDGET_HEIGHT // 2),
+            window=self.card, width=WIDGET_WIDTH - 22, height=WIDGET_HEIGHT - 22
+        )
+
+        # Header
+        self.header = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
+        self.header.pack(fill="x", pady=(2, 2))
+
+        self.title_lbl = tk.Label(
+            self.header, text="🌍 Earth", bg=COLOR_BG_SURFACE, fg=COLOR_PRIMARY,
+            font=("Segoe UI", 9, "bold")
+        )
+        self.title_lbl.pack(side="left", padx=4)
+
+        btn_cfg = {
+            "bg": COLOR_BG_SURFACE, "fg": COLOR_TEXT_MUTED,
+            "activebackground": COLOR_BG_CARD, "activeforeground": COLOR_TEXT_MAIN,
+            "relief": "flat", "bd": 0, "width": 2, "cursor": "hand2", "font": ("Segoe UI", 9)
+        }
+        tk.Button(self.header, text="✕", command=self.quit_app, **btn_cfg).pack(side="right")
+        tk.Button(self.header, text="—", command=self.root.iconify, **btn_cfg).pack(side="right")
+        self.btn_pin = tk.Button(self.header, text="📌", command=self.toggle_pin, **btn_cfg)
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
+        self.btn_pin.pack(side="right")
+        tk.Button(self.header, text="🔄", command=self.next_location, **btn_cfg).pack(side="right")
+        self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
+        self.btn_desktop_pin.pack(side="right")
+
+        if self.desktop_pinned:
+            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
+
+        # Satellite Image
+        self.img_label = tk.Label(
+            self.card, text="위성 사진 불러오는 중...",
+            bg=COLOR_BG_CARD, fg=COLOR_TEXT_MUTED, font=("Segoe UI", 9)
+        )
+        self.img_label.pack(fill="both", expand=True, padx=2, pady=2)
+
+        # Bottom Location Bar
+        self.bottom = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
+        self.bottom.pack(fill="x", pady=(2, 0))
+
+        self.loc_lbl = tk.Label(
+            self.bottom, text="", bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MAIN,
+            font=("Segoe UI", 8, "bold")
+        )
+        self.loc_lbl.pack(side="left", padx=4)
+
+        tk.Button(
+            self.bottom, text="🌐 Earth 열기", command=self.open_in_earth,
+            bg=COLOR_BG_CARD, fg=COLOR_PRIMARY, relief="flat", bd=0,
+            font=("Segoe UI", 7, "bold"), padx=6, cursor="hand2"
+        ).pack(side="right", padx=2)
+
+    def _bind_events(self):
+        for w in (self.header, self.title_lbl, self.canvas, self.card):
+            w.bind("<Button-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._do_drag)
+            w.bind("<ButtonRelease-1>", lambda e: self.save_settings() if not self.desktop_pinned else None)
+
+    def _start_drag(self, event):
+        if self.desktop_pinned:
+            return
+        self.offset_x = event.x_root - self.root.winfo_x()
+        self.offset_y = event.y_root - self.root.winfo_y()
+
+    def _do_drag(self, event):
+        if self.desktop_pinned:
+            return
+        self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
+
+    def toggle_desktop_pin(self):
+        self.desktop_pinned = not self.desktop_pinned
+        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
+        if not ok and self.desktop_pinned:
+            self.desktop_pinned = False
+            return
+        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
+        self.save_settings()
+
+    def toggle_pin(self):
+        self.always_on_top = not self.always_on_top
+        self.root.attributes("-topmost", self.always_on_top)
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
+        self.save_settings()
+
+    def open_in_earth(self):
+        name, lat, lon, zoom = EARTH_LOCATIONS[self.current_index % len(EARTH_LOCATIONS)]
+        webbrowser.open_new_tab(f"https://earth.google.com/web/@{lat},{lon},15000a,35y,0h,0t,0r")
+
+    def next_location(self):
+        self.current_index = random.randrange(len(EARTH_LOCATIONS))
+        name, lat, lon, zoom = EARTH_LOCATIONS[self.current_index]
+        self.loc_lbl.config(text=f"📍 {name}")
+
+        def load():
+            try:
+                img = fetch_satellite_tile(lat, lon, zoom)
+                img = img.resize((288, 152), Image.Resampling.LANCZOS)
+                self.root.after(0, lambda: self._set_image(img))
+            except Exception as e:
+                logger.warn(f"Earth tile fetch failed: {e}")
+
+        threading.Thread(target=load, daemon=True).start()
+        if self.slide_timer:
+            self.root.after_cancel(self.slide_timer)
+        self.slide_timer = self.root.after(self.interval_sec * 1000, self.next_location)
+
+    def _set_image(self, img: Image.Image):
+        self.current_photo_ref = ImageTk.PhotoImage(img)
+        self.img_label.config(image=self.current_photo_ref, text="")
+
+    def quit_app(self):
+        self.save_settings()
+        self.root.destroy()
+        sys.exit(0)
+
+
+def main():
+    ensure_single_instance()
+    root = tk.Tk()
+    EarthWidget(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
