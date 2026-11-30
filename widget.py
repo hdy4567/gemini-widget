@@ -710,6 +710,163 @@ class GeminiWidget:
         )
         btn_web.pack(side="right")
 
+    def send_task_memo(self, memo_text: str):
+        """Inserts memo text into the main widget input box and triggers submit_prompt."""
+        if not memo_text.strip():
+            return
+        self.text_input.delete("1.0", "end")
+        self.text_input.insert("1.0", memo_text.strip())
+        self._update_placeholder()
+        self.submit_prompt()
+
+    def toggle_task_drawer(self):
+        """Toggles the Task Memo list window (same height=240, resizable width, scrollable)."""
+        if self.task_window and self.task_window.winfo_exists():
+            self.task_window.destroy()
+            self.task_window = None
+            return
+
+        self.task_window = tk.Toplevel(self.root)
+        self.task_window.title("Task Memos")
+        self.task_window.geometry(f"280x{WIDGET_HEIGHT}")
+        self.task_window.minsize(220, WIDGET_HEIGHT)
+        self.task_window.maxsize(700, WIDGET_HEIGHT)
+        self.task_window.resizable(True, False)
+        self.task_window.configure(bg=COLOR_BG_SURFACE)
+        self.task_window.attributes("-topmost", self.always_on_top)
+
+        wx = self.root.winfo_x()
+        wy = self.root.winfo_y()
+        target_x = max(10, wx - 290) if wx > 300 else wx + WIDGET_WIDTH + 10
+        self.task_window.geometry(f"+{target_x}+{wy}")
+
+        header = tk.Frame(self.task_window, bg=COLOR_BG_SURFACE, padx=10, pady=6)
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text="📝 Task 메모 (클릭 시 즉시 전송)",
+            bg=COLOR_BG_SURFACE,
+            fg=COLOR_PRIMARY,
+            font=("Segoe UI", 9, "bold")
+        ).pack(side="left")
+
+        add_frame = tk.Frame(self.task_window, bg=COLOR_BG_SURFACE, padx=8, pady=4)
+        add_frame.pack(fill="x")
+
+        memo_var = tk.StringVar()
+        memo_entry = tk.Entry(
+            add_frame,
+            textvariable=memo_var,
+            bg=COLOR_BG_CARD,
+            fg=COLOR_TEXT_MAIN,
+            insertbackground=COLOR_PRIMARY,
+            font=("Segoe UI", 9),
+            relief="flat",
+            bd=3
+        )
+        memo_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+        list_container = tk.Frame(self.task_window, bg=COLOR_BG_SURFACE, padx=8, pady=4)
+        list_container.pack(fill="both", expand=True)
+
+        scrollbar = tk.Scrollbar(list_container, orient="vertical")
+        scrollbar.pack(side="right", fill="y")
+
+        canvas = tk.Canvas(
+            list_container,
+            bg=COLOR_BG_SURFACE,
+            highlightthickness=0,
+            yscrollcommand=scrollbar.set
+        )
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.config(command=canvas.yview)
+
+        inner_frame = tk.Frame(canvas, bg=COLOR_BG_SURFACE)
+        canvas_window = canvas.create_window((0, 0), window=inner_frame, anchor="nw")
+
+        def _on_frame_configure(event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _on_canvas_configure(event):
+            canvas.itemconfig(canvas_window, width=event.width)
+
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        inner_frame.bind("<Configure>", _on_frame_configure)
+        canvas.bind("<Configure>", _on_canvas_configure)
+        canvas.bind("<MouseWheel>", _on_mousewheel)
+        inner_frame.bind("<MouseWheel>", _on_mousewheel)
+
+        def render_memos():
+            for child in inner_frame.winfo_children():
+                child.destroy()
+            for idx, text in enumerate(self.task_memos):
+                row = tk.Frame(inner_frame, bg=COLOR_BG_CARD, pady=2, padx=4)
+                row.pack(fill="x", pady=2)
+                row.bind("<MouseWheel>", _on_mousewheel)
+
+                btn_memo = tk.Button(
+                    row,
+                    text=text,
+                    command=lambda t=text: self.send_task_memo(t),
+                    bg=COLOR_BG_CARD,
+                    fg=COLOR_TEXT_MAIN,
+                    activebackground=COLOR_OUTLINE,
+                    activeforeground="#ffffff",
+                    relief="flat",
+                    bd=0,
+                    anchor="w",
+                    font=("Segoe UI", 9),
+                    cursor="hand2"
+                )
+                btn_memo.pack(side="left", fill="x", expand=True)
+                btn_memo.bind("<MouseWheel>", _on_mousewheel)
+
+                btn_del = tk.Button(
+                    row,
+                    text="✕",
+                    command=lambda i=idx: delete_memo(i),
+                    bg=COLOR_BG_CARD,
+                    fg=COLOR_TEXT_MUTED,
+                    relief="flat",
+                    bd=0,
+                    font=("Segoe UI", 8),
+                    cursor="hand2"
+                )
+                btn_del.pack(side="right", padx=2)
+            _on_frame_configure()
+
+        def add_memo(event=None):
+            txt = memo_var.get().strip()
+            if txt:
+                self.task_memos.append(txt)
+                memo_var.set("")
+                self.save_settings()
+                render_memos()
+
+        def delete_memo(index: int):
+            if 0 <= index < len(self.task_memos):
+                self.task_memos.pop(index)
+                self.save_settings()
+                render_memos()
+
+        memo_entry.bind("<Return>", add_memo)
+        tk.Button(
+            add_frame,
+            text="+",
+            command=add_memo,
+            bg=COLOR_PRIMARY,
+            fg=COLOR_ON_PRIMARY,
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 9, "bold"),
+            width=3,
+            cursor="hand2"
+        ).pack(side="right")
+
+        render_memos()
+
     def open_api_key_dialog(self):
         """Opens a modal dialog to input or update the Gemini API key."""
         dialog = tk.Toplevel(self.root)
