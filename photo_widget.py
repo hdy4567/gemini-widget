@@ -161,13 +161,8 @@ class PhotoWidget:
                 pts.extend([cx + rx * scallop * math.cos(ang), cy + ry * scallop * math.sin(ang)])
             canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
         else:
-            r = 36
-            pts = [
-                r, 2, w - r, 2, w - 2, 2, w - 2, r,
-                w - 2, h - r, w - 2, h - 2, w - r, h - 2, r, h - 2,
-                2, h - 2, 2, h - r, 2, r, 2, 2,
-            ]
-            canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
+            # Default Android-style transparent frame: no opaque box behind the photo
+            pass
         canvas.tag_lower("frame_bg")
 
     def _build_ui(self):
@@ -178,24 +173,24 @@ class PhotoWidget:
         self.canvas.pack(fill="both", expand=True)
         self._draw_rounded_card(self.canvas, WIDGET_WIDTH, WIDGET_HEIGHT, r=16)
 
-        self.card = tk.Frame(self.canvas, bg=COLOR_BG_SURFACE)
+        self.card = tk.Frame(self.canvas, bg=COLOR_TRANSPARENT_KEY)
         self.canvas.create_window(
             (WIDGET_WIDTH // 2, WIDGET_HEIGHT // 2),
-            window=self.card, width=WIDGET_WIDTH - 20, height=WIDGET_HEIGHT - 20
+            window=self.card, width=WIDGET_WIDTH - 8, height=WIDGET_HEIGHT - 8
         )
 
-        # Header (minimalist floating overlay)
-        self.header = tk.Frame(self.card, bg=COLOR_BG_SURFACE)
-        self.header.pack(fill="x", pady=(2, 2))
+        # Header (minimalist transparent overlay)
+        self.header = tk.Frame(self.card, bg=COLOR_TRANSPARENT_KEY)
+        self.header.pack(fill="x", pady=(0, 2))
 
         self.title_lbl = tk.Label(
-            self.header, text="Google Photos", bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MAIN,
+            self.header, text="Photos", bg=COLOR_TRANSPARENT_KEY, fg=COLOR_TEXT_MAIN,
             font=("Segoe UI", 9, "bold")
         )
         self.title_lbl.pack(side="left", padx=6)
 
         btn_cfg = {
-            "bg": COLOR_BG_SURFACE, "fg": COLOR_TEXT_MUTED,
+            "bg": COLOR_TRANSPARENT_KEY, "fg": COLOR_TEXT_MAIN,
             "activebackground": COLOR_BG_CARD, "activeforeground": COLOR_TEXT_MAIN,
             "relief": "flat", "bd": 0, "width": 2, "cursor": "hand2", "font": ("Segoe UI", 9)
         }
@@ -398,7 +393,7 @@ class PhotoWidget:
         else:
             draw.rounded_rectangle((0, 0, w, h), radius=24, fill=255)
 
-        bg = Image.new("RGBA", (w, h), (31, 36, 45, 255))
+        bg = Image.new("RGBA", (w, h), (1, 1, 1, 255))
         bg.paste(img, (0, 0), mask)
         return bg
 
@@ -411,7 +406,7 @@ class PhotoWidget:
             img = ImageOps.exif_transpose(img)
             shaped = self._apply_shape_mask(img)
             self.current_photo_ref = ImageTk.PhotoImage(shaped)
-            self.img_label.config(image=self.current_photo_ref, text="", bg=COLOR_BG_SURFACE)
+            self.img_label.config(image=self.current_photo_ref, text="", bg=COLOR_TRANSPARENT_KEY)
             self.status_lbl.config(
                 text=f"{self.current_index + 1}/{len(self.image_paths)} ({self.interval_sec}s)"
             )
