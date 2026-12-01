@@ -14,7 +14,7 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 TRANSPARENT_KEY = (1, 1, 1, 255)
-STAMP_SHAPES = ("stamp", "stamp_dark", "postmark", "airmail", "stamp_sheet")
+STAMP_SHAPES = ("stamp", "stamp_dark", "postmark", "airmail")
 
 _FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 _font_cache = {}
@@ -54,26 +54,6 @@ def photo_date(path: Optional[str]) -> str:
     return time.strftime("%Y.%m.%d")
 
 
-def _palette(photo: Image.Image):
-    """Returns (paper, ink) colors tuned to the photo: warm cream paper with a
-    hint of the photo's average tone, and a deep ink taken from its darker hues."""
-    small = photo.convert("RGB").resize((48, 48))
-    avg = [sum(c) / len(c) for c in zip(*small.getdata())]
-    paper = tuple(int(b * 0.88 + a * 0.12) for b, a in zip((247, 242, 231), avg))
-
-    quant = small.quantize(colors=6).convert("RGB")
-    counts = sorted(quant.getcolors(48 * 48), reverse=True)
-
-    def lum(c):
-        return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
-
-    candidates = [c for _, c in counts if 35 < lum(c) < 150] or [tuple(int(v) for v in avg)]
-    base = min(candidates, key=lum)
-    scale = 70 / max(1.0, lum(base))
-    ink = tuple(max(2, min(120, int(v * scale))) for v in base)
-    return paper, ink
-
-
 def _paper(w: int, h: int, color) -> Image.Image:
     """Off-white paper with a faint grain."""
     paper = Image.new("RGB", (w, h), color)
@@ -108,7 +88,7 @@ def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = 
     if dark:
         paper_c, ink = (34, 38, 48), (206, 214, 228)
     else:
-        paper_c, ink = _palette(img)
+        paper_c, ink = (248, 247, 244), (55, 58, 66)
 
     bg = _paper(w, h, paper_c)
     box = (pad, pad, w - pad, h - pad - caption_h)
@@ -212,26 +192,6 @@ def render_airmail(img: Image.Image, w: int, h: int, date: str = "") -> Image.Im
     return _rounded_cut(pat, max(8, int(s * 0.04)))
 
 
-def render_stamp_sheet(img: Image.Image, w: int, h: int, date: str = "", index: int = 1) -> Image.Image:
-    """Souvenir sheet: a perforated stamp mounted on a deep navy margin."""
-    s = min(w, h)
-    sheet = (34, 52, 74, 255)
-    base = Image.new("RGBA", (w, h), sheet)
-    m = max(14, int(s * 0.09))
-    top = m + int(s * 0.06)
-    stamp = render_stamp(img, w - 2 * m, h - top - m, date=date, hole_fill=sheet)
-    base.paste(stamp, (m, top))
-
-    d = ImageDraw.Draw(base)
-    ty = (m + top) // 2 - 2
-    year = date[:4] if date else time.strftime("%Y")
-    d.text((m + 2, ty), f"MEMORIES · {year}", font=_font("georgiab.ttf", max(9, int(s * 0.05))),
-           fill=(226, 214, 180), anchor="lm")
-    d.text((w - m - 2, ty), f"No. {index:02d}", font=_font("georgiai.ttf", max(9, int(s * 0.045))),
-           fill=(180, 190, 205), anchor="rm")
-    return _rounded_cut(base, max(10, int(s * 0.06)))
-
-
 def render(shape: str, img: Image.Image, w: int, h: int, path: Optional[str] = None, index: int = 1) -> Image.Image:
     img = protect_key_color(img)
     date = photo_date(path)
@@ -241,6 +201,4 @@ def render(shape: str, img: Image.Image, w: int, h: int, path: Optional[str] = N
         return render_stamp(img, w, h, date=date, with_postmark=True)
     if shape == "airmail":
         return render_airmail(img, w, h, date=date)
-    if shape == "stamp_sheet":
-        return render_stamp_sheet(img, w, h, date=date, index=index)
     return render_stamp(img, w, h, date=date)

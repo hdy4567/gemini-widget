@@ -379,7 +379,6 @@ class PhotoWidget:
             ("stamp_dark", "🖤 모던 우표 · 다크 (Stamp Dark)"),
             ("postmark", "📬 소인 찍힌 우표 (Postmark)"),
             ("airmail", "✈️ 항공우편 (Airmail)"),
-            ("stamp_sheet", "🗂 기념우표 시트 (Sheet)"),
             None,
             ("film", "🎞 시네마 필름 (Film)"),
             ("arch", "🏛 아치 창문 (Arch)"),
