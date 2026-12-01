@@ -11,7 +11,7 @@ import os
 import time
 from typing import Optional
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
 TRANSPARENT_KEY = (1, 1, 1, 255)
 STAMP_SHAPES = ("stamp", "postmark", "airmail")
@@ -34,6 +34,15 @@ def protect_key_color(img: Image.Image) -> Image.Image:
     """Nudges pure (1,1,1) photo pixels so they don't punch holes in the widget."""
     rgb = img.convert("RGB").point(lambda v: 2 if v == 1 else v)
     return rgb.convert("RGBA")
+
+
+def fit_photo(img: Image.Image, size) -> Image.Image:
+    """Crop-and-resize a photo to `size`, then re-protect the key colour.
+    LANCZOS resampling can average near-black pixels into exactly (1,1,1),
+    which would show the desktop through dark areas, so protection must run
+    after the resize, not only before it."""
+    fitted = ImageOps.fit(img.convert("RGBA"), size, Image.Resampling.LANCZOS)
+    return protect_key_color(fitted)
 
 
 def photo_date(path: Optional[str]) -> str:
@@ -101,18 +110,15 @@ def _perforate(draw: ImageDraw.ImageDraw, w: int, h: int, fill=TRANSPARENT_KEY):
 
 
 def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = "430",
-                 hole_fill=TRANSPARENT_KEY, with_postmark: bool = False) -> Image.Image:
+                 hole_fill=TRANSPARENT_KEY) -> Image.Image:
     s = min(w, h)
     pad = max(12, int(s * 0.06))
     caption_h = max(4, int(s * 0.018))
-    if with_postmark:
-        paper_c, ink = _palette(img)
-    else:
-        paper_c, ink = (248, 247, 244), (55, 58, 66)
+    paper_c, ink = (248, 247, 244), (55, 58, 66)
 
     bg = _paper(w, h, paper_c)
     box = (pad, pad, w - pad, h - pad - caption_h)
-    photo = ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
+    photo = fit_photo(img, (box[2] - box[0], box[3] - box[1]))
     bg.paste(photo, box[:2])
 
     d = ImageDraw.Draw(bg)
@@ -121,31 +127,68 @@ def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = 
 
     perf_r = max(4, round(max(14.0, s * 0.065) * 0.32))
     cap_y = (box[3] + h - 1 - perf_r) // 2
+    text_px = max(11, round(11 * (s / 232.0)))
     if date:
-        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", max(7, int(s * 0.032))), fill=ink, anchor="lm")
+        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", text_px), fill=ink, anchor="lm")
     if value:
-        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", max(8, int(s * 0.040))), fill=ink, anchor="rm")
-
-    if with_postmark:
-        bg = _postmark(bg, int(box[0] + s * 0.17), int(box[1] + s * 0.15), int(s * 0.16), date, ink)
-        d = ImageDraw.Draw(bg)
+        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", text_px), fill=ink, anchor="rm")
 
     _perforate(d, w, h, fill=hole_fill)
     return bg
 
 
+def render_postmark(img: Image.Image, w: int, h: int, date: str = "", value: str = "430") -> Image.Image:
+    """Postmarked stamp with its own layout (not shared with the plain stamp).
+    At the default 320x240 size: 13px top/left/right, 19px bottom, 11px captions
+    sitting inside the bottom margin (no extra strip)."""
+    s = min(w, h)
+    k = s / 232.0  # 232 = short side of the default 320x240 widget's drawable area
+    pad = max(12, round(13 * k))
+    bottom = max(19, round(19 * k))
+    text_px = max(11, round(11 * k))
+    paper_c, ink = _palette(img)
+
+    bg = _paper(w, h, paper_c)
+    box = (pad, pad, w - pad, h - bottom)
+    photo = fit_photo(img, (box[2] - box[0], box[3] - box[1]))
+    bg.paste(photo, box[:2])
+
+    d = ImageDraw.Draw(bg)
+    rule = tuple(int(c * 0.78) for c in paper_c)
+    d.rectangle((box[0] - 1, box[1] - 1, box[2], box[3]), outline=rule, width=1)
+
+    perf_r = max(4, round(max(14.0, s * 0.065) * 0.32))
+    cap_y = (box[3] + h - 1 - perf_r) // 2 + 1
+    if date:
+        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", text_px), fill=ink, anchor="lm")
+    if value:
+        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", text_px), fill=ink, anchor="rm")
+
+    bg = _postmark(bg, int(box[0] + s * 0.17), int(box[1] + s * 0.15), int(s * 0.16), date, ink)
+    _perforate(ImageDraw.Draw(bg), w, h)
+    return bg
+
+
 def _postmark(bg: Image.Image, cx: int, cy: int, r: int, date: str, ink) -> Image.Image:
-    """Circular date cancellation + wavy lines, inked with slight unevenness."""
+    """Circular date cancellation + wavy lines, inked with medium (+50%) contrast.
+    Automatically switches to white ink when the postmark region is dark."""
+    x0, y0 = max(0, cx - r), max(0, cy - r)
+    x1, y1 = min(bg.width, int(cx + r * 2.6)), min(bg.height, cy + r)
+    if x1 > x0 and y1 > y0:
+        avg_luma = ImageStat.Stat(bg.crop((x0, y0, x1, y1)).convert("L")).mean[0]
+        if avg_luma < 55:
+            ink = (245, 244, 240)
+
     layer = Image.new("RGBA", bg.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    col = ink + (165,)
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=2)
-    d.ellipse((cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7), outline=col, width=1)
+    col = ink + (217,)  # ~80% average opacity after 15% speckle at 0.6x
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=3)
+    d.ellipse((cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7), outline=col, width=2)
 
     short = date[2:] if len(date) == 10 else date  # 2026.11.30 -> 26.11.30
-    d.text((cx, cy), short, font=_font("consolab.ttf", max(8, int(r * 0.34))), fill=col, anchor="mm")
+    d.text((cx, cy), short, font=_font("consolab.ttf", max(10, round(r * 0.38))), fill=col, anchor="mm")
 
-    f = _font("consolab.ttf", max(7, int(r * 0.22)))
+    f = _font("consolab.ttf", max(8, round(r * 0.25)))
     label = "PHOTO POST"
     span = 120
     tile = max(16, int(r * 0.5))
@@ -161,13 +204,13 @@ def _postmark(bg: Image.Image, cx: int, cy: int, r: int, date: str, ink) -> Imag
         yy = cy - r * 0.45 + k * r * 0.3
         pts = [(x, yy + math.sin((x - cx) / (r * 0.28)) * r * 0.08)
                for x in range(int(cx + r + 4), int(cx + r * 3.2), 2)]
-        d.line(pts, fill=col, width=2)
+        d.line(pts, fill=col, width=3)
 
-    # Uneven ink: knock alpha down in random speckles
+    # Uneven ink: knock alpha down to 0.6x in ~15% speckles, no blur
     alpha = layer.getchannel("A")
-    speckle = Image.effect_noise(bg.size, 70).point(lambda v: 255 if v > 80 else 0).convert("L")
-    alpha = Image.composite(alpha, alpha.point(lambda v: v // 3), speckle)
-    layer.putalpha(alpha.filter(ImageFilter.GaussianBlur(0.3)))
+    speckle = Image.effect_noise(bg.size, 70).point(lambda v: 255 if v > 55 else 0).convert("L")
+    alpha = Image.composite(alpha, alpha.point(lambda v: int(v * 0.6)), speckle)
+    layer.putalpha(alpha)
 
     out = bg.copy()
     out.alpha_composite(layer)
@@ -202,7 +245,7 @@ def render_airmail(img: Image.Image, w: int, h: int, date: str = "") -> Image.Im
     pad = band + max(6, int(s * 0.035))
     caption_h = int(s * 0.09)
     box = (pad, pad, w - pad, h - pad - caption_h)
-    photo = ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
+    photo = fit_photo(img, (box[2] - box[0], box[3] - box[1]))
     pat.paste(photo, box[:2])
 
     ink = (30, 70, 150)
@@ -217,7 +260,7 @@ def render(shape: str, img: Image.Image, w: int, h: int, path: Optional[str] = N
     img = protect_key_color(img)
     date = photo_date(path)
     if shape == "postmark":
-        return render_stamp(img, w, h, date=date, with_postmark=True)
+        return render_postmark(img, w, h, date=date)
     if shape == "airmail":
         return render_airmail(img, w, h, date=date)
     return render_stamp(img, w, h, date=date)

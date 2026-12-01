@@ -8,6 +8,7 @@ Google Photos Picker API & Local Folder Client.
 import os
 import time
 import webbrowser
+from datetime import datetime
 from typing import List, Optional, Callable
 import requests
 import logger
@@ -38,6 +39,28 @@ def list_local_images(folder_path: str) -> List[str]:
         if name.lower().endswith(IMAGE_EXTS):
             files.append(os.path.join(folder_path, name))
     return files
+
+
+def parse_create_time(value: Optional[str]) -> Optional[float]:
+    """Picker API createTime (RFC 3339, e.g. 2026-11-30T08:15:02.123Z) -> epoch seconds."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _stamp_capture_time(path: str, create_time: Optional[str]):
+    """Downloaded Picker files carry no EXIF, so the capture time is stored as the
+    file's modified time; frame captions read it via the mtime fallback."""
+    ts = parse_create_time(create_time)
+    if ts is None:
+        return
+    try:
+        os.utime(path, (ts, ts))
+    except OSError as e:
+        logger.warn(f"Failed to set capture time on {path}: {e}")
 
 
 def list_cached_images() -> List[str]:
@@ -177,6 +200,7 @@ class GooglePhotosPickerClient:
                 out_path = os.path.join(CACHE_DIR, f"photo_{idx:03d}.jpg")
                 with open(out_path, "wb") as f:
                     f.write(img_resp.content)
+                _stamp_capture_time(out_path, item.get("createTime"))
                 saved_paths.append(out_path)
 
         notify(f"{len(saved_paths)}장 로드 완료!")

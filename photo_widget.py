@@ -17,7 +17,10 @@ from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont
 import photos_client
 import logger
 import desktop_pin
+import app_paths
 import stamp_frames
+import craft_frames
+import travel_frames
 
 try:
     import pystray
@@ -27,8 +30,8 @@ except ImportError:
 
 WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_settings.json")
-PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_widget.pid")
+SETTINGS_FILE = app_paths.data_file("photo_settings.json")
+PID_FILE = app_paths.data_file("photo_widget.pid", migrate=False)
 
 # Business-Standard Clean Slate Theme
 COLOR_TRANSPARENT_KEY = "#010101"
@@ -379,6 +382,17 @@ class PhotoWidget:
             ("postmark", "📬 소인 찍힌 우표 (Postmark)"),
             ("airmail", "✈️ 항공우편 (Airmail)"),
             None,
+            ("ticket", "🎟 입장권 티켓 (Ticket)"),
+            ("tape", "🩹 마스킹테이프 (Tape)"),
+            ("tag", "🏷 꼬리표 (Tag)"),
+            None,
+            ("travel_card", "🧳 여행 카드 (Travel Card)"),
+            ("boarding", "🛫 보딩패스 (Boarding Pass)"),
+            ("glass", "🫧 글래스 날짜 (Glass)"),
+            ("film_date", "📷 필름카메라 날짜 (Film Date)"),
+            ("passport", "🛂 여권 입국 도장 (Passport)"),
+            ("strip", "🎞 3컷 포토 스트립 (Strip)"),
+            None,
             ("film", "🎞 시네마 필름 (Film)"),
             ("arch", "🏛 아치 창문 (Arch)"),
             ("hexagon", "⬡ 헥사곤 (Hexagon)"),
@@ -489,12 +503,17 @@ class PhotoWidget:
 
         if shape in stamp_frames.STAMP_SHAPES:
             return stamp_frames.render(shape, img, w, h, path=path, index=self.current_index + 1)
+        if shape in craft_frames.CRAFT_SHAPES:
+            return craft_frames.render(shape, img, w, h, path=path, index=self.current_index + 1)
+        if shape in travel_frames.TRAVEL_SHAPES:
+            return travel_frames.render(shape, img, w, h, path=path, index=self.current_index + 1,
+                                        all_paths=self.image_paths)
 
         if shape == "polaroid":
             pad = max(10, int(min(w, h) * 0.045))
             bottom_pad = max(26, int(h * 0.17))
             inner_w, inner_h = max(1, w - 2 * pad), max(1, h - pad - bottom_pad)
-            photo = ImageOps.fit(img.convert("RGBA"), (inner_w, inner_h), Image.Resampling.LANCZOS)
+            photo = stamp_frames.fit_photo(img, (inner_w, inner_h))
 
             draw = ImageDraw.Draw(bg)
             draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(248, 249, 250, 255), outline=(218, 222, 228, 255), width=1)
@@ -512,7 +531,7 @@ class PhotoWidget:
             band = max(20, int(h * 0.12))
             side_pad = 10
             inner_w, inner_h = max(1, w - 2 * side_pad), max(1, h - 2 * band)
-            photo = ImageOps.fit(img.convert("RGBA"), (inner_w, inner_h), Image.Resampling.LANCZOS)
+            photo = stamp_frames.fit_photo(img, (inner_w, inner_h))
 
             draw = ImageDraw.Draw(bg)
             draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=10, fill=(22, 25, 31, 255))
@@ -528,7 +547,7 @@ class PhotoWidget:
                 draw.rounded_rectangle((x, bot_y, x + hole_w, bot_y + hole_h), radius=2, fill=(1, 1, 1, 255))
             return bg
 
-        img = ImageOps.fit(img.convert("RGBA"), (w, h), Image.Resampling.LANCZOS)
+        img = stamp_frames.fit_photo(img, (w, h))
         mask = Image.new("L", (w, h), 0)
         draw = ImageDraw.Draw(mask)
 

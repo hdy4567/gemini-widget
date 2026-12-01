@@ -10,9 +10,10 @@ import json
 import requests
 from typing import Optional, Dict, Any, Callable
 import logger
+import app_paths
 
 API_ENDPOINT_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
+SETTINGS_FILE = app_paths.data_file("settings.json")
 
 
 def load_api_key_from_settings() -> Optional[str]:

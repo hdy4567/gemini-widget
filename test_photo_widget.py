@@ -2,6 +2,7 @@
 Automated unit tests for PhotoWidget and GooglePhotosPickerClient.
 """
 
+import _test_env  # noqa: F401  -- must come first: isolates settings in a temp dir
 import os
 import tempfile
 import unittest
