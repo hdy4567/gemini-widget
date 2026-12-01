@@ -93,7 +93,9 @@ class GeminiWidget:
         self.response_window = None
         self.task_window = None
         self.task_memos = self.settings.get("task_memos", [])
-        self.desktop_pinned = self.settings.get("desktop_pinned", False)
+        self.desktop_pinned = self.settings.get("desktop_pinned", True)
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
 
         self.offset_x = 0
         self.offset_y = 0
@@ -109,6 +111,7 @@ class GeminiWidget:
             "x": None,
             "y": None,
             "always_on_top": True,
+            "desktop_pinned": True,
             "opacity": 0.98,
             "minimize_to_tray": True,
             "target_url": GEMINI_URL
@@ -126,6 +129,7 @@ class GeminiWidget:
         """Persists current configuration to disk."""
         try:
             self.settings["always_on_top"] = self.always_on_top
+            self.settings["desktop_pinned"] = self.desktop_pinned
             if hasattr(self, "url_var"):
                 self.settings["target_url"] = self.url_var.get().strip() or GEMINI_URL
             self.settings["opacity"] = self.opacity
@@ -990,6 +994,7 @@ class GeminiWidget:
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
         msg = "🖥 바탕화면에 고정됨 (이동 잠금)" if self.desktop_pinned else "🖥 바탕화면 고정 해제"
         self.flash_status(msg, fg=COLOR_PRIMARY, duration=1800)
+        self.save_settings()
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
