@@ -18,6 +18,7 @@ import observer
 import logger
 import api_client
 import desktop_pin
+import app_paths
 
 try:
     import pyperclip
@@ -35,7 +36,7 @@ except ImportError:
 GEMINI_URL = "https://gemini.google.com/app"
 WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
+SETTINGS_FILE = app_paths.data_file("settings.json")
 
 # Material You / Google Create-My-Widget Rounded Purple Theme
 COLOR_TRANSPARENT_KEY = "#010101"
@@ -1072,7 +1073,7 @@ class GeminiWidget:
         sys.exit(0)
 
 
-PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widget.pid")
+PID_FILE = app_paths.data_file("widget.pid", migrate=False)
 
 
 def ensure_single_instance():
