@@ -157,7 +157,9 @@ class EarthWidget:
         self.root = root
         self.settings = self.load_settings()
         self.always_on_top = self.settings.get("always_on_top", True)
-        self.desktop_pinned = self.settings.get("desktop_pinned", False)
+        self.desktop_pinned = self.settings.get("desktop_pinned", True)
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
         self.interval_sec = self.settings.get("interval_sec", 30)
         self.current_index = 0
         self.current_coords = (37.5665, 126.9780)
@@ -181,7 +183,7 @@ class EarthWidget:
             "x": None,
             "y": None,
             "always_on_top": True,
-            "desktop_pinned": False,
+            "desktop_pinned": True,
             "interval_sec": 30,
         }
         if os.path.exists(SETTINGS_FILE):
@@ -320,6 +322,10 @@ class EarthWidget:
 
     def toggle_desktop_pin(self):
         self.desktop_pinned = not self.desktop_pinned
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
+            self.root.attributes("-topmost", False)
+            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
         ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
         if not ok and self.desktop_pinned:
             self.desktop_pinned = False

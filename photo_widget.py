@@ -67,7 +67,9 @@ class PhotoWidget:
         self.widget_width = max(180, min(800, int(self.settings.get("width", WIDGET_WIDTH))))
         self.widget_height = max(140, min(600, int(self.settings.get("height", WIDGET_HEIGHT))))
         self.paused = False
-        self.desktop_pinned = False
+        self.desktop_pinned = self.settings.get("desktop_pinned", True)
+        if self.desktop_pinned and self.always_on_top:
+            self.always_on_top = False
 
         self.picker_client = photos_client.GooglePhotosPickerClient()
         self.image_paths = []
@@ -92,7 +94,7 @@ class PhotoWidget:
             "interval_sec": 10,
             "folder_path": "",
             "shape": "rounded",
-            "desktop_pinned": False,
+            "desktop_pinned": True,
         }
         if os.path.exists(SETTINGS_FILE):
             try:
@@ -234,6 +236,9 @@ class PhotoWidget:
         self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else "#8892a4")
         self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
+
+        if self.desktop_pinned:
+            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
 
         # Compact Floating Bottom Playback Pill
         self.bottom = tk.Frame(self.card, bg=PILL_BG, highlightbackground="#2d3545", highlightthickness=1)
@@ -408,6 +413,7 @@ class PhotoWidget:
             return
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
         self.status_lbl.config(text="바탕화면 고정됨 (이동 잠금)" if self.desktop_pinned else "고정 해제됨")
+        self.save_settings()
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
