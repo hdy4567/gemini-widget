@@ -10,12 +10,14 @@ import sys
 import math
 import json
 import threading
+from datetime import datetime
 import tkinter as tk
 from tkinter import filedialog
-from PIL import Image, ImageTk, ImageOps, ImageDraw
+from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont
 import photos_client
 import logger
 import desktop_pin
+import stamp_frames
 
 try:
     import pystray
@@ -75,6 +77,8 @@ class PhotoWidget:
         self.image_paths = []
         self.current_index = 0
         self.current_photo_ref = None
+        self._last_rendered_img = None
+        self._fade_timer = None
         self.slide_timer = None
         self.tray_icon = None
         self.offset_x = 0
@@ -180,8 +184,6 @@ class PhotoWidget:
             canvas.create_rectangle(2 + d // 2, 2, w - 2 - d // 2, h - 2, fill=COLOR_BG_SURFACE, outline="", tags="frame_bg")
             canvas.create_line(2 + d // 2, 2, w - 2 - d // 2, 2, fill=COLOR_OUTLINE, width=2, tags="frame_bg")
             canvas.create_line(2 + d // 2, h - 2, w - 2 - d // 2, h - 2, fill=COLOR_OUTLINE, width=2, tags="frame_bg")
-        elif shape == "polaroid":
-            canvas.create_rectangle(2, 2, w - 2, h - 2, fill="#f8f9fa", outline="#dee2e6", width=2, tags="frame_bg")
         elif shape == "flower":
             pts = [coord for pt in self._get_flower_points(w, h, steps=48, margin=8) for coord in pt]
             canvas.create_polygon(pts, smooth=True, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
@@ -189,7 +191,7 @@ class PhotoWidget:
             pts = [coord for pt in self._get_hexagon_points(w, h, margin=3) for coord in pt]
             canvas.create_polygon(pts, fill=COLOR_BG_SURFACE, outline=COLOR_OUTLINE, width=2, tags="frame_bg")
         else:
-            # Default / stamp / film / arch: rendered directly in _apply_shape_mask with crisp transparent edges
+            # Default / stamp / stamp_dark / polaroid / film / ticket / airmail / arch: rendered directly in _apply_shape_mask
             pass
         canvas.tag_lower("frame_bg")
 
@@ -337,7 +339,7 @@ class PhotoWidget:
         if self.desktop_pinned:
             return
         if self.image_paths:
-            self.show_current_photo()
+            self.show_current_photo(animate=False)
         self.save_settings()
 
     def set_size(self, w: int, h: int, refresh_photo: bool = True):
@@ -350,7 +352,7 @@ class PhotoWidget:
         self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height)
         if refresh_photo:
             if self.image_paths:
-                self.show_current_photo()
+                self.show_current_photo(animate=False)
             self.save_settings()
 
     def _start_drag(self, event):
@@ -374,6 +376,11 @@ class PhotoWidget:
             ("flower", "🌸 구글 포토 꽃잎 (Flower)"),
             None,
             ("stamp", "📮 빈티지 우표 (Stamp)"),
+            ("stamp_dark", "🖤 모던 우표 · 다크 (Stamp Dark)"),
+            ("postmark", "📬 소인 찍힌 우표 (Postmark)"),
+            ("airmail", "✈️ 항공우편 (Airmail)"),
+            ("stamp_sheet", "🗂 기념우표 시트 (Sheet)"),
+            None,
             ("film", "🎞 시네마 필름 (Film)"),
             ("arch", "🏛 아치 창문 (Arch)"),
             ("hexagon", "⬡ 헥사곤 (Hexagon)"),
@@ -396,7 +403,7 @@ class PhotoWidget:
         self.shape = shape
         self._draw_rounded_card(self.canvas, self.widget_width, self.widget_height)
         if self.image_paths:
-            self.show_current_photo()
+            self.show_current_photo(animate=False)
         self.save_settings()
         self.status_lbl.config(text=f"디자인: {shape}")
 
@@ -475,32 +482,31 @@ class PhotoWidget:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _apply_shape_mask(self, img: Image.Image) -> Image.Image:
+    def _apply_shape_mask(self, img: Image.Image, path: str = None) -> Image.Image:
         """Masks the image directly into the selected frame shape with transparent corners."""
         w, h = self.widget_width - 8, self.widget_height - 8
         shape = getattr(self, "shape", "rounded")
+        img = stamp_frames.protect_key_color(img)
         bg = Image.new("RGBA", (w, h), (1, 1, 1, 255))
 
-        if shape == "stamp":
-            # Vintage postage stamp: cream paper base with perforated edges & inset photo
-            pad = max(12, int(min(w, h) * 0.075))
-            inner_w, inner_h = max(1, w - 2 * pad), max(1, h - 2 * pad)
+        if shape in stamp_frames.STAMP_SHAPES:
+            return stamp_frames.render(shape, img, w, h, path=path, index=self.current_index + 1)
+
+        if shape == "polaroid":
+            pad = max(10, int(min(w, h) * 0.045))
+            bottom_pad = max(26, int(h * 0.17))
+            inner_w, inner_h = max(1, w - 2 * pad), max(1, h - pad - bottom_pad)
             photo = ImageOps.fit(img.convert("RGBA"), (inner_w, inner_h), Image.Resampling.LANCZOS)
 
             draw = ImageDraw.Draw(bg)
-            draw.rectangle((0, 0, w - 1, h - 1), fill=(245, 242, 235, 255))
+            draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(248, 249, 250, 255), outline=(218, 222, 228, 255), width=1)
             bg.paste(photo, (pad, pad))
-            draw.rectangle((pad - 1, pad - 1, w - pad, h - pad), outline=(205, 198, 185, 255), width=1)
-
-            # Punch transparent semi-circular perforations along all 4 edges
-            hole_r = 5
-            step = 16
-            for x in range(step // 2, w - step // 2 + 1, step):
-                draw.ellipse((x - hole_r, -hole_r, x + hole_r, hole_r), fill=(1, 1, 1, 255))
-                draw.ellipse((x - hole_r, h - 1 - hole_r, x + hole_r, h - 1 + hole_r), fill=(1, 1, 1, 255))
-            for y in range(step // 2, h - step // 2 + 1, step):
-                draw.ellipse((-hole_r, y - hole_r, hole_r, y + hole_r), fill=(1, 1, 1, 255))
-                draw.ellipse((w - 1 - hole_r, y - hole_r, w - 1 + hole_r, y + hole_r), fill=(1, 1, 1, 255))
+            draw.rectangle((pad - 1, pad - 1, w - pad, pad + inner_h), outline=(224, 228, 234, 255), width=1)
+            date_str = stamp_frames.photo_date(path)
+            if date_str:
+                cy = pad + inner_h + (bottom_pad // 2)
+                font = stamp_frames._font("georgiai.ttf", max(9, int(min(w, h) * 0.052)))
+                draw.text((w // 2, cy), date_str, font=font, fill=(95, 102, 114, 255), anchor="mm")
             return bg
 
         if shape == "film":
@@ -535,8 +541,6 @@ class PhotoWidget:
         elif shape == "pill":
             r = min(w, h) // 2
             draw.rounded_rectangle((0, 0, w, h), radius=r, fill=255)
-        elif shape == "polaroid":
-            draw.rectangle((4, 4, w - 4, h - 14), fill=255)
         elif shape == "flower":
             pts = self._get_flower_points(w, h, steps=60, margin=4)
             draw.polygon(pts, fill=255)
@@ -571,16 +575,48 @@ class PhotoWidget:
             rim.line((14, h - 1, w - 15, h - 1), fill=(240, 232, 215, 210), width=2)
         return bg
 
-    def show_current_photo(self):
+    def _cancel_fade(self):
+        if self._fade_timer:
+            try:
+                self.root.after_cancel(self._fade_timer)
+            except Exception:
+                pass
+            self._fade_timer = None
+
+    def _display_rgba(self, rgba_img: Image.Image):
+        self.current_photo_ref = ImageTk.PhotoImage(rgba_img)
+        self.img_label.config(image=self.current_photo_ref, text="", bg=COLOR_TRANSPARENT_KEY)
+
+    def _crossfade_to(self, prev_img: Image.Image, target_img: Image.Image, step: int = 1, total_steps: int = 6):
+        alpha = step / total_steps
+        blended = Image.blend(prev_img, target_img, alpha)
+        self._display_rgba(blended)
+        if step < total_steps:
+            self._fade_timer = self.root.after(
+                35, lambda: self._crossfade_to(prev_img, target_img, step + 1, total_steps)
+            )
+        else:
+            self._fade_timer = None
+            self._last_rendered_img = target_img
+
+    def show_current_photo(self, animate: bool = True):
         if not self.image_paths:
             return
         path = self.image_paths[self.current_index % len(self.image_paths)]
         try:
             img = Image.open(path)
             img = ImageOps.exif_transpose(img)
-            shaped = self._apply_shape_mask(img)
-            self.current_photo_ref = ImageTk.PhotoImage(shaped)
-            self.img_label.config(image=self.current_photo_ref, text="", bg=COLOR_TRANSPARENT_KEY)
+            shaped = self._apply_shape_mask(img, path)
+            self._cancel_fade()
+            if (
+                animate
+                and self._last_rendered_img is not None
+                and self._last_rendered_img.size == shaped.size
+            ):
+                self._crossfade_to(self._last_rendered_img, shaped)
+            else:
+                self._display_rgba(shaped)
+                self._last_rendered_img = shaped
             self.status_lbl.config(
                 text=f"{self.current_index + 1}/{len(self.image_paths)} ({self.interval_sec}s)"
             )
@@ -645,6 +681,7 @@ class PhotoWidget:
         self.root.lift()
 
     def quit_app(self):
+        self._cancel_fade()
         self.save_settings()
         if self.tray_icon:
             try:
