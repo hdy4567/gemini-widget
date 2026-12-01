@@ -167,7 +167,7 @@ def _postmark(bg: Image.Image, cx: int, cy: int, r: int, date: str, ink) -> Imag
     x1, y1 = min(bg.width, int(cx + r * 2.6)), min(bg.height, cy + r)
     if x1 > x0 and y1 > y0:
         avg_luma = ImageStat.Stat(bg.crop((x0, y0, x1, y1)).convert("L")).mean[0]
-        if avg_luma < 90:
+        if avg_luma < 55:
             ink = (245, 244, 240)
 
     layer = Image.new("RGBA", bg.size, (0, 0, 0, 0))
