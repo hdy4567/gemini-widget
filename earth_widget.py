@@ -19,11 +19,12 @@ import requests
 from PIL import Image, ImageTk, ImageDraw
 import desktop_pin
 import logger
+import app_paths
 
 WIDGET_WIDTH = 320
 WIDGET_HEIGHT = 240
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "earth_settings.json")
-PID_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "earth_widget.pid")
+SETTINGS_FILE = app_paths.data_file("earth_settings.json")
+PID_FILE = app_paths.data_file("earth_widget.pid", migrate=False)
 
 COLOR_TRANSPARENT_KEY = "#010101"
 COLOR_BG_SURFACE = "#131722"

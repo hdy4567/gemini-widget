@@ -2,6 +2,7 @@
 Automated unit tests for Gemini Web REST API client.
 """
 
+import _test_env  # noqa: F401  -- must come first: isolates settings in a temp dir
 import unittest
 from unittest.mock import patch, MagicMock
 import os

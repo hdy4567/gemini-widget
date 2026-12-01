@@ -2,6 +2,7 @@
 Automated unit tests for GeminiWidget logic, settings persistence, and tray behavior.
 """
 
+import _test_env  # noqa: F401  -- must come first: isolates settings in a temp dir
 import os
 import unittest
 from unittest.mock import patch, MagicMock

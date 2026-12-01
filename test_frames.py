@@ -1,3 +1,4 @@
+import _test_env  # noqa: F401  -- must come first: isolates settings in a temp dir
 import unittest
 
 from PIL import Image
