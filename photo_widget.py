@@ -19,6 +19,7 @@ import logger
 import desktop_pin
 import stamp_frames
 import craft_frames
+import travel_frames
 
 try:
     import pystray
@@ -384,6 +385,13 @@ class PhotoWidget:
             ("tape", "🩹 마스킹테이프 (Tape)"),
             ("tag", "🏷 꼬리표 (Tag)"),
             None,
+            ("travel_card", "🧳 여행 카드 (Travel Card)"),
+            ("boarding", "🛫 보딩패스 (Boarding Pass)"),
+            ("glass", "🫧 글래스 날짜 (Glass)"),
+            ("film_date", "📷 필름카메라 날짜 (Film Date)"),
+            ("passport", "🛂 여권 입국 도장 (Passport)"),
+            ("strip", "🎞 3컷 포토 스트립 (Strip)"),
+            None,
             ("film", "🎞 시네마 필름 (Film)"),
             ("arch", "🏛 아치 창문 (Arch)"),
             ("hexagon", "⬡ 헥사곤 (Hexagon)"),
@@ -496,6 +504,9 @@ class PhotoWidget:
             return stamp_frames.render(shape, img, w, h, path=path, index=self.current_index + 1)
         if shape in craft_frames.CRAFT_SHAPES:
             return craft_frames.render(shape, img, w, h, path=path, index=self.current_index + 1)
+        if shape in travel_frames.TRAVEL_SHAPES:
+            return travel_frames.render(shape, img, w, h, path=path, index=self.current_index + 1,
+                                        all_paths=self.image_paths)
 
         if shape == "polaroid":
             pad = max(10, int(min(w, h) * 0.045))
