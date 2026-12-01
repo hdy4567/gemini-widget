@@ -53,18 +53,8 @@ class TestCraftFrames(unittest.TestCase):
         ticket = craft_frames.render("ticket", solid(), W, H)
         self.assertEqual(ticket.getpixel((W - 40, 1))[:3], KEY)            # top notch
 
-        torn = craft_frames.render("torn", solid(), W, H, path="a.jpg")
-        self.assertEqual(torn.getpixel((W // 2, H // 2))[:3], (200, 30, 30))
-
-    def test_torn_edge_is_stable_per_photo(self):
-        a = craft_frames.render("torn", solid(), W, H, path="same.jpg")
-        b = craft_frames.render("torn", solid(), W, H, path="same.jpg")
-        # paper grain is random, but the torn outline (transparent pixels) must match
-        self.assertEqual(a.getchannel("R").point(lambda v: 255 if v == 1 else 0).tobytes(),
-                         b.getchannel("R").point(lambda v: 255 if v == 1 else 0).tobytes())
-
     def test_black_photo_pixels_do_not_become_transparent(self):
-        img = craft_frames.render("slide", solid((1, 1, 1)), W, H)
+        img = craft_frames.render("ticket", solid((1, 1, 1)), W, H)
         self.assertNotEqual(img.getpixel((W // 2, H // 2))[:3], KEY)
 
 

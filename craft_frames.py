@@ -1,6 +1,5 @@
 """
-Non-postal "object" photo frames for the Photo Widget: torn paper, ticket,
-masking tape, tag, cassette label and slide mount.
+Non-postal "object" photo frames for the Photo Widget: ticket, masking tape, and tag.
 
 Sizing follows the agreed requirements: thin borders (~15-19px at the default
 320x240 widget) and small captions that fit snugly inside the margin instead of
@@ -19,7 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from stamp_frames import TRANSPARENT_KEY, _font, _paper, photo_date, protect_key_color
 
-CRAFT_SHAPES = ("torn", "ticket", "tape", "tag", "cassette", "slide")
+CRAFT_SHAPES = ("ticket", "tape", "tag")
 
 
 def _k(w: int, h: int) -> float:
@@ -46,44 +45,7 @@ def _seed(path: Optional[str], w: int, h: int) -> int:
     return zlib.crc32(f"{path or ''}|{w}x{h}".encode("utf-8"))
 
 
-# ---------------------------------------------------------------- ① torn paper
-def _torn_edge(length: int, depth: int, rnd: random.Random, step: int):
-    """Random-walk offsets (0..depth) along an edge, sampled every `step` px."""
-    pts, v = [], rnd.uniform(0, depth)
-    for p in range(0, length + step, step):
-        v = min(depth, max(0.0, v + rnd.uniform(-depth * 0.6, depth * 0.6)))
-        pts.append((min(p, length), v))
-    return pts
-
-
-def render_torn(img, w, h, date="", path=None):
-    k = _k(w, h)
-    rnd = random.Random(_seed(path, w, h))
-    depth = _px(5, k, 3)
-    step = _px(4, k, 3)
-    pad = _px(17, k, 12)
-    text_px = _px(10, k, 9)
-
-    bottom = max(pad, text_px + depth + 6)  # keep the caption clear of the torn edge
-    paper = _paper(w, h, (248, 246, 240))
-    box = (pad, pad, w - pad, h - bottom)
-    paper.paste(_fit(img, box), box[:2])
-    d = ImageDraw.Draw(paper)
-    if date:
-        cap_y = (box[3] + h - depth) // 2
-        d.text((w - pad, cap_y), date, font=_font("segoepr.ttf", text_px), fill=(96, 92, 86), anchor="rm")
-
-    poly = []
-    poly += [(x, y) for x, y in _torn_edge(w - 1, depth, rnd, step)]                         # top
-    poly += [(w - 1 - y, x) for x, y in _torn_edge(h - 1, depth, rnd, step)]                 # right
-    poly += [(w - 1 - x, h - 1 - y) for x, y in _torn_edge(w - 1, depth, rnd, step)]         # bottom
-    poly += [(y, h - 1 - x) for x, y in _torn_edge(h - 1, depth, rnd, step)]                 # left
-    mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).polygon(poly, fill=255)
-    return _apply_mask(paper, mask)
-
-
-# ---------------------------------------------------------------- ② ticket
+# ---------------------------------------------------------------- ① ticket
 def render_ticket(img, w, h, date="", index=1):
     k = _k(w, h)
     pad = _px(15, k, 10)
@@ -213,89 +175,13 @@ def render_tag(img, w, h, date="", path=None):
     return _apply_mask(base, mask)
 
 
-# ---------------------------------------------------------------- ⑤ cassette label
-def render_cassette(img, w, h, date="", index=1):
-    k = _k(w, h)
-    pad = _px(14, k, 10)
-    label_h = _px(20, k, 15)
-    bottom = _px(18, k, 13)
-    chamfer = _px(16, k, 11)
-    radius = _px(9, k, 6)
-    text_px = _px(10, k, 9)
-    shell = (44, 46, 52)
-
-    base = Image.new("RGBA", (w, h), shell + (255,))
-    d = ImageDraw.Draw(base)
-
-    label = (pad, pad, w - pad, pad + label_h)
-    d.rectangle(label, fill=(246, 241, 228))
-    stripe_y = label[3] - _px(4, k, 3)
-    d.rectangle((label[0], stripe_y, label[2], label[3]), fill=(228, 104, 72))
-    side = "A" if index % 2 else "B"
-    caption = f"SIDE {side}   {date}" if date else f"SIDE {side}"
-    d.text((label[0] + _px(6, k, 4), (label[1] + stripe_y) // 2), caption,
-           font=_font("segoepr.ttf", text_px), fill=(40, 40, 60), anchor="lm")
-
-    box = (pad, label[3], w - pad, h - bottom)
-    base.paste(_fit(img, box), box[:2])
-
-    screw = _px(3, k, 2)
-    off = _px(6, k, 4)
-    for sx, sy in ((off, off), (w - 1 - off, off), (off + chamfer // 2, h - 1 - off), (w - 1 - off - chamfer // 2, h - 1 - off)):
-        d.ellipse((sx - screw, sy - screw, sx + screw, sy + screw), fill=(92, 95, 104))
-
-    mask = Image.new("L", (w, h), 0)
-    md = ImageDraw.Draw(mask)
-    md.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
-    md.polygon([(0, h - 1 - chamfer), (chamfer, h - 1), (0, h - 1)], fill=0)
-    md.polygon([(w - 1, h - 1 - chamfer), (w - 1 - chamfer, h - 1), (w - 1, h - 1)], fill=0)
-    return _apply_mask(base, mask)
-
-
-# ---------------------------------------------------------------- ⑥ slide mount
-def render_slide(img, w, h, date="", index=1):
-    k = _k(w, h)
-    side = _px(17, k, 12)
-    top = _px(21, k, 15)
-    radius = _px(8, k, 5)
-    window_r = _px(10, k, 6)
-    text_px = _px(9, k, 8)
-    plastic, ink = (238, 236, 231), (120, 122, 130)
-
-    base = _paper(w, h, plastic)
-    box = (side, top, w - side, h - side)
-    photo = _fit(img, box)
-    wmask = Image.new("L", photo.size, 0)
-    ImageDraw.Draw(wmask).rounded_rectangle((0, 0, photo.width - 1, photo.height - 1), radius=window_r, fill=255)
-    base.paste(photo, box[:2], wmask)
-
-    d = ImageDraw.Draw(base)
-    d.rounded_rectangle((box[0] - 1, box[1] - 1, box[2], box[3]), radius=window_r + 1, outline=(196, 194, 188), width=1)
-    d.rounded_rectangle((box[0] - 2, box[1] - 2, box[2] + 1, box[3] + 1), radius=window_r + 2, outline=(252, 252, 250), width=1)
-    cy = top // 2 + 1
-    f = _font("consolab.ttf", text_px)
-    if date:
-        d.text((side, cy), date, font=f, fill=ink, anchor="lm")
-    d.text((w - side, cy), f"{index:02d}", font=f, fill=ink, anchor="rm")
-
-    mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
-    return _apply_mask(base, mask)
-
-
 def render(shape: str, img: Image.Image, w: int, h: int, path: Optional[str] = None, index: int = 1) -> Image.Image:
     img = protect_key_color(img)
     date = photo_date(path)
-    if shape == "torn":
-        return render_torn(img, w, h, date=date, path=path)
     if shape == "ticket":
         return render_ticket(img, w, h, date=date, index=index)
     if shape == "tape":
         return render_tape(img, w, h, date=date, path=path)
     if shape == "tag":
         return render_tag(img, w, h, date=date, path=path)
-    if shape == "cassette":
-        return render_cassette(img, w, h, date=date, index=index)
-    if shape == "slide":
-        return render_slide(img, w, h, date=date, index=index)
     raise ValueError(f"unknown craft shape: {shape}")

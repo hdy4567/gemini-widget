@@ -160,17 +160,17 @@ def render_postmark(img: Image.Image, w: int, h: int, date: str = "", value: str
 
 
 def _postmark(bg: Image.Image, cx: int, cy: int, r: int, date: str, ink) -> Image.Image:
-    """Circular date cancellation + wavy lines, inked with slight unevenness."""
+    """Circular date cancellation + wavy lines, inked with medium (+50%) contrast."""
     layer = Image.new("RGBA", bg.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    col = ink + (165,)
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=2)
-    d.ellipse((cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7), outline=col, width=1)
+    col = ink + (217,)  # ~80% average opacity after 15% speckle at 0.6x
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=3)
+    d.ellipse((cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7), outline=col, width=2)
 
     short = date[2:] if len(date) == 10 else date  # 2026.11.30 -> 26.11.30
-    d.text((cx, cy), short, font=_font("consolab.ttf", max(8, int(r * 0.34))), fill=col, anchor="mm")
+    d.text((cx, cy), short, font=_font("consolab.ttf", max(10, round(r * 0.38))), fill=col, anchor="mm")
 
-    f = _font("consolab.ttf", max(7, int(r * 0.22)))
+    f = _font("consolab.ttf", max(8, round(r * 0.25)))
     label = "PHOTO POST"
     span = 120
     tile = max(16, int(r * 0.5))
@@ -186,13 +186,13 @@ def _postmark(bg: Image.Image, cx: int, cy: int, r: int, date: str, ink) -> Imag
         yy = cy - r * 0.45 + k * r * 0.3
         pts = [(x, yy + math.sin((x - cx) / (r * 0.28)) * r * 0.08)
                for x in range(int(cx + r + 4), int(cx + r * 3.2), 2)]
-        d.line(pts, fill=col, width=2)
+        d.line(pts, fill=col, width=3)
 
-    # Uneven ink: knock alpha down in random speckles
+    # Uneven ink: knock alpha down to 0.6x in ~15% speckles, no blur
     alpha = layer.getchannel("A")
-    speckle = Image.effect_noise(bg.size, 70).point(lambda v: 255 if v > 80 else 0).convert("L")
-    alpha = Image.composite(alpha, alpha.point(lambda v: v // 3), speckle)
-    layer.putalpha(alpha.filter(ImageFilter.GaussianBlur(0.3)))
+    speckle = Image.effect_noise(bg.size, 70).point(lambda v: 255 if v > 55 else 0).convert("L")
+    alpha = Image.composite(alpha, alpha.point(lambda v: int(v * 0.6)), speckle)
+    layer.putalpha(alpha)
 
     out = bg.copy()
     out.alpha_composite(layer)
