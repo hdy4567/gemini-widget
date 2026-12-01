@@ -128,17 +128,18 @@ def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = 
 
 
 def render_postmark(img: Image.Image, w: int, h: int, date: str = "", value: str = "430") -> Image.Image:
-    """Postmarked stamp with its own layout (not shared with the plain stamp):
-    19px margin on all four sides and 11px captions at the default 320x240 size,
-    with the captions sitting inside the bottom margin (no extra strip)."""
+    """Postmarked stamp with its own layout (not shared with the plain stamp).
+    At the default 320x240 size: 13px top/left/right, 19px bottom, 11px captions
+    sitting inside the bottom margin (no extra strip)."""
     s = min(w, h)
     k = s / 232.0  # 232 = short side of the default 320x240 widget's drawable area
-    pad = max(19, round(19 * k))
+    pad = max(12, round(13 * k))
+    bottom = max(19, round(19 * k))
     text_px = max(11, round(11 * k))
     paper_c, ink = _palette(img)
 
     bg = _paper(w, h, paper_c)
-    box = (pad, pad, w - pad, h - pad)
+    box = (pad, pad, w - pad, h - bottom)
     photo = ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
     bg.paste(photo, box[:2])
 

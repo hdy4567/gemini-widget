@@ -14,21 +14,24 @@ def solid(color=(200, 30, 30)):
 
 
 class TestPostmarkLayout(unittest.TestCase):
-    def test_postmark_has_19px_margin_at_default_size(self):
+    def test_postmark_margins_at_default_size(self):
         img = stamp_frames.render_postmark(solid(), W, H, date="", value="")
         px = img.load()
-        cx = W // 2
-        self.assertEqual(px[cx, 20][:3], (200, 30, 30))       # photo starts right after 19px
-        self.assertNotEqual(px[cx, 17][:3], (200, 30, 30))    # margin above it
-        self.assertEqual(px[cx, H - 21][:3], (200, 30, 30))
-        self.assertNotEqual(px[cx, H - 18][:3], (200, 30, 30))
+        cx, cy = W // 2, H // 2
+        red = (200, 30, 30)
+        self.assertEqual(px[cx, 14][:3], red)               # top: 13px
+        self.assertNotEqual(px[cx, 11][:3], red)
+        self.assertEqual(px[14, cy][:3], red)               # left: 13px
+        self.assertNotEqual(px[11, cy][:3], red)
+        self.assertEqual(px[cx, H - 21][:3], red)           # bottom: 19px
+        self.assertNotEqual(px[cx, H - 18][:3], red)
 
     def test_postmark_layout_differs_from_plain_stamp(self):
         stamp = stamp_frames.render_stamp(solid(), W, H, date="", value="").load()
         post = stamp_frames.render_postmark(solid(), W, H, date="", value="").load()
-        # plain stamp's photo already starts at y=14, postmark's does not
-        self.assertEqual(stamp[W // 2, 15][:3], (200, 30, 30))
-        self.assertNotEqual(post[W // 2, 15][:3], (200, 30, 30))
+        # plain stamp's photo runs to y=H-18 (17px bottom), postmark stops at 19px
+        self.assertEqual(stamp[W // 2, H - 19][:3], (200, 30, 30))
+        self.assertNotEqual(post[W // 2, H - 19][:3], (200, 30, 30))
 
 
 class TestCraftFrames(unittest.TestCase):
