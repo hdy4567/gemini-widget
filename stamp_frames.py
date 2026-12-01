@@ -11,7 +11,7 @@ import os
 import time
 from typing import Optional
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
 TRANSPARENT_KEY = (1, 1, 1, 255)
 STAMP_SHAPES = ("stamp", "postmark", "airmail")
@@ -118,10 +118,11 @@ def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = 
 
     perf_r = max(4, round(max(14.0, s * 0.065) * 0.32))
     cap_y = (box[3] + h - 1 - perf_r) // 2
+    text_px = max(11, round(11 * (s / 232.0)))
     if date:
-        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", max(7, int(s * 0.032))), fill=ink, anchor="lm")
+        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", text_px), fill=ink, anchor="lm")
     if value:
-        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", max(8, int(s * 0.040))), fill=ink, anchor="rm")
+        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", text_px), fill=ink, anchor="rm")
 
     _perforate(d, w, h, fill=hole_fill)
     return bg
@@ -160,7 +161,15 @@ def render_postmark(img: Image.Image, w: int, h: int, date: str = "", value: str
 
 
 def _postmark(bg: Image.Image, cx: int, cy: int, r: int, date: str, ink) -> Image.Image:
-    """Circular date cancellation + wavy lines, inked with medium (+50%) contrast."""
+    """Circular date cancellation + wavy lines, inked with medium (+50%) contrast.
+    Automatically switches to white ink when the postmark region is dark."""
+    x0, y0 = max(0, cx - r), max(0, cy - r)
+    x1, y1 = min(bg.width, int(cx + r * 2.6)), min(bg.height, cy + r)
+    if x1 > x0 and y1 > y0:
+        avg_luma = ImageStat.Stat(bg.crop((x0, y0, x1, y1)).convert("L")).mean[0]
+        if avg_luma < 90:
+            ink = (245, 244, 240)
+
     layer = Image.new("RGBA", bg.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     col = ink + (217,)  # ~80% average opacity after 15% speckle at 0.6x

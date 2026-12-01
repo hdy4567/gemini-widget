@@ -33,6 +33,17 @@ class TestPostmarkLayout(unittest.TestCase):
         self.assertEqual(stamp[W // 2, H - 19][:3], (200, 30, 30))
         self.assertNotEqual(post[W // 2, H - 19][:3], (200, 30, 30))
 
+    def test_postmark_switches_to_white_ink_on_dark_photo(self):
+        dark_img = stamp_frames.render_postmark(solid((10, 10, 15)), W, H, date="2026.12.01", value="430")
+        # Postmark region near top-left of photo should contain bright white-ink pixels (>150)
+        s = min(W, H)
+        pad = max(12, round(13 * (s / 232.0)))
+        cx = int(pad + s * 0.17)
+        cy = int(pad + s * 0.15)
+        r = int(s * 0.16)
+        region = dark_img.crop((cx - r, cy - r, cx + r, cy + r)).convert("L")
+        self.assertGreater(max(getattr(region, "get_flattened_data", region.getdata)()), 150)
+
 
 class TestCraftFrames(unittest.TestCase):
     def test_all_shapes_render_at_widget_size(self):
