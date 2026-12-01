@@ -512,7 +512,7 @@ class PhotoWidget:
             pad = max(10, int(min(w, h) * 0.045))
             bottom_pad = max(26, int(h * 0.17))
             inner_w, inner_h = max(1, w - 2 * pad), max(1, h - pad - bottom_pad)
-            photo = ImageOps.fit(img.convert("RGBA"), (inner_w, inner_h), Image.Resampling.LANCZOS)
+            photo = stamp_frames.fit_photo(img, (inner_w, inner_h))
 
             draw = ImageDraw.Draw(bg)
             draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(248, 249, 250, 255), outline=(218, 222, 228, 255), width=1)
@@ -530,7 +530,7 @@ class PhotoWidget:
             band = max(20, int(h * 0.12))
             side_pad = 10
             inner_w, inner_h = max(1, w - 2 * side_pad), max(1, h - 2 * band)
-            photo = ImageOps.fit(img.convert("RGBA"), (inner_w, inner_h), Image.Resampling.LANCZOS)
+            photo = stamp_frames.fit_photo(img, (inner_w, inner_h))
 
             draw = ImageDraw.Draw(bg)
             draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=10, fill=(22, 25, 31, 255))
@@ -546,7 +546,7 @@ class PhotoWidget:
                 draw.rounded_rectangle((x, bot_y, x + hole_w, bot_y + hole_h), radius=2, fill=(1, 1, 1, 255))
             return bg
 
-        img = ImageOps.fit(img.convert("RGBA"), (w, h), Image.Resampling.LANCZOS)
+        img = stamp_frames.fit_photo(img, (w, h))
         mask = Image.new("L", (w, h), 0)
         draw = ImageDraw.Draw(mask)
 

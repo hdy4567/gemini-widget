@@ -16,7 +16,7 @@ from typing import Optional
 
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
-from stamp_frames import TRANSPARENT_KEY, _font, _paper, photo_date, protect_key_color
+from stamp_frames import TRANSPARENT_KEY, _font, _paper, fit_photo, photo_date, protect_key_color
 
 CRAFT_SHAPES = ("ticket", "tape", "tag")
 
@@ -31,7 +31,7 @@ def _px(base: float, k: float, minimum: int = 1) -> int:
 
 
 def _fit(img: Image.Image, box) -> Image.Image:
-    return ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
+    return fit_photo(img, (box[2] - box[0], box[3] - box[1]))
 
 
 def _apply_mask(img: Image.Image, mask: Image.Image) -> Image.Image:

@@ -69,5 +69,48 @@ class TestCraftFrames(unittest.TestCase):
         self.assertNotEqual(img.getpixel((W // 2, H // 2))[:3], KEY)
 
 
+class TestNoKeyHolesInDarkPhotos(unittest.TestCase):
+    """A 0/2 checkerboard averages to exactly the (1,1,1) key colour when resized;
+    no frame may let that punch see-through holes into the photo."""
+
+    def setUp(self):
+        self.img = Image.new("RGB", (640, 480))
+        self.img.putdata([(0, 0, 0) if (x + y) % 2 else (2, 2, 2) for y in range(480) for x in range(640)])
+
+    def _assert_no_key(self, out):
+        inner = out.convert("RGB").crop((40, 40, W - 40, H - 40))
+        self.assertNotIn(KEY, [c for _, c in inner.getcolors(W * H)])
+
+    def test_stamp_frames(self):
+        for shape in stamp_frames.STAMP_SHAPES:
+            with self.subTest(shape=shape):
+                self._assert_no_key(stamp_frames.render(shape, self.img, W, H))
+
+    def test_craft_frames(self):
+        for shape in craft_frames.CRAFT_SHAPES:
+            with self.subTest(shape=shape):
+                self._assert_no_key(craft_frames.render(shape, self.img, W, H))
+
+    def test_widget_builtin_shapes(self):
+        import tkinter as tk
+        import photo_widget
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            widget = photo_widget.PhotoWidget.__new__(photo_widget.PhotoWidget)
+            widget.widget_width, widget.widget_height = W + 8, H + 8
+            widget.current_index = 0
+            widget.image_paths = []
+            for shape in ("rounded", "circle", "pill", "polaroid", "flower", "hexagon", "arch", "film"):
+                with self.subTest(shape=shape):
+                    widget.shape = shape
+                    out = widget._apply_shape_mask(self.img).convert("RGB")
+                    cx, cy = W // 2, H // 2
+                    centre = out.crop((cx - 30, cy - 30, cx + 30, cy + 30))
+                    self.assertNotIn(KEY, [c for _, c in centre.getcolors(3600)])
+        finally:
+            root.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()

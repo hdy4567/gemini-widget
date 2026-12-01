@@ -36,6 +36,15 @@ def protect_key_color(img: Image.Image) -> Image.Image:
     return rgb.convert("RGBA")
 
 
+def fit_photo(img: Image.Image, size) -> Image.Image:
+    """Crop-and-resize a photo to `size`, then re-protect the key colour.
+    LANCZOS resampling can average near-black pixels into exactly (1,1,1),
+    which would show the desktop through dark areas, so protection must run
+    after the resize, not only before it."""
+    fitted = ImageOps.fit(img.convert("RGBA"), size, Image.Resampling.LANCZOS)
+    return protect_key_color(fitted)
+
+
 def photo_date(path: Optional[str]) -> str:
     """EXIF DateTimeOriginal (or file mtime) formatted as YYYY.MM.DD."""
     if path:
@@ -109,7 +118,7 @@ def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = 
 
     bg = _paper(w, h, paper_c)
     box = (pad, pad, w - pad, h - pad - caption_h)
-    photo = ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
+    photo = fit_photo(img, (box[2] - box[0], box[3] - box[1]))
     bg.paste(photo, box[:2])
 
     d = ImageDraw.Draw(bg)
@@ -141,7 +150,7 @@ def render_postmark(img: Image.Image, w: int, h: int, date: str = "", value: str
 
     bg = _paper(w, h, paper_c)
     box = (pad, pad, w - pad, h - bottom)
-    photo = ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
+    photo = fit_photo(img, (box[2] - box[0], box[3] - box[1]))
     bg.paste(photo, box[:2])
 
     d = ImageDraw.Draw(bg)
@@ -236,7 +245,7 @@ def render_airmail(img: Image.Image, w: int, h: int, date: str = "") -> Image.Im
     pad = band + max(6, int(s * 0.035))
     caption_h = int(s * 0.09)
     box = (pad, pad, w - pad, h - pad - caption_h)
-    photo = ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
+    photo = fit_photo(img, (box[2] - box[0], box[3] - box[1]))
     pat.paste(photo, box[:2])
 
     ink = (30, 70, 150)
