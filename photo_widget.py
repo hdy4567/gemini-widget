@@ -376,7 +376,6 @@ class PhotoWidget:
             ("flower", "🌸 구글 포토 꽃잎 (Flower)"),
             None,
             ("stamp", "📮 빈티지 우표 (Stamp)"),
-            ("stamp_dark", "🖤 모던 우표 · 다크 (Stamp Dark)"),
             ("postmark", "📬 소인 찍힌 우표 (Postmark)"),
             ("airmail", "✈️ 항공우편 (Airmail)"),
             None,

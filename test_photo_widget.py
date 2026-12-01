@@ -89,8 +89,8 @@ class TestPhotoWidget(unittest.TestCase):
             Image.new("RGB", (120, 90), color="teal").save(p2)
 
             self.app.image_paths = [p1, p2]
-            self.app.set_shape("stamp_dark")
-            self.assertEqual(self.app.shape, "stamp_dark")
+            self.app.set_shape("postmark")
+            self.assertEqual(self.app.shape, "postmark")
             self.assertIsNotNone(self.app._last_rendered_img)
             self.assertIsNotNone(self.app.current_photo_ref)
 

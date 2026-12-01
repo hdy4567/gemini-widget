@@ -14,7 +14,7 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 TRANSPARENT_KEY = (1, 1, 1, 255)
-STAMP_SHAPES = ("stamp", "stamp_dark", "postmark", "airmail")
+STAMP_SHAPES = ("stamp", "postmark", "airmail")
 
 _FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 _font_cache = {}
@@ -54,6 +54,27 @@ def photo_date(path: Optional[str]) -> str:
     return time.strftime("%Y.%m.%d")
 
 
+def _palette(photo: Image.Image):
+    """Returns (paper, ink) colors tuned to the photo: warm beige paper with a
+    hint of the photo's average tone, and a deep ink taken from its darker hues."""
+    small = photo.convert("RGB").resize((48, 48))
+    pixels = getattr(small, "get_flattened_data", small.getdata)()
+    avg = [sum(c) / len(c) for c in zip(*pixels)]
+    paper = tuple(int(b * 0.88 + a * 0.12) for b, a in zip((247, 242, 231), avg))
+
+    quant = small.quantize(colors=6).convert("RGB")
+    counts = sorted(quant.getcolors(48 * 48), reverse=True)
+
+    def lum(c):
+        return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+
+    candidates = [c for _, c in counts if 35 < lum(c) < 150] or [tuple(int(v) for v in avg)]
+    base = min(candidates, key=lum)
+    scale = 70 / max(1.0, lum(base))
+    ink = tuple(max(2, min(120, int(v * scale))) for v in base)
+    return paper, ink
+
+
 def _paper(w: int, h: int, color) -> Image.Image:
     """Off-white paper with a faint grain."""
     paper = Image.new("RGB", (w, h), color)
@@ -80,13 +101,12 @@ def _perforate(draw: ImageDraw.ImageDraw, w: int, h: int, fill=TRANSPARENT_KEY):
 
 
 def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = "430",
-                 hole_fill=TRANSPARENT_KEY, with_postmark: bool = False,
-                 dark: bool = False) -> Image.Image:
+                 hole_fill=TRANSPARENT_KEY, with_postmark: bool = False) -> Image.Image:
     s = min(w, h)
-    pad = max(14, int(s * 0.085))
-    caption_h = int(s * 0.10)
-    if dark:
-        paper_c, ink = (34, 38, 48), (206, 214, 228)
+    pad = max(12, int(s * 0.06))
+    caption_h = max(4, int(s * 0.018))
+    if with_postmark:
+        paper_c, ink = _palette(img)
     else:
         paper_c, ink = (248, 247, 244), (55, 58, 66)
 
@@ -96,14 +116,15 @@ def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = 
     bg.paste(photo, box[:2])
 
     d = ImageDraw.Draw(bg)
-    rule = tuple(min(255, int(c * 1.35)) for c in paper_c) if dark else tuple(int(c * 0.78) for c in paper_c)
+    rule = tuple(int(c * 0.78) for c in paper_c)
     d.rectangle((box[0] - 1, box[1] - 1, box[2], box[3]), outline=rule, width=1)
 
-    cap_y = (box[3] + h - pad // 2) // 2
+    perf_r = max(4, round(max(14.0, s * 0.065) * 0.32))
+    cap_y = (box[3] + h - 1 - perf_r) // 2
     if date:
-        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", max(9, int(s * 0.05))), fill=ink, anchor="lm")
+        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", max(7, int(s * 0.032))), fill=ink, anchor="lm")
     if value:
-        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", max(12, int(s * 0.088))), fill=ink, anchor="rm")
+        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", max(8, int(s * 0.040))), fill=ink, anchor="rm")
 
     if with_postmark:
         bg = _postmark(bg, int(box[0] + s * 0.17), int(box[1] + s * 0.15), int(s * 0.16), date, ink)
@@ -195,8 +216,6 @@ def render_airmail(img: Image.Image, w: int, h: int, date: str = "") -> Image.Im
 def render(shape: str, img: Image.Image, w: int, h: int, path: Optional[str] = None, index: int = 1) -> Image.Image:
     img = protect_key_color(img)
     date = photo_date(path)
-    if shape == "stamp_dark":
-        return render_stamp(img, w, h, date=date, dark=True)
     if shape == "postmark":
         return render_stamp(img, w, h, date=date, with_postmark=True)
     if shape == "airmail":
