@@ -101,14 +101,11 @@ def _perforate(draw: ImageDraw.ImageDraw, w: int, h: int, fill=TRANSPARENT_KEY):
 
 
 def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = "430",
-                 hole_fill=TRANSPARENT_KEY, with_postmark: bool = False) -> Image.Image:
+                 hole_fill=TRANSPARENT_KEY) -> Image.Image:
     s = min(w, h)
     pad = max(12, int(s * 0.06))
     caption_h = max(4, int(s * 0.018))
-    if with_postmark:
-        paper_c, ink = _palette(img)
-    else:
-        paper_c, ink = (248, 247, 244), (55, 58, 66)
+    paper_c, ink = (248, 247, 244), (55, 58, 66)
 
     bg = _paper(w, h, paper_c)
     box = (pad, pad, w - pad, h - pad - caption_h)
@@ -126,11 +123,38 @@ def render_stamp(img: Image.Image, w: int, h: int, date: str = "", value: str = 
     if value:
         d.text((box[2], cap_y), value, font=_font("georgiab.ttf", max(8, int(s * 0.040))), fill=ink, anchor="rm")
 
-    if with_postmark:
-        bg = _postmark(bg, int(box[0] + s * 0.17), int(box[1] + s * 0.15), int(s * 0.16), date, ink)
-        d = ImageDraw.Draw(bg)
-
     _perforate(d, w, h, fill=hole_fill)
+    return bg
+
+
+def render_postmark(img: Image.Image, w: int, h: int, date: str = "", value: str = "430") -> Image.Image:
+    """Postmarked stamp with its own layout (not shared with the plain stamp):
+    19px margin on all four sides and 11px captions at the default 320x240 size,
+    with the captions sitting inside the bottom margin (no extra strip)."""
+    s = min(w, h)
+    k = s / 232.0  # 232 = short side of the default 320x240 widget's drawable area
+    pad = max(19, round(19 * k))
+    text_px = max(11, round(11 * k))
+    paper_c, ink = _palette(img)
+
+    bg = _paper(w, h, paper_c)
+    box = (pad, pad, w - pad, h - pad)
+    photo = ImageOps.fit(img.convert("RGBA"), (box[2] - box[0], box[3] - box[1]), Image.Resampling.LANCZOS)
+    bg.paste(photo, box[:2])
+
+    d = ImageDraw.Draw(bg)
+    rule = tuple(int(c * 0.78) for c in paper_c)
+    d.rectangle((box[0] - 1, box[1] - 1, box[2], box[3]), outline=rule, width=1)
+
+    perf_r = max(4, round(max(14.0, s * 0.065) * 0.32))
+    cap_y = (box[3] + h - 1 - perf_r) // 2 + 1
+    if date:
+        d.text((box[0], cap_y), date, font=_font("georgiai.ttf", text_px), fill=ink, anchor="lm")
+    if value:
+        d.text((box[2], cap_y), value, font=_font("georgiab.ttf", text_px), fill=ink, anchor="rm")
+
+    bg = _postmark(bg, int(box[0] + s * 0.17), int(box[1] + s * 0.15), int(s * 0.16), date, ink)
+    _perforate(ImageDraw.Draw(bg), w, h)
     return bg
 
 
@@ -217,7 +241,7 @@ def render(shape: str, img: Image.Image, w: int, h: int, path: Optional[str] = N
     img = protect_key_color(img)
     date = photo_date(path)
     if shape == "postmark":
-        return render_stamp(img, w, h, date=date, with_postmark=True)
+        return render_postmark(img, w, h, date=date)
     if shape == "airmail":
         return render_airmail(img, w, h, date=date)
     return render_stamp(img, w, h, date=date)

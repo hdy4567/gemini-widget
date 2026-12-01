@@ -18,6 +18,7 @@ import photos_client
 import logger
 import desktop_pin
 import stamp_frames
+import craft_frames
 
 try:
     import pystray
@@ -379,6 +380,13 @@ class PhotoWidget:
             ("postmark", "📬 소인 찍힌 우표 (Postmark)"),
             ("airmail", "✈️ 항공우편 (Airmail)"),
             None,
+            ("torn", "📄 찢은 종이 (Torn Paper)"),
+            ("ticket", "🎟 입장권 티켓 (Ticket)"),
+            ("tape", "🩹 마스킹테이프 (Tape)"),
+            ("tag", "🏷 꼬리표 (Tag)"),
+            ("cassette", "📼 카세트 라벨 (Cassette)"),
+            ("slide", "🎞 슬라이드 마운트 (Slide)"),
+            None,
             ("film", "🎞 시네마 필름 (Film)"),
             ("arch", "🏛 아치 창문 (Arch)"),
             ("hexagon", "⬡ 헥사곤 (Hexagon)"),
@@ -489,6 +497,8 @@ class PhotoWidget:
 
         if shape in stamp_frames.STAMP_SHAPES:
             return stamp_frames.render(shape, img, w, h, path=path, index=self.current_index + 1)
+        if shape in craft_frames.CRAFT_SHAPES:
+            return craft_frames.render(shape, img, w, h, path=path, index=self.current_index + 1)
 
         if shape == "polaroid":
             pad = max(10, int(min(w, h) * 0.045))
