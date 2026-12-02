@@ -6,6 +6,7 @@
 ```
 widgets/            Windows 데스크톱 위젯 (Python/Tkinter) — 자세한 설명은 widgets/README.md
 tools/notebooklm/   NotebookLM MCP/CLI 세팅
+ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\setup.ps1)
 .claude/skills/     에이전트 스킬
 ```
 
