@@ -1,0 +1,18 @@
+# ai-skills
+
+개인 AI 에이전트(Antigravity, Claude Code, Codex/Orca) 공용 스킬 모음입니다.
+
+## 포함된 스킬
+- `context-cashing` — 현재 요점 문맥 정리
+- `pr-deep-review` — 호출부·UI 바인딩·예외 시나리오까지 추적하는 심층 PR 리뷰
+- `train-grill-me` — 1:1 라인별 기술 주석화 및 인터랙티브 코딩 훈련
+- `notebooklm-organize` — NotebookLM 노트북 라벨·목차 정리
+
+## 새 PC에서 등록 방법
+저장소를 클론한 뒤 아래 PowerShell 스크립트를 한 번 실행하면 Antigravity(`~/.gemini/config/skills`), Orca/Codex(`~/.agents/skills`), Claude Code(`~/.claude/skills`)에 Junction(폴더 바로가기)으로 일괄 연결됩니다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ai-skills\setup.ps1
+```
+
+> AI 에이전트에게 *"ai-skills에 있는 스킬들 등록해줘"*라고 요청해도 위 스크립트를 실행해 등록합니다.
