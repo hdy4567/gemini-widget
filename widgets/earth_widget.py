@@ -210,6 +210,7 @@ class EarthWidget:
         self.current_coords = (37.5665, 126.9780)
         self.current_photo_ref = None
         self.current_item = None
+        self._flight_hovered = False
         self.slide_timer = None
         self.clock_timer = None
         self.offset_x = 0
@@ -319,6 +320,8 @@ class EarthWidget:
         self.img_label.bind("<Button-1>", self._start_drag)
         self.img_label.bind("<B1-Motion>", self._do_drag)
         self.img_label.bind("<ButtonRelease-1>", self._on_release)
+        self.img_label.bind("<Motion>", self._on_pointer_motion)
+        self.img_label.bind("<Leave>", lambda e: self._set_flight_hover(False))
         self.img_label.bind("<Double-Button-1>", lambda e: self.open_in_earth())
         self.root.bind("<Enter>", self._on_hover_enter)
         self.root.bind("<Leave>", self._on_hover_leave)
@@ -365,13 +368,26 @@ class EarthWidget:
             return
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
 
+    @staticmethod
+    def _in_flight_button(x: int, y: int) -> bool:
+        return x >= WIDGET_WIDTH - 52 and y >= WIDGET_HEIGHT - 44
+
+    def _set_flight_hover(self, hovered: bool):
+        if hovered == self._flight_hovered:
+            return
+        self._flight_hovered = hovered
+        self.img_label.config(cursor="hand2" if hovered else "")
+        self._render_current()
+
+    def _on_pointer_motion(self, event):
+        self._set_flight_hover(self._in_flight_button(event.x, event.y))
+
     def _on_release(self, event):
         if not self.desktop_pinned:
             self.save_settings()
         if (
             not getattr(self, "_drag_moved", False)
-            and event.x >= WIDGET_WIDTH - 52
-            and event.y >= WIDGET_HEIGHT - 44
+            and self._in_flight_button(event.x, event.y)
         ):
             self.open_flights()
 
@@ -557,7 +573,8 @@ class EarthWidget:
         if self.current_item is not None:
             try:
                 card = earth_render.render_card(self.current_item, WIDGET_WIDTH, WIDGET_HEIGHT,
-                                                self.home, self.home_code, world=self.world_img)
+                                                self.home, self.home_code, world=self.world_img,
+                                                flight_hover=self._flight_hovered)
                 self._set_image(card)
             except Exception as e:
                 logger.warn(f"Earth card render failed: {e}")
