@@ -306,6 +306,7 @@ class EarthWidget:
         self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
         self.btn_pin.pack(side="right", pady=2)
         tk.Button(self.header, text="🌐", command=self.open_in_earth, **btn_cfg).pack(side="right", pady=2)
+        tk.Button(self.header, text="✈️", command=self.open_flights, **btn_cfg).pack(side="right", pady=2)
         tk.Button(self.header, text="🔄", command=self.next_location, **btn_cfg).pack(side="right", pady=2)
         self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
@@ -412,6 +413,16 @@ class EarthWidget:
             webbrowser.open_new_tab(earth_url)
 
         threading.Thread(target=_navigate, daemon=True).start()
+
+    def open_flights(self):
+        """Opens Google Flights search from home to the current destination."""
+        from urllib.parse import quote_plus
+        item = self.current_item
+        dest = item.name if item else ""
+        if item and item.country and item.country not in dest:
+            dest = f"{dest} {item.country}".strip()
+        q = quote_plus(f"Flights from {DEFAULT_HOME['code']} to {dest}" if dest else f"Flights from {DEFAULT_HOME['code']}")
+        webbrowser.open_new_tab(f"https://www.google.com/travel/flights?q={q}")
 
     def _curated_item(self) -> EarthItem:
         label, lat, lon, zoom = pick_earthview_curated()

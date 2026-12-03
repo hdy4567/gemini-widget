@@ -327,12 +327,19 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
                 world: Optional[Image.Image] = None, now: Optional[datetime] = None) -> Image.Image:
     k = _k(w, h)
     pad = _px(14, k, 10)
+    stub_h = _px(54, k, 40)
+    photo_h = h - stub_h
+
+    base = Image.new("RGBA", (w, h), (19, 25, 38, 255))
     if item.image is not None:
-        base = item.image.convert("RGBA").resize((w, h), Image.Resampling.LANCZOS) \
-            if item.image.size != (w, h) else item.image.convert("RGBA")
+        sat = item.image.convert("RGBA")
+        if sat.size != (w, photo_h):
+            from PIL import ImageOps
+            sat = ImageOps.fit(sat, (w, photo_h), Image.Resampling.LANCZOS)
     else:
-        base = Image.new("RGBA", (w, h), (18, 24, 36, 255))
-    base = _scrim(base, 0.42, 225)
+        sat = Image.new("RGBA", (w, photo_h), (18, 24, 36, 255))
+    sat = _scrim(sat, 0.38, 220)
+    base.paste(sat, (0, 0))
     d = ImageDraw.Draw(base)
 
     # --- mini map with route (top-left)
@@ -370,18 +377,17 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
         d.rounded_rectangle((pad, cy0, pad + cw, cy0 + ch), radius=ch // 2, fill=(255, 196, 64, 255))
         d.text((pad + cw / 2, cy0 + ch / 2), "UNESCO", font=f_chip, fill=(40, 28, 0), anchor="mm")
 
-    # --- bottom text block
+    # --- place name & coords at bottom of satellite area
     max_w = w - 2 * pad
-    f_name = font("malgunbd.ttf", _px(17, k, 13))
+    f_name = font("malgunbd.ttf", _px(16, k, 12))
     f_sub = font("malgun.ttf", _px(10, k, 8))
     f_coord = font("consola.ttf", _px(10, k, 8))
     f_route = font("malgunbd.ttf", _px(10, k, 8))
     f_plane = font("seguisym.ttf", _px(11, k, 9))
+    f_badge = font("malgunbd.ttf", _px(9, k, 8))
 
-    y_route = h - pad
-    y_sub = y_route - _px(17, k, 13)
-    y_name = y_sub - _px(17, k, 13)
-
+    y_sub = photo_h - _px(8, k, 6)
+    y_name = y_sub - _px(16, k, 12)
     d.text((pad, y_name), _fit_text(d, item.name, f_name, max_w), font=f_name, fill=(255, 255, 255), anchor="ls")
 
     x = pad
@@ -391,18 +397,41 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
         x += d.textlength(country, font=f_sub)
     d.text((x, y_sub), format_coords(item.lat, item.lon), font=f_coord, fill=(170, 184, 204), anchor="ls")
 
+    # --- boarding-pass perforation & stub
+    notch_r = _px(6, k, 4)
+    dash = _px(5, k, 3)
+    for dx in range(notch_r + 4, w - notch_r - 4, dash * 2):
+        d.line((dx, photo_h, min(dx + dash, w - notch_r - 4), photo_h), fill=(72, 86, 110, 255), width=1)
+
+    stub_cy = photo_h + stub_h // 2
     km = haversine_km(home, (item.lat, item.lon))
     x = pad
-    d.text((x, y_route), home_code, font=f_route, fill=(125, 211, 252), anchor="ls")
-    x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
-    d.text((x, y_route + 1), "✈", font=f_plane, fill=(125, 211, 252), anchor="ls")
-    x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
-    d.text((x, y_route), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="ls")
+    if km < 10:
+        d.text((x, stub_cy), "HOME", font=f_route, fill=(125, 211, 252), anchor="lm")
+        x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
+        d.text((x, stub_cy), "· 현재 위치", font=f_route, fill=(235, 242, 250), anchor="lm")
+    else:
+        d.text((x, stub_cy), home_code, font=f_route, fill=(125, 211, 252), anchor="lm")
+        x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
+        d.text((x, stub_cy), "✈", font=f_plane, fill=(125, 211, 252), anchor="lm")
+        x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
+        d.text((x, stub_cy), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="lm")
 
-    # --- rounded corners (key-protect artwork first)
+    badge_txt = "최저가 ↗"
+    bw = d.textlength(badge_txt, font=f_badge) + _px(14, k, 10)
+    bh = _px(20, k, 16)
+    bx1 = w - pad
+    bx0 = bx1 - bw
+    d.rounded_rectangle((bx0, stub_cy - bh // 2, bx1, stub_cy + bh // 2), radius=bh // 2, fill=(56, 189, 248, 255))
+    d.text(((bx0 + bx1) / 2, stub_cy), badge_txt, font=f_badge, fill=(12, 20, 34), anchor="mm")
+
+    # --- rounded corners + side notches (key-protect artwork first)
     base = _protect(base)
     mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=_px(20, k, 12), fill=255)
+    md = ImageDraw.Draw(mask)
+    md.rounded_rectangle((0, 0, w - 1, h - 1), radius=_px(20, k, 12), fill=255)
+    md.ellipse((-notch_r, photo_h - notch_r, notch_r, photo_h + notch_r), fill=0)
+    md.ellipse((w - 1 - notch_r, photo_h - notch_r, w - 1 + notch_r, photo_h + notch_r), fill=0)
     out = Image.new("RGBA", (w, h), TRANSPARENT_KEY)
     out.paste(base, (0, 0), mask)
     return out
