@@ -7,7 +7,6 @@
 widgets/            Windows 데스크톱 위젯 (Python/Tkinter) — 자세한 설명은 widgets/README.md
 tools/notebooklm/   NotebookLM MCP/CLI 세팅
 ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\setup.ps1)
-.claude/skills/     에이전트 스킬
 ```
 
 ### widgets/
@@ -19,7 +18,7 @@ ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\setu
 
 ## AI 도구 세팅
 - **NotebookLM (MCP + CLI)**: `tools/notebooklm/README.md`를 따른다. clone 후 `tools\notebooklm\setup.ps1` 실행, 사람이 `nlm login` 1회.
-- 노트북 정리(라벨·목차 노트): 스킬 `.claude/skills/notebooklm-organize/SKILL.md`
+- 노트북 정리(라벨·목차 노트): 스킬 `ai-skills/notebooklm-organize/SKILL.md`
 
 ## 공통 규칙
 - NotebookLM의 소스·노트·라벨은 사용자가 지정해 요청하지 않는 한 삭제하지 않는다.

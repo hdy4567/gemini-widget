@@ -5,3 +5,10 @@ settings.json
 gemini_widget.log
 credentials.json
 photo_token.json
+photo_cache/
+cdp_profile/
+*.pid
+photo_settings.json
+earth_settings.json
+.solo-build/
+training/
