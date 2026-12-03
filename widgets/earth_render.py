@@ -380,7 +380,7 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
         d.rounded_rectangle((pad, cy0, pad + cw, cy0 + ch), radius=ch // 2, fill=(255, 196, 64, 255))
         d.text((pad + cw / 2, cy0 + ch / 2), "UNESCO", font=f_chip, fill=(40, 28, 0), anchor="mm")
 
-    # --- bottom text block
+    # --- bottom text block + dark glass aviation bar
     max_w = w - 2 * pad
     f_name = font("malgunbd.ttf", _px(17, k, 13))
     f_sub = font("malgun.ttf", _px(10, k, 8))
@@ -388,8 +388,12 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     f_route = font("malgunbd.ttf", _px(10, k, 8))
     f_plane = font("seguisym.ttf", _px(11, k, 9))
 
-    y_route = h - pad
-    y_sub = y_route - _px(17, k, 13)
+    bar_h = _px(26, k, 22)
+    bar_y1 = h - pad
+    bar_y0 = bar_y1 - bar_h
+    bar_cy = (bar_y0 + bar_y1) / 2
+
+    y_sub = bar_y0 - _px(8, k, 6)
     y_name = y_sub - _px(17, k, 13)
 
     d.text((pad, y_name), _fit_text(d, item.name, f_name, max_w), font=f_name, fill=(255, 255, 255), anchor="ls")
@@ -401,33 +405,38 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
         x += d.textlength(country, font=f_sub)
     d.text((x, y_sub), format_coords(item.lat, item.lon), font=f_coord, fill=(170, 184, 204), anchor="ls")
 
-    km = haversine_km(home, (item.lat, item.lon))
-    x = pad
-    if km < 10:
-        d.text((x, y_route), "HOME", font=f_route, fill=(125, 211, 252), anchor="ls")
-        x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
-        d.text((x, y_route), "· 현재 위치", font=f_route, fill=(235, 242, 250), anchor="ls")
-    else:
-        d.text((x, y_route), home_code, font=f_route, fill=(125, 211, 252), anchor="ls")
-        x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
-        d.text((x, y_route + 1), "✈", font=f_plane, fill=(125, 211, 252), anchor="ls")
-        x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
-        d.text((x, y_route), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="ls")
+    _glass(base, (pad, bar_y0, w - pad, bar_y1), bar_h // 2, tint=(10, 16, 28), alpha=0.62)
+    d = ImageDraw.Draw(base)
+    d.rounded_rectangle((pad, bar_y0, w - pad, bar_y1), radius=bar_h // 2, outline=(255, 255, 255, 42), width=1)
 
-    # --- bottom-right airplane button pill
-    btn_w, btn_h = _px(26, k, 22), _px(20, k, 16)
-    bx1, by1 = w - pad, y_route + _px(3, k, 2)
-    bx0, by0 = bx1 - btn_w, by1 - btn_h
+    km = haversine_km(home, (item.lat, item.lon))
+    x = pad + _px(10, k, 8)
+    if km < 10:
+        d.text((x, bar_cy), "HOME", font=f_route, fill=(125, 211, 252), anchor="lm")
+        x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
+        d.text((x, bar_cy), "· 현재 위치", font=f_route, fill=(235, 242, 250), anchor="lm")
+    else:
+        d.text((x, bar_cy), home_code, font=f_route, fill=(125, 211, 252), anchor="lm")
+        x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
+        d.text((x, bar_cy), "✈", font=f_plane, fill=(125, 211, 252), anchor="lm")
+        x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
+        d.text((x, bar_cy), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="lm")
+
+    # --- airplane button pill nested on right side of glass bar
+    btn_w, btn_h = _px(26, k, 22), bar_h - _px(4, k, 4)
+    bx1 = w - pad - _px(3, k, 2)
+    bx0 = bx1 - btn_w
+    by0, by1 = bar_cy - btn_h / 2, bar_cy + btn_h / 2
     if flight_hover:
         pill_fill = (56, 189, 248, 245)
         pill_outline = (224, 242, 254, 255)
         plane_col = (12, 20, 34)
     else:
-        pill_fill = (18, 36, 56, 210)
-        pill_outline = (56, 189, 248, 190)
+        pill_fill = (20, 42, 68, 220)
+        pill_outline = (56, 189, 248, 175)
         plane_col = (125, 211, 252)
     d.rounded_rectangle((bx0, by0, bx1, by1), radius=btn_h // 2, fill=pill_fill, outline=pill_outline, width=1)
-    d.text(((bx0 + bx1) / 2, (by0 + by1) / 2), "✈", font=f_plane, fill=plane_col, anchor="mm")
+    d.text(((bx0 + bx1) / 2, bar_cy), "✈", font=f_plane, fill=plane_col, anchor="mm")
 
     # --- rounded corners (key-protect artwork first)
     base = _protect(base)
