@@ -26,7 +26,7 @@ import earth_render
 from earth_render import EarthItem
 
 WIDGET_WIDTH = 320
-WIDGET_HEIGHT = 240
+WIDGET_HEIGHT = 284
 SETTINGS_FILE = app_paths.data_file("earth_settings.json")
 PID_FILE = app_paths.data_file("earth_widget.pid", migrate=False)
 

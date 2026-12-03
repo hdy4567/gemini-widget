@@ -389,7 +389,7 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
 
     # --- place name & coords at bottom of satellite area
     max_w = w - 2 * pad
-    f_name = font("malgunbd.ttf", _px(17, k, 13))
+    f_name = font("malgunbd.ttf", _px(16, k, 12))
     f_sub = font("malgun.ttf", _px(10, k, 8))
     f_coord = font("consola.ttf", _px(10, k, 8))
     f_route = font("malgunbd.ttf", _px(10, k, 8))
@@ -397,7 +397,7 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     f_badge = font("malgunbd.ttf", _px(9, k, 8))
 
     y_sub = photo_h - _px(8, k, 6)
-    y_name = y_sub - _px(17, k, 13)
+    y_name = y_sub - _px(16, k, 12)
     d.text((pad, y_name), _fit_text(d, item.name, f_name, max_w), font=f_name, fill=(255, 255, 255), anchor="ls")
 
     x = pad
