@@ -446,18 +446,14 @@ class EarthWidget:
         threading.Thread(target=_navigate, daemon=True).start()
 
     def open_flights(self):
-        """Opens Google Flights search from home to the current location."""
-        from urllib.parse import quote_plus
-        item = self.current_item
-        if item:
-            where = item.name.strip()
-            if item.country and item.country not in where:
-                where = f"{where} {item.country}".strip()
+        """Opens Skyscanner cheapest-flights search from home to the current country."""
+        origin = self.home_code.lower()
+        cc = (self.current_item.country_code if self.current_item else "").strip().lower()
+        if cc and cc != origin and cc != "kr":
+            url = f"https://www.skyscanner.co.kr/transport/flights/{origin}/{cc}/"
         else:
-            lat, lon = self.current_coords
-            where = f"{lat:.3f},{lon:.3f}"
-        q = quote_plus(f"Flights to {where} from {self.home_code}")
-        webbrowser.open_new_tab(f"https://www.google.com/travel/flights?q={q}")
+            url = f"https://www.skyscanner.co.kr/transport/flights-from/{origin}/"
+        webbrowser.open_new_tab(url)
 
     @staticmethod
     def _fetch_temperature(lat: float, lon: float):

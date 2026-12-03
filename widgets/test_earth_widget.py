@@ -67,9 +67,7 @@ class TestEarthWidget(unittest.TestCase):
         self.app.open_flights()
         mock_open.assert_called_once()
         url = mock_open.call_args[0][0]
-        self.assertIn("google.com/travel/flights", url)
-        self.assertIn("SEL", url)
-        self.assertIn("%EC%82%B0%ED%86%A0%EB%A6%AC%EB%8B%88", url)
+        self.assertEqual(url, "https://www.skyscanner.co.kr/transport/flights/sel/gr/")
 
     def test_existing_controls_kept(self):
         for name in ("btn_pin", "btn_desktop_pin"):
