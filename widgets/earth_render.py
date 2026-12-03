@@ -427,15 +427,13 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
         x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
         d.text((x, stub_cy), format_flight(km), font=f_route, fill=(28, 35, 48), anchor="lm")
 
-    badge_txt = "최저가 ↗"
-    bw = d.textlength(badge_txt, font=f_badge) + _px(14, k, 10)
-    bh = _px(20, k, 16)
+    btn_w, btn_h = _px(28, k, 24), _px(22, k, 18)
     bx1 = w - pad
-    bx0 = bx1 - bw
+    bx0 = bx1 - btn_w
     badge_fill = (56, 189, 248, 255) if flight_hover else (14, 165, 233, 255)
     badge_fg = (12, 20, 34) if flight_hover else (255, 255, 255)
-    d.rounded_rectangle((bx0, stub_cy - bh // 2, bx1, stub_cy + bh // 2), radius=bh // 2, fill=badge_fill)
-    d.text(((bx0 + bx1) / 2, stub_cy), badge_txt, font=f_badge, fill=badge_fg, anchor="mm")
+    d.rounded_rectangle((bx0, stub_cy - btn_h // 2, bx1, stub_cy + btn_h // 2), radius=btn_h // 2, fill=badge_fill)
+    d.text(((bx0 + bx1) / 2, stub_cy), "✈", font=f_plane, fill=badge_fg, anchor="mm")
 
     # --- rounded corners + side notches (key-protect artwork first)
     base = _protect(base)
