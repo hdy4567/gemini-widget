@@ -114,5 +114,13 @@ class TestCard(unittest.TestCase):
         self.assertEqual(card.size, (320, 240))
 
 
+    def test_card_with_temp_and_home_renders(self):
+        item = er.EarthItem("서울", SEOUL[0], SEOUL[1], 12, image=Image.new("RGB", (320, 240), (30, 50, 70)),
+                            country="대한민국", country_code="KR", temp_c=14.6)
+        out = er.render_card(item, 320, 240, SEOUL)
+        self.assertEqual(out.size, (320, 240))
+        self.assertEqual(out.mode, "RGBA")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,7 @@ class EarthItem:
     country: str = ""
     country_code: str = ""
     unesco: bool = False
+    temp_c: Optional[float] = None
     extra: dict = field(default_factory=dict)
 
 
@@ -347,8 +348,13 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     f_icon = font("seguisym.ttf", _px(12, k, 9))
     f_lbl = font("malgun.ttf", _px(9, k, 8))
     label, clock = "현지 ", lt.strftime("%H:%M")
+    temp_str = f" · {round(item.temp_c)}°C" if item.temp_c is not None else ""
     pill_h = _px(24, k, 18)
-    inner = d.textlength(icon, font=f_icon) + _px(5, k, 3) + d.textlength(label, font=f_lbl) + d.textlength(clock, font=f_time)
+    inner = (
+        d.textlength(icon, font=f_icon) + _px(5, k, 3)
+        + d.textlength(label, font=f_lbl) + d.textlength(clock, font=f_time)
+        + (d.textlength(temp_str, font=f_lbl) if temp_str else 0)
+    )
     px1 = w - pad
     px0 = int(px1 - inner - _px(20, k, 14))
     _glass(base, (px0, pad, px1, pad + pill_h), pill_h // 2)
@@ -360,6 +366,9 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     d.text((x, cy + 1), label, font=f_lbl, fill=(210, 218, 230), anchor="lm")
     x += d.textlength(label, font=f_lbl)
     d.text((x, cy), clock, font=f_time, fill=(255, 255, 255), anchor="lm")
+    if temp_str:
+        x += d.textlength(clock, font=f_time)
+        d.text((x, cy + 1), temp_str, font=f_lbl, fill=(186, 230, 253), anchor="lm")
 
     # --- UNESCO chip under the mini map
     if item.unesco:
@@ -393,11 +402,16 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
 
     km = haversine_km(home, (item.lat, item.lon))
     x = pad
-    d.text((x, y_route), home_code, font=f_route, fill=(125, 211, 252), anchor="ls")
-    x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
-    d.text((x, y_route + 1), "✈", font=f_plane, fill=(125, 211, 252), anchor="ls")
-    x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
-    d.text((x, y_route), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="ls")
+    if km < 10:
+        d.text((x, y_route), "HOME", font=f_route, fill=(125, 211, 252), anchor="ls")
+        x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
+        d.text((x, y_route), "· 현재 위치", font=f_route, fill=(235, 242, 250), anchor="ls")
+    else:
+        d.text((x, y_route), home_code, font=f_route, fill=(125, 211, 252), anchor="ls")
+        x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
+        d.text((x, y_route + 1), "✈", font=f_plane, fill=(125, 211, 252), anchor="ls")
+        x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
+        d.text((x, y_route), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="ls")
 
     # --- rounded corners (key-protect artwork first)
     base = _protect(base)

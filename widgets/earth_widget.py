@@ -306,6 +306,7 @@ class EarthWidget:
         self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
         self.btn_pin.pack(side="right", pady=2)
         tk.Button(self.header, text="🌐", command=self.open_in_earth, **btn_cfg).pack(side="right", pady=2)
+        tk.Button(self.header, text="✈️", command=self.open_flights, **btn_cfg).pack(side="right", pady=2)
         tk.Button(self.header, text="🔄", command=self.next_location, **btn_cfg).pack(side="right", pady=2)
         self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
@@ -413,6 +414,30 @@ class EarthWidget:
 
         threading.Thread(target=_navigate, daemon=True).start()
 
+    def open_flights(self):
+        """Opens Google Flights search from home to the current destination."""
+        from urllib.parse import quote_plus
+        item = self.current_item
+        dest = item.name if item else ""
+        if item and item.country and item.country not in dest:
+            dest = f"{dest} {item.country}".strip()
+        q = quote_plus(f"Flights from {DEFAULT_HOME['code']} to {dest}" if dest else f"Flights from {DEFAULT_HOME['code']}")
+        webbrowser.open_new_tab(f"https://www.google.com/travel/flights?q={q}")
+
+    @staticmethod
+    def _fetch_temperature(lat: float, lon: float):
+        try:
+            r = requests.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={"latitude": lat, "longitude": lon, "current_weather": "true"},
+                timeout=2.5,
+            )
+            if r.status_code == 200:
+                return r.json().get("current_weather", {}).get("temperature")
+        except Exception:
+            pass
+        return None
+
     def _curated_item(self) -> EarthItem:
         label, lat, lon, zoom = pick_earthview_curated()
         name, country, unesco = split_curated_name(label)
@@ -438,6 +463,7 @@ class EarthWidget:
             item = self._curated_item()
         item.image = earth_render.fetch_mosaic(item.lat, item.lon, item.zoom, WIDGET_WIDTH, WIDGET_HEIGHT,
                                                self.fetch_tile)
+        item.temp_c = self._fetch_temperature(item.lat, item.lon)
         return item
 
     def _trigger_refill(self):
