@@ -43,6 +43,7 @@ class EarthItem:
     country: str = ""
     country_code: str = ""
     unesco: bool = False
+    temp_c: Optional[float] = None
     extra: dict = field(default_factory=dict)
 
 
@@ -324,13 +325,14 @@ def _mini_map(base: Image.Image, world: Optional[Image.Image], box, home, dest, 
 
 
 def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home_code: str = "SEL",
-                world: Optional[Image.Image] = None, now: Optional[datetime] = None) -> Image.Image:
+                world: Optional[Image.Image] = None, now: Optional[datetime] = None,
+                flight_hover: bool = False) -> Image.Image:
     k = _k(w, h)
     pad = _px(14, k, 10)
-    stub_h = _px(54, k, 40)
+    stub_h = _px(44, k, 34)
     photo_h = h - stub_h
 
-    base = Image.new("RGBA", (w, h), (246, 245, 240, 255))
+    base = Image.new("RGBA", (w, h), (214, 210, 200, 255))
     if item.image is not None:
         sat = item.image.convert("RGBA")
         if sat.size != (w, photo_h):
@@ -354,8 +356,13 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     f_icon = font("seguisym.ttf", _px(12, k, 9))
     f_lbl = font("malgun.ttf", _px(9, k, 8))
     label, clock = "현지 ", lt.strftime("%H:%M")
+    temp_str = f" · {round(item.temp_c)}°C" if item.temp_c is not None else ""
     pill_h = _px(24, k, 18)
-    inner = d.textlength(icon, font=f_icon) + _px(5, k, 3) + d.textlength(label, font=f_lbl) + d.textlength(clock, font=f_time)
+    inner = (
+        d.textlength(icon, font=f_icon) + _px(5, k, 3)
+        + d.textlength(label, font=f_lbl) + d.textlength(clock, font=f_time)
+        + (d.textlength(temp_str, font=f_lbl) if temp_str else 0)
+    )
     px1 = w - pad
     px0 = int(px1 - inner - _px(20, k, 14))
     _glass(base, (px0, pad, px1, pad + pill_h), pill_h // 2)
@@ -367,6 +374,9 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     d.text((x, cy + 1), label, font=f_lbl, fill=(210, 218, 230), anchor="lm")
     x += d.textlength(label, font=f_lbl)
     d.text((x, cy), clock, font=f_time, fill=(255, 255, 255), anchor="lm")
+    if temp_str:
+        x += d.textlength(clock, font=f_time)
+        d.text((x, cy + 1), temp_str, font=f_lbl, fill=(186, 230, 253), anchor="lm")
 
     # --- UNESCO chip under the mini map
     if item.unesco:
@@ -398,32 +408,34 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     d.text((x, y_sub), format_coords(item.lat, item.lon), font=f_coord, fill=(170, 184, 204), anchor="ls")
 
     # --- boarding-pass perforation & stub
-    notch_r = _px(6, k, 4)
+    notch_r = _px(5, k, 4)
     dash = _px(5, k, 3)
     for dx in range(notch_r + 4, w - notch_r - 4, dash * 2):
-        d.line((dx, photo_h, min(dx + dash, w - notch_r - 4), photo_h), fill=(195, 200, 210, 255), width=1)
+        d.line((dx, photo_h, min(dx + dash, w - notch_r - 4), photo_h), fill=(166, 162, 152, 255), width=1)
 
     stub_cy = photo_h + stub_h // 2
     km = haversine_km(home, (item.lat, item.lon))
     x = pad
     if km < 10:
-        d.text((x, stub_cy), "HOME", font=f_route, fill=(2, 132, 199), anchor="lm")
+        d.text((x, stub_cy), "HOME", font=f_route, fill=(3, 105, 161), anchor="lm")
         x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
-        d.text((x, stub_cy), "· 현재 위치", font=f_route, fill=(30, 41, 59), anchor="lm")
+        d.text((x, stub_cy), "· 현재 위치", font=f_route, fill=(28, 35, 48), anchor="lm")
     else:
-        d.text((x, stub_cy), home_code, font=f_route, fill=(2, 132, 199), anchor="lm")
+        d.text((x, stub_cy), home_code, font=f_route, fill=(3, 105, 161), anchor="lm")
         x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
-        d.text((x, stub_cy), "✈", font=f_plane, fill=(2, 132, 199), anchor="lm")
+        d.text((x, stub_cy), "✈", font=f_plane, fill=(3, 105, 161), anchor="lm")
         x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
-        d.text((x, stub_cy), format_flight(km), font=f_route, fill=(30, 41, 59), anchor="lm")
+        d.text((x, stub_cy), format_flight(km), font=f_route, fill=(28, 35, 48), anchor="lm")
 
     badge_txt = "최저가 ↗"
     bw = d.textlength(badge_txt, font=f_badge) + _px(14, k, 10)
     bh = _px(20, k, 16)
     bx1 = w - pad
     bx0 = bx1 - bw
-    d.rounded_rectangle((bx0, stub_cy - bh // 2, bx1, stub_cy + bh // 2), radius=bh // 2, fill=(14, 165, 233, 255))
-    d.text(((bx0 + bx1) / 2, stub_cy), badge_txt, font=f_badge, fill=(255, 255, 255), anchor="mm")
+    badge_fill = (56, 189, 248, 255) if flight_hover else (14, 165, 233, 255)
+    badge_fg = (12, 20, 34) if flight_hover else (255, 255, 255)
+    d.rounded_rectangle((bx0, stub_cy - bh // 2, bx1, stub_cy + bh // 2), radius=bh // 2, fill=badge_fill)
+    d.text(((bx0 + bx1) / 2, stub_cy), badge_txt, font=f_badge, fill=badge_fg, anchor="mm")
 
     # --- rounded corners + side notches (key-protect artwork first)
     base = _protect(base)

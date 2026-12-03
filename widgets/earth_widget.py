@@ -64,6 +64,24 @@ CURATED_EARTH_LOCATIONS = [
     ("옐로스톤, 미국 (UNESCO)", 44.4280, -110.5885, 11),
 ]
 
+CURATED_COUNTRY_CODES = {
+    "대한민국": "KR",
+    "미국": "US",
+    "이탈리아": "IT",
+    "프랑스령 폴리네시아": "PF",
+    "일본": "JP",
+    "모리타니": "MR",
+    "오스트레일리아": "AU",
+    "아랍에미리트": "AE",
+    "그리스": "GR",
+    "몰디브": "MV",
+    "페루": "PE",
+    "캄보디아": "KH",
+    "이집트": "EG",
+    "요르단": "JO",
+    "베트남": "VN",
+}
+
 DEFAULT_HOME = {"code": "SEL", "lat": 37.5665, "lon": 126.9780}
 WORLD_MAP_CACHE = app_paths.data_file("earth_world.png", migrate=False)
 CLOCK_REFRESH_MS = 60_000
@@ -210,6 +228,7 @@ class EarthWidget:
         self.current_coords = (37.5665, 126.9780)
         self.current_photo_ref = None
         self.current_item = None
+        self._flight_hovered = False
         self.slide_timer = None
         self.clock_timer = None
         self.offset_x = 0
@@ -319,6 +338,8 @@ class EarthWidget:
         self.img_label.bind("<Button-1>", self._start_drag)
         self.img_label.bind("<B1-Motion>", self._do_drag)
         self.img_label.bind("<ButtonRelease-1>", self._on_release)
+        self.img_label.bind("<Motion>", self._on_pointer_motion)
+        self.img_label.bind("<Leave>", lambda e: self._set_flight_hover(False))
         self.img_label.bind("<Double-Button-1>", lambda e: self.open_in_earth())
         self.root.bind("<Enter>", self._on_hover_enter)
         self.root.bind("<Leave>", self._on_hover_leave)
@@ -365,10 +386,24 @@ class EarthWidget:
             return
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
 
+    @staticmethod
+    def _in_flight_stub(y: int) -> bool:
+        return y >= WIDGET_HEIGHT - 46
+
+    def _set_flight_hover(self, hovered: bool):
+        if hovered == self._flight_hovered:
+            return
+        self._flight_hovered = hovered
+        self.img_label.config(cursor="hand2" if hovered else "")
+        self._render_current()
+
+    def _on_pointer_motion(self, event):
+        self._set_flight_hover(self._in_flight_stub(event.y))
+
     def _on_release(self, event):
         if not self.desktop_pinned:
             self.save_settings()
-        if not getattr(self, "_drag_moved", False) and event.y >= WIDGET_HEIGHT - 54:
+        if not getattr(self, "_drag_moved", False) and self._in_flight_stub(event.y):
             self.open_flights()
 
     def toggle_desktop_pin(self):
@@ -426,19 +461,34 @@ class EarthWidget:
         threading.Thread(target=_navigate, daemon=True).start()
 
     def open_flights(self):
-        """Opens Google Flights search from home to the current destination."""
-        from urllib.parse import quote_plus
-        item = self.current_item
-        dest = item.name if item else ""
-        if item and item.country and item.country not in dest:
-            dest = f"{dest} {item.country}".strip()
-        q = quote_plus(f"Flights from {DEFAULT_HOME['code']} to {dest}" if dest else f"Flights from {DEFAULT_HOME['code']}")
-        webbrowser.open_new_tab(f"https://www.google.com/travel/flights?q={q}")
+        """Opens Skyscanner cheapest-flights search from home to the current country."""
+        origin = self.home_code.lower()
+        cc = (self.current_item.country_code if self.current_item else "").strip().lower()
+        if cc and cc != origin and cc != "kr":
+            url = f"https://www.skyscanner.co.kr/transport/flights/{origin}/{cc}/"
+        else:
+            url = f"https://www.skyscanner.co.kr/transport/flights-from/{origin}/"
+        webbrowser.open_new_tab(url)
+
+    @staticmethod
+    def _fetch_temperature(lat: float, lon: float):
+        try:
+            r = requests.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={"latitude": lat, "longitude": lon, "current_weather": "true"},
+                timeout=2.5,
+            )
+            if r.status_code == 200:
+                return r.json().get("current_weather", {}).get("temperature")
+        except Exception:
+            pass
+        return None
 
     def _curated_item(self) -> EarthItem:
         label, lat, lon, zoom = pick_earthview_curated()
         name, country, unesco = split_curated_name(label)
-        return EarthItem(name, lat, lon, zoom, country=country, unesco=unesco)
+        cc = CURATED_COUNTRY_CODES.get(country, "")
+        return EarthItem(name, lat, lon, zoom, country=country, country_code=cc, unesco=unesco)
 
     def _build_one_item(self) -> EarthItem:
         """Fetches 1 Earth item (80% local/random Wikipedia, 20% curated UNESCO/EarthView)."""
@@ -460,6 +510,7 @@ class EarthWidget:
             item = self._curated_item()
         item.image = earth_render.fetch_mosaic(item.lat, item.lon, item.zoom, WIDGET_WIDTH, WIDGET_HEIGHT,
                                                self.fetch_tile)
+        item.temp_c = self._fetch_temperature(item.lat, item.lon)
         return item
 
     def _trigger_refill(self):
@@ -534,7 +585,8 @@ class EarthWidget:
         if self.current_item is not None:
             try:
                 card = earth_render.render_card(self.current_item, WIDGET_WIDTH, WIDGET_HEIGHT,
-                                                self.home, self.home_code, world=self.world_img)
+                                                self.home, self.home_code, world=self.world_img,
+                                                flight_hover=self._flight_hovered)
                 self._set_image(card)
             except Exception as e:
                 logger.warn(f"Earth card render failed: {e}")
