@@ -413,6 +413,13 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
         x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
         d.text((x, y_route), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="ls")
 
+    # --- bottom-right airplane button pill
+    btn_w, btn_h = _px(26, k, 22), _px(20, k, 16)
+    bx1, by1 = w - pad, y_route + _px(3, k, 2)
+    bx0, by0 = bx1 - btn_w, by1 - btn_h
+    d.rounded_rectangle((bx0, by0, bx1, by1), radius=btn_h // 2, fill=(18, 36, 56, 210), outline=(56, 189, 248, 190), width=1)
+    d.text(((bx0 + bx1) / 2, (by0 + by1) / 2), "✈", font=f_plane, fill=(125, 211, 252), anchor="mm")
+
     # --- rounded corners (key-protect artwork first)
     base = _protect(base)
     mask = Image.new("L", (w, h), 0)

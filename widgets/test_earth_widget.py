@@ -58,6 +58,17 @@ class TestEarthWidget(unittest.TestCase):
         self.assertEqual(self.app.current_coords, (35.3606, 138.7274))
         self.assertEqual(self.app.current_photo_ref.width(), earth_widget.WIDGET_WIDTH)
         self.assertEqual(self.app.current_photo_ref.height(), earth_widget.WIDGET_HEIGHT)
+
+    @patch("webbrowser.open_new_tab")
+    def test_open_flights_includes_current_location(self, mock_open):
+        item = EarthItem("산토리니", 36.3932, 25.4615, 13, country="그리스", country_code="GR")
+        self.app.current_item = item
+        self.app.open_flights()
+        mock_open.assert_called_once()
+        url = mock_open.call_args[0][0]
+        self.assertIn("google.com/travel/flights", url)
+        self.assertIn("SEL", url)
+        self.assertIn("%EC%82%B0%ED%86%A0%EB%A6%AC%EB%8B%88", url)
         self.assertIsNotNone(self.app.clock_timer)  # clock refresh scheduled
 
     def test_existing_controls_kept(self):

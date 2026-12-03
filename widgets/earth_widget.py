@@ -318,7 +318,7 @@ class EarthWidget:
     def _bind_events(self):
         self.img_label.bind("<Button-1>", self._start_drag)
         self.img_label.bind("<B1-Motion>", self._do_drag)
-        self.img_label.bind("<ButtonRelease-1>", lambda e: self.save_settings() if not self.desktop_pinned else None)
+        self.img_label.bind("<ButtonRelease-1>", self._on_release)
         self.img_label.bind("<Double-Button-1>", lambda e: self.open_in_earth())
         self.root.bind("<Enter>", self._on_hover_enter)
         self.root.bind("<Leave>", self._on_hover_leave)
@@ -350,15 +350,30 @@ class EarthWidget:
                 pass
 
     def _start_drag(self, event):
+        self._press_x = event.x
+        self._press_y = event.y
+        self._drag_moved = False
         if self.desktop_pinned:
             return
         self.offset_x = event.x_root - self.root.winfo_x()
         self.offset_y = event.y_root - self.root.winfo_y()
 
     def _do_drag(self, event):
+        if abs(event.x - getattr(self, "_press_x", event.x)) > 4 or abs(event.y - getattr(self, "_press_y", event.y)) > 4:
+            self._drag_moved = True
         if self.desktop_pinned:
             return
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
+
+    def _on_release(self, event):
+        if not self.desktop_pinned:
+            self.save_settings()
+        if (
+            not getattr(self, "_drag_moved", False)
+            and event.x >= WIDGET_WIDTH - 52
+            and event.y >= WIDGET_HEIGHT - 44
+        ):
+            self.open_flights()
 
     def toggle_desktop_pin(self):
         self.desktop_pinned = not self.desktop_pinned
@@ -415,13 +430,17 @@ class EarthWidget:
         threading.Thread(target=_navigate, daemon=True).start()
 
     def open_flights(self):
-        """Opens Google Flights search from home to the current destination."""
+        """Opens Google Flights search from home to the current location."""
         from urllib.parse import quote_plus
         item = self.current_item
-        dest = item.name if item else ""
-        if item and item.country and item.country not in dest:
-            dest = f"{dest} {item.country}".strip()
-        q = quote_plus(f"Flights from {DEFAULT_HOME['code']} to {dest}" if dest else f"Flights from {DEFAULT_HOME['code']}")
+        if item:
+            where = item.name.strip()
+            if item.country and item.country not in where:
+                where = f"{where} {item.country}".strip()
+        else:
+            lat, lon = self.current_coords
+            where = f"{lat:.3f},{lon:.3f}"
+        q = quote_plus(f"Flights to {where} from {self.home_code}")
         webbrowser.open_new_tab(f"https://www.google.com/travel/flights?q={q}")
 
     @staticmethod
