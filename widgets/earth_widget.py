@@ -64,6 +64,24 @@ CURATED_EARTH_LOCATIONS = [
     ("옐로스톤, 미국 (UNESCO)", 44.4280, -110.5885, 11),
 ]
 
+CURATED_COUNTRY_CODES = {
+    "대한민국": "KR",
+    "미국": "US",
+    "이탈리아": "IT",
+    "프랑스령 폴리네시아": "PF",
+    "일본": "JP",
+    "모리타니": "MR",
+    "오스트레일리아": "AU",
+    "아랍에미리트": "AE",
+    "그리스": "GR",
+    "몰디브": "MV",
+    "페루": "PE",
+    "캄보디아": "KH",
+    "이집트": "EG",
+    "요르단": "JO",
+    "베트남": "VN",
+}
+
 DEFAULT_HOME = {"code": "SEL", "lat": 37.5665, "lon": 126.9780}
 WORLD_MAP_CACHE = app_paths.data_file("earth_world.png", migrate=False)
 CLOCK_REFRESH_MS = 60_000
@@ -472,7 +490,8 @@ class EarthWidget:
     def _curated_item(self) -> EarthItem:
         label, lat, lon, zoom = pick_earthview_curated()
         name, country, unesco = split_curated_name(label)
-        return EarthItem(name, lat, lon, zoom, country=country, unesco=unesco)
+        cc = CURATED_COUNTRY_CODES.get(country, "")
+        return EarthItem(name, lat, lon, zoom, country=country, country_code=cc, unesco=unesco)
 
     def _build_one_item(self) -> EarthItem:
         """Fetches 1 Earth item (80% local/random Wikipedia, 20% curated UNESCO/EarthView)."""

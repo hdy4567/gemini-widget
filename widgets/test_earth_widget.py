@@ -69,6 +69,10 @@ class TestEarthWidget(unittest.TestCase):
         url = mock_open.call_args[0][0]
         self.assertEqual(url, "https://www.skyscanner.co.kr/transport/flights/sel/gr/")
 
+    def test_curated_item_has_country_code(self):
+        item = self.app._curated_item()
+        self.assertTrue(item.country_code, f"Missing country_code for {item.name} ({item.country})")
+
     def test_existing_controls_kept(self):
         for name in ("btn_pin", "btn_desktop_pin"):
             self.assertTrue(hasattr(self.app, name))
