@@ -318,7 +318,7 @@ class EarthWidget:
     def _bind_events(self):
         self.img_label.bind("<Button-1>", self._start_drag)
         self.img_label.bind("<B1-Motion>", self._do_drag)
-        self.img_label.bind("<ButtonRelease-1>", lambda e: self.save_settings() if not self.desktop_pinned else None)
+        self.img_label.bind("<ButtonRelease-1>", self._on_release)
         self.img_label.bind("<Double-Button-1>", lambda e: self.open_in_earth())
         self.root.bind("<Enter>", self._on_hover_enter)
         self.root.bind("<Leave>", self._on_hover_leave)
@@ -350,15 +350,26 @@ class EarthWidget:
                 pass
 
     def _start_drag(self, event):
+        self._press_x = event.x
+        self._press_y = event.y
+        self._drag_moved = False
         if self.desktop_pinned:
             return
         self.offset_x = event.x_root - self.root.winfo_x()
         self.offset_y = event.y_root - self.root.winfo_y()
 
     def _do_drag(self, event):
+        if abs(event.x - getattr(self, "_press_x", event.x)) > 4 or abs(event.y - getattr(self, "_press_y", event.y)) > 4:
+            self._drag_moved = True
         if self.desktop_pinned:
             return
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
+
+    def _on_release(self, event):
+        if not self.desktop_pinned:
+            self.save_settings()
+        if not getattr(self, "_drag_moved", False) and event.y >= WIDGET_HEIGHT - 54:
+            self.open_flights()
 
     def toggle_desktop_pin(self):
         self.desktop_pinned = not self.desktop_pinned

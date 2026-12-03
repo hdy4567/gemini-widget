@@ -330,7 +330,7 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     stub_h = _px(54, k, 40)
     photo_h = h - stub_h
 
-    base = Image.new("RGBA", (w, h), (19, 25, 38, 255))
+    base = Image.new("RGBA", (w, h), (246, 245, 240, 255))
     if item.image is not None:
         sat = item.image.convert("RGBA")
         if sat.size != (w, photo_h):
@@ -401,29 +401,29 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     notch_r = _px(6, k, 4)
     dash = _px(5, k, 3)
     for dx in range(notch_r + 4, w - notch_r - 4, dash * 2):
-        d.line((dx, photo_h, min(dx + dash, w - notch_r - 4), photo_h), fill=(72, 86, 110, 255), width=1)
+        d.line((dx, photo_h, min(dx + dash, w - notch_r - 4), photo_h), fill=(195, 200, 210, 255), width=1)
 
     stub_cy = photo_h + stub_h // 2
     km = haversine_km(home, (item.lat, item.lon))
     x = pad
     if km < 10:
-        d.text((x, stub_cy), "HOME", font=f_route, fill=(125, 211, 252), anchor="lm")
+        d.text((x, stub_cy), "HOME", font=f_route, fill=(2, 132, 199), anchor="lm")
         x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
-        d.text((x, stub_cy), "· 현재 위치", font=f_route, fill=(235, 242, 250), anchor="lm")
+        d.text((x, stub_cy), "· 현재 위치", font=f_route, fill=(30, 41, 59), anchor="lm")
     else:
-        d.text((x, stub_cy), home_code, font=f_route, fill=(125, 211, 252), anchor="lm")
+        d.text((x, stub_cy), home_code, font=f_route, fill=(2, 132, 199), anchor="lm")
         x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
-        d.text((x, stub_cy), "✈", font=f_plane, fill=(125, 211, 252), anchor="lm")
+        d.text((x, stub_cy), "✈", font=f_plane, fill=(2, 132, 199), anchor="lm")
         x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
-        d.text((x, stub_cy), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="lm")
+        d.text((x, stub_cy), format_flight(km), font=f_route, fill=(30, 41, 59), anchor="lm")
 
     badge_txt = "최저가 ↗"
     bw = d.textlength(badge_txt, font=f_badge) + _px(14, k, 10)
     bh = _px(20, k, 16)
     bx1 = w - pad
     bx0 = bx1 - bw
-    d.rounded_rectangle((bx0, stub_cy - bh // 2, bx1, stub_cy + bh // 2), radius=bh // 2, fill=(56, 189, 248, 255))
-    d.text(((bx0 + bx1) / 2, stub_cy), badge_txt, font=f_badge, fill=(12, 20, 34), anchor="mm")
+    d.rounded_rectangle((bx0, stub_cy - bh // 2, bx1, stub_cy + bh // 2), radius=bh // 2, fill=(14, 165, 233, 255))
+    d.text(((bx0 + bx1) / 2, stub_cy), badge_txt, font=f_badge, fill=(255, 255, 255), anchor="mm")
 
     # --- rounded corners + side notches (key-protect artwork first)
     base = _protect(base)
