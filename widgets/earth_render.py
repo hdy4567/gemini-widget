@@ -43,6 +43,7 @@ class EarthItem:
     country: str = ""
     country_code: str = ""
     unesco: bool = False
+    temp_c: Optional[float] = None
     extra: dict = field(default_factory=dict)
 
 
@@ -324,7 +325,8 @@ def _mini_map(base: Image.Image, world: Optional[Image.Image], box, home, dest, 
 
 
 def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home_code: str = "SEL",
-                world: Optional[Image.Image] = None, now: Optional[datetime] = None) -> Image.Image:
+                world: Optional[Image.Image] = None, now: Optional[datetime] = None,
+                flight_hover: bool = False) -> Image.Image:
     k = _k(w, h)
     pad = _px(14, k, 10)
     if item.image is not None:
@@ -347,8 +349,13 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     f_icon = font("seguisym.ttf", _px(12, k, 9))
     f_lbl = font("malgun.ttf", _px(9, k, 8))
     label, clock = "현지 ", lt.strftime("%H:%M")
+    temp_str = f" · {round(item.temp_c)}°C" if item.temp_c is not None else ""
     pill_h = _px(24, k, 18)
-    inner = d.textlength(icon, font=f_icon) + _px(5, k, 3) + d.textlength(label, font=f_lbl) + d.textlength(clock, font=f_time)
+    inner = (
+        d.textlength(icon, font=f_icon) + _px(5, k, 3)
+        + d.textlength(label, font=f_lbl) + d.textlength(clock, font=f_time)
+        + (d.textlength(temp_str, font=f_lbl) if temp_str else 0)
+    )
     px1 = w - pad
     px0 = int(px1 - inner - _px(20, k, 14))
     _glass(base, (px0, pad, px1, pad + pill_h), pill_h // 2)
@@ -360,6 +367,9 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     d.text((x, cy + 1), label, font=f_lbl, fill=(210, 218, 230), anchor="lm")
     x += d.textlength(label, font=f_lbl)
     d.text((x, cy), clock, font=f_time, fill=(255, 255, 255), anchor="lm")
+    if temp_str:
+        x += d.textlength(clock, font=f_time)
+        d.text((x, cy + 1), temp_str, font=f_lbl, fill=(186, 230, 253), anchor="lm")
 
     # --- UNESCO chip under the mini map
     if item.unesco:
@@ -393,11 +403,31 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
 
     km = haversine_km(home, (item.lat, item.lon))
     x = pad
-    d.text((x, y_route), home_code, font=f_route, fill=(125, 211, 252), anchor="ls")
-    x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
-    d.text((x, y_route + 1), "✈", font=f_plane, fill=(125, 211, 252), anchor="ls")
-    x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
-    d.text((x, y_route), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="ls")
+    if km < 10:
+        d.text((x, y_route), "HOME", font=f_route, fill=(125, 211, 252), anchor="ls")
+        x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
+        d.text((x, y_route), "· 현재 위치", font=f_route, fill=(235, 242, 250), anchor="ls")
+    else:
+        d.text((x, y_route), home_code, font=f_route, fill=(125, 211, 252), anchor="ls")
+        x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
+        d.text((x, y_route + 1), "✈", font=f_plane, fill=(125, 211, 252), anchor="ls")
+        x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
+        d.text((x, y_route), format_flight(km), font=f_route, fill=(235, 242, 250), anchor="ls")
+
+    # --- bottom-right airplane button pill
+    btn_w, btn_h = _px(26, k, 22), _px(20, k, 16)
+    bx1, by1 = w - pad, y_route + _px(3, k, 2)
+    bx0, by0 = bx1 - btn_w, by1 - btn_h
+    if flight_hover:
+        pill_fill = (56, 189, 248, 245)
+        pill_outline = (224, 242, 254, 255)
+        plane_col = (12, 20, 34)
+    else:
+        pill_fill = (18, 36, 56, 210)
+        pill_outline = (56, 189, 248, 190)
+        plane_col = (125, 211, 252)
+    d.rounded_rectangle((bx0, by0, bx1, by1), radius=btn_h // 2, fill=pill_fill, outline=pill_outline, width=1)
+    d.text(((bx0 + bx1) / 2, (by0 + by1) / 2), "✈", font=f_plane, fill=plane_col, anchor="mm")
 
     # --- rounded corners (key-protect artwork first)
     base = _protect(base)
