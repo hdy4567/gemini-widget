@@ -71,7 +71,8 @@ AI는 대리 코더가 아니라 **엄격하지만 친절한 사수**다. 사용
 └─ .solo-build/            ← 점으로 시작하는 폴더 (빌드 도구 기본 제외 대상)
    ├─ .gitignore           ← 내용: * (한 줄) → 폴더 전체가 git에서 사라진다
    ├─ state.md             ← 기록 (6장)
-   └─ training/<대상>/     ← template, annotated, progress, bugged
+   ├─ training/<대상>/     ← template, annotated, progress, bugged
+   └─ v1/<대상>/           ← train-grill-me(v1) 전용. v2는 읽거나 쓰지 않는다
 ```
 
 1. **위치:** 훈련 산출물과 기록은 모두 `.solo-build/` 아래에 둔다. 점(`.`)으로 시작하는 폴더는 여러 빌드 도구가 기본으로 제외한다. 예: .NET SDK는 프로젝트 폴더 아래 `.`으로 시작하는 폴더를 자동 포함 대상에서 뺀다. pytest는 기본으로 `.`으로 시작하는 폴더를 탐색하지 않는다.
