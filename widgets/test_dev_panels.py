@@ -23,14 +23,12 @@ FAKE = {
         {"port": 8080, "name": "java.exe", "pid": 2, "local": False, "kind": "dev", "since": time.time() - 4000},
     ]},
     "pomodoro": {"mode": "focus", "remaining": 1500, "length": 1500, "running": False, "rounds": 2, "commits": 7},
-    "clipboard": {"items": [("def foo():\n    return 1", time.time()), ("https://github.com", time.time()),
-                            ("그냥 글", time.time())]},
 }
 
 
 class DevPanelsTest(unittest.TestCase):
     def test_registry_matches_fake_data(self):
-        self.assertEqual(len(dev_panels.PANELS), 6)
+        self.assertEqual(len(dev_panels.PANELS), 5)
         self.assertEqual(set(dev_panels.PANEL_KEYS), set(FAKE))
         self.assertIn(dev_panels.DEFAULT_PANEL, dev_panels.PANEL_KEYS)
 
@@ -66,7 +64,6 @@ class DevPanelsTest(unittest.TestCase):
         self.assertEqual(p.hit((640 - 60) / s, (568 - 56) / s), "reset")
 
     def test_empty_states_render(self):
-        dev_panels.ClipboardPanel().render(W, H, {"items": []})
         dev_panels.PortsPanel().render(W, H, {"rows": [], "at": time.time()})
         wt = dict(FAKE["worktree"], prs=None)
         dev_panels.WorktreePanel().render(W, H, wt)
@@ -95,13 +92,6 @@ class DevPanelsTest(unittest.TestCase):
         p.render(W, H, wt)
         self.assertIn("trees", p.scroll_boxes)
         self.assertIn("prs", p.scroll_boxes)
-
-        clips = dev_panels.ClipboardPanel()
-        clips.items = [(f"item {i}", now) for i in range(30)]
-        clips.render(W, H, {"items": clips.items})
-        clips.on_scroll(W / 2, clips.scroll_boxes["clips"][1] + 5, 5)
-        clips.render(W, H, {"items": clips.items})
-        self.assertEqual(clips.hits[0][1], 5)                  # hit payload = absolute index
 
     def test_github_mark_asset_ships_and_is_used(self):
         icon = base.asset("github-mark.png")
@@ -145,14 +135,6 @@ class DevPanelsTest(unittest.TestCase):
         text = "worktree C:/a\nHEAD 1\nbranch refs/heads/main\n\nworktree C:/b\nHEAD 2\ndetached\n"
         self.assertEqual(worktree.parse_worktrees(text),
                          [{"path": "C:/a", "branch": "main"}, {"path": "C:/b", "branch": "(detached)"}])
-
-    def test_clipboard_masks_secrets(self):
-        from dev_panels import clipboard
-        self.assertTrue(clipboard.looks_secret("ghp_abcdefghijklmnop1234567890"))
-        self.assertTrue(clipboard.looks_secret("Xk29fLq0Zr8vB3nW7tY1aa"))
-        self.assertFalse(clipboard.looks_secret("git status -sb"))
-        self.assertFalse(clipboard.looks_secret("https://github.com/hdy4567/gemini-widget/pull/21"))
-        self.assertEqual(clipboard.kind_of("sk-123456789012345678901234"), "secret")
 
     def test_translucent_fills_blend(self):
         img, d = base.card(40, 40)
