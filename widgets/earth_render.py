@@ -429,7 +429,7 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     d.rectangle((tx0, photo_h + 1, w, h), fill=(44, 60, 94, 255) if flight_hover else (28, 41, 68, 255))
     for ty in range(photo_h + 3, h - 3, 6):
         d.line((tx0, ty, tx0, ty + 3), fill=(166, 162, 152, 255), width=1)
-    d.text((tx0 + tab_w / 2 - _px(2, k, 1), stub_cy), "✈", font=f_tab, fill=(255, 255, 255), anchor="mm")
+    d.text((tx0 + tab_w / 2 - _px(2, k, 1), stub_cy), "✈", font=f_tab, fill=(125, 211, 252), anchor="mm")
 
     km = haversine_km(home, (item.lat, item.lon))
     left_x, right_x = pad, tx0 - _px(12, k, 8)
