@@ -19,8 +19,11 @@ import logger
 import dev_panels
 from dev_panels import base
 
-WIDGET_WIDTH = 320
+WIDGET_WIDTH = 320          # default size; resizable with the ↘ grip or the right-click menu
 WIDGET_HEIGHT = 284
+MIN_W, MAX_W = 220, 1200
+MIN_H, MAX_H = 180, 900
+SIZE_PRESETS = [(240, 213, "소형"), (320, 284, "기본"), (420, 373, "중형"), (560, 497, "대형"), (480, 284, "와이드")]
 SETTINGS_FILE = app_paths.data_file("dev_settings.json", migrate=False)
 PID_FILE = app_paths.data_file("dev_widget.pid", migrate=False)
 
@@ -55,6 +58,10 @@ class DevWidget:
         self.desktop_pinned = self.settings.get("desktop_pinned", False)
         if self.desktop_pinned and self.always_on_top:
             self.always_on_top = False
+        self.w, self.h = self._clamp(self.settings.get("width", WIDGET_WIDTH), self.settings.get("height", WIDGET_HEIGHT))
+        base.ANGULAR = bool(self.settings.get("angular", True))
+        self._scale = 1.0
+        self._render_pending = False
 
         self.panels = {key: cls() for key, _, cls in dev_panels.PANELS}
         self.panel_key = self.settings.get("panel", dev_panels.DEFAULT_PANEL)
@@ -74,7 +81,8 @@ class DevWidget:
     # ------------------------------------------------------------------ settings
     def load_settings(self) -> dict:
         defaults = {"x": None, "y": None, "always_on_top": False, "desktop_pinned": False,
-                    "panel": dev_panels.DEFAULT_PANEL}
+                    "panel": dev_panels.DEFAULT_PANEL, "width": WIDGET_WIDTH, "height": WIDGET_HEIGHT,
+                    "angular": True}
         if os.path.exists(SETTINGS_FILE):
             try:
                 with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
@@ -86,7 +94,7 @@ class DevWidget:
     def save_settings(self):
         try:
             self.settings.update(always_on_top=self.always_on_top, desktop_pinned=self.desktop_pinned,
-                                 panel=self.panel_key)
+                                 panel=self.panel_key, width=self.w, height=self.h, angular=base.ANGULAR)
             if self.root.state() == "normal":
                 self.settings["x"], self.settings["y"] = self.root.winfo_x(), self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
@@ -97,7 +105,7 @@ class DevWidget:
     # ------------------------------------------------------------------ window
     def _setup_window(self):
         self.root.title("Dev Widget")
-        self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}")
+        self.root.geometry(f"{self.w}x{self.h}")
         self.root.resizable(False, False)
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", self.always_on_top)
@@ -109,15 +117,15 @@ class DevWidget:
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         sx, sy = self.settings.get("x"), self.settings.get("y")
         if sx is not None and sy is not None:
-            px, py = max(0, min(sx, sw - WIDGET_WIDTH)), max(0, min(sy, sh - WIDGET_HEIGHT))
+            px, py = max(0, min(sx, sw - self.w)), max(0, min(sy, sh - self.h))
         else:
-            px, py = max(40, sw - WIDGET_WIDTH - 740), max(40, sh - WIDGET_HEIGHT - 360)
+            px, py = max(40, sw - self.w - 740), max(40, sh - self.h - 360)
         self.root.geometry(f"+{px}+{py}")
 
     def _build_ui(self):
         self.img_label = tk.Label(self.root, text="불러오는 중...", bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED,
                                   font=("Malgun Gothic", 9), bd=0, highlightthickness=0)
-        self.img_label.place(x=0, y=0, width=WIDGET_WIDTH, height=WIDGET_HEIGHT)
+        self.img_label.place(x=0, y=0, relwidth=1.0, relheight=1.0)
 
         pill_bg, pill_hover = "#121722", "#232b3b"
         self.header = tk.Frame(self.root, bg=pill_bg, highlightbackground="#2d3545", highlightthickness=1)
@@ -136,19 +144,100 @@ class DevWidget:
         if self.desktop_pinned:
             self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
 
+        # ↘ resize grip (bottom-right, on hover) — same interaction as the photo widget
+        self.resize_grip = tk.Label(self.root, text="↘", bg=pill_bg, fg="#9aa5b1", font=("Segoe UI", 8, "bold"),
+                                    cursor="size_nw_se", padx=3, pady=0)
+        self.resize_grip.bind("<Button-1>", self._start_resize)
+        self.resize_grip.bind("<B1-Motion>", self._do_resize)
+        self.resize_grip.bind("<ButtonRelease-1>", self._end_resize)
+
+        # right-click: size presets + corner style
+        self.menu = tk.Menu(self.root, tearoff=0, bg="#121722", fg="#d8dee9",
+                            activebackground="#232b3b", activeforeground="#ffffff")
+        size_menu = tk.Menu(self.menu, tearoff=0, bg="#121722", fg="#d8dee9",
+                            activebackground="#232b3b", activeforeground="#ffffff")
+        for w, h, label in SIZE_PRESETS:
+            size_menu.add_command(label=f"{label} ({w}×{h})", command=lambda ww=w, hh=h: self.set_size(ww, hh))
+        self.menu.add_cascade(label="📐 크기", menu=size_menu)
+        self.menu.add_command(label="◻ 모서리: 직각 ↔ 둥글게", command=self.toggle_angular)
+        self.menu.add_separator()
+        self.menu.add_command(label="✕ 종료", command=self.quit_app)
+
     def _bind_events(self):
         self.img_label.bind("<Button-1>", self._start_drag)
         self.img_label.bind("<B1-Motion>", self._do_drag)
         self.img_label.bind("<ButtonRelease-1>", self._on_release)
-        self.root.bind("<Enter>", lambda e: (self.header.place(relx=1.0, x=-10, y=10, anchor="ne"),
-                                             self.header.lift()))
+        self.img_label.bind("<Button-3>", self._show_menu)
+        self.root.bind("<Enter>", self._on_enter)
         self.root.bind("<Leave>", self._on_leave)
+
+    def _show_menu(self, event):
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    def _on_enter(self, event=None):
+        self.header.place(relx=1.0, x=-10, y=10, anchor="ne")
+        self.header.lift()
+        if not self.desktop_pinned:
+            self.resize_grip.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
+            self.resize_grip.lift()
 
     def _on_leave(self, event=None):
         px, py = self.root.winfo_pointerxy()
         rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
-        if not (rx <= px <= rx + WIDGET_WIDTH and ry <= py <= ry + WIDGET_HEIGHT):
-            self.header.place_forget()
+        if getattr(self, "_resizing", False) or (rx <= px <= rx + self.w and ry <= py <= ry + self.h):
+            return
+        self.header.place_forget()
+        self.resize_grip.place_forget()
+
+    # ------------------------------------------------------------------ resize
+    @staticmethod
+    def _clamp(w, h):
+        return max(MIN_W, min(MAX_W, int(w))), max(MIN_H, min(MAX_H, int(h)))
+
+    def _start_resize(self, event):
+        if self.desktop_pinned:
+            return
+        self._resizing = True
+        self._rs = (event.x_root, event.y_root, self.w, self.h)
+
+    def _do_resize(self, event):
+        if self.desktop_pinned or not getattr(self, "_resizing", False):
+            return
+        x0, y0, w0, h0 = self._rs
+        self.set_size(w0 + event.x_root - x0, h0 + event.y_root - y0, save=False)
+
+    def _end_resize(self, event):
+        self._resizing = False
+        self.save_settings()
+
+    def set_size(self, w, h, save=True):
+        w, h = self._clamp(w, h)
+        if (w, h) == (self.w, self.h):
+            return
+        self.w, self.h = w, h
+        self.root.geometry(f"{w}x{h}")
+        self._queue_render()
+        if save:
+            self.save_settings()
+
+    def toggle_angular(self):
+        base.ANGULAR = not base.ANGULAR
+        self.root.configure(bg=COLOR_TRANSPARENT_KEY)
+        self.save_settings()
+        self._render()
+
+    def _queue_render(self):
+        """Coalesce rapid resize events into one render per idle cycle."""
+        if not self._render_pending:
+            self._render_pending = True
+            self.root.after_idle(self._flush_render)
+
+    def _flush_render(self):
+        self._render_pending = False
+        self._render()
 
     def _start_drag(self, event):
         self._press = (event.x, event.y)
@@ -169,8 +258,9 @@ class DevWidget:
                 self.save_settings()
             return
         panel = self.panels[self.panel_key]
+        s = self._scale or 1.0                       # panels hit-test in logical (design) units
         try:
-            if panel.on_click(event.x, event.y, self.data.get(self.panel_key)):
+            if panel.on_click(event.x / s, event.y / s, self.data.get(self.panel_key)):
                 self.refresh(now=True)
         except Exception as e:
             logger.warn(f"Dev panel click failed ({self.panel_key}): {e}")
@@ -232,14 +322,14 @@ class DevWidget:
         key = self.panel_key
         panel = self.panels[key]
         data = self.data.get(key)
+        if data is None:
+            return
+        err = data["__error__"] if isinstance(data, dict) and "__error__" in data else None
         try:
-            if isinstance(data, dict) and "__error__" in data:
-                img = base.error_card(WIDGET_WIDTH, WIDGET_HEIGHT, panel.label, data["__error__"])
-            else:
-                img = panel.render(WIDGET_WIDTH, WIDGET_HEIGHT, data)
+            img, self._scale = base.render_panel(panel, self.w, self.h, data, error=err)
         except Exception as e:
             logger.warn(f"Dev panel render failed ({key}): {e}")
-            img = base.error_card(WIDGET_WIDTH, WIDGET_HEIGHT, panel.label, f"그리기 오류: {e}")
+            img, self._scale = base.render_panel(panel, self.w, self.h, None, error=f"그리기 오류: {e}")
         self._photo = ImageTk.PhotoImage(img)
         self.img_label.config(image=self._photo, text="", bg=COLOR_TRANSPARENT_KEY)
 

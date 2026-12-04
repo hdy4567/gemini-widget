@@ -61,23 +61,29 @@ class SysmonPanel(base.Panel):
         d.text((w - 14, 16), f"up {up // 86400}d {up % 86400 // 3600}h {up % 3600 // 60}m",
                font=base.mono(10), fill=G_DIM, anchor="rm")
 
-        def block(y, name, value, series, vmax, color=G):
+        # three equal blocks that stretch with the widget height
+        top, bottom = 34, h - 30
+        slot = (bottom - top) / 3
+
+        def block(i, name, value, series, vmax, color=G):
+            y = top + i * slot + 6
             d.text((14, y), name, font=base.mono(10), fill=G_DIM, anchor="lm")
             d.text((w - 14, y), value, font=base.mono(12, True), fill=color, anchor="rm")
-            box = (14, y + 9, w - 14, y + 47)
+            box = (14, y + 9, w - 14, top + (i + 1) * slot - 4)
             d.rectangle(box, outline=G_FAINT)
-            for gx in range(box[0], box[2], 24):
+            for gx in range(14, int(w - 14), 24):
                 d.line((gx, box[1], gx, box[3]), fill=G_FAINT)
             base.spark(d, box, series, color + (255,), vmax=vmax, fill_alpha=50)
+            return box
 
-        block(40, f"CPU  x{data['cores']}", f"{data['cpu'][-1]:.0f}%", data["cpu"], 100)
+        block(0, f"CPU  x{data['cores']}", f"{data['cpu'][-1]:.0f}%", data["cpu"], 100)
         gb = 1024 ** 3
-        block(102, "MEM", f"{data['mem_used'] / gb:.1f}/{data['mem_total'] / gb:.0f}GB  {data['mem'][-1]:.0f}%",
+        block(1, "MEM", f"{data['mem_used'] / gb:.1f}/{data['mem_total'] / gb:.0f}GB  {data['mem'][-1]:.0f}%",
               data["mem"], 100, color=(120, 240, 200))
         peak = max(max(data["down"]), max(data["up"]), 1024)
-        block(164, "NET", f"↓{human_rate(data['down'][-1])} ↑{human_rate(data['up'][-1])}", data["down"], peak,
-              color=(250, 220, 90))
-        base.spark(d, (14, 173, w - 14, 211), data["up"], (240, 120, 200, 255), vmax=peak, fill_alpha=0)
+        net_box = block(2, "NET", f"↓{human_rate(data['down'][-1])} ↑{human_rate(data['up'][-1])}", data["down"],
+                        peak, color=(250, 220, 90))
+        base.spark(d, net_box, data["up"], (240, 120, 200, 255), vmax=peak, fill_alpha=0)
         d.text((14, h - 18), "_", font=base.mono(12, True), fill=G, anchor="lm")
         d.text((w - 14, h - 18), "↓ 노랑  ↑ 분홍", font=base.ko(8), fill=G_DIM, anchor="rm")
         self.hits = []

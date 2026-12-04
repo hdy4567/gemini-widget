@@ -35,13 +35,36 @@ class DevPanelsTest(unittest.TestCase):
         self.assertEqual(set(dev_panels.PANEL_KEYS), set(FAKE))
         self.assertIn(dev_panels.DEFAULT_PANEL, dev_panels.PANEL_KEYS)
 
-    def test_every_panel_renders_with_rounded_transparent_corners(self):
+    def test_every_panel_renders_at_any_size(self):
+        sizes = [(220, 180), (320, 284), (480, 284), (560, 497), (1200, 900)]
         for key, _, cls in dev_panels.PANELS:
-            with self.subTest(panel=key):
-                img = cls().render(W, H, FAKE[key])
-                self.assertEqual(img.size, (W, H))
-                self.assertEqual(img.getpixel((0, 0))[:3], KEY)
-                self.assertNotEqual(img.getpixel((W // 2, H // 2))[:3], KEY)
+            for size in sizes:
+                with self.subTest(panel=key, size=size):
+                    img, s = base.render_panel(cls(), size[0], size[1], FAKE[key])
+                    self.assertEqual(img.size, size)
+                    self.assertNotEqual(img.getpixel((size[0] // 2, size[1] // 2))[:3], KEY)
+        self.assertEqual(base.SCALE, 1.0)            # scale is reset after each render
+
+    def test_corner_styles(self):
+        old = base.ANGULAR
+        try:
+            base.ANGULAR = True
+            img, _ = base.render_panel(dev_panels.TipsPanel(), W, H, FAKE["tips"])
+            self.assertNotEqual(img.getpixel((0, 0))[:3], KEY)     # square corner is painted
+            base.ANGULAR = False
+            img, _ = base.render_panel(dev_panels.TipsPanel(), W, H, FAKE["tips"])
+            self.assertEqual(img.getpixel((0, 0))[:3], KEY)        # rounded corner is see-through
+        finally:
+            base.ANGULAR = old
+
+    def test_scale_and_hit_boxes_stay_logical(self):
+        self.assertEqual(base.scale_for(320, 284), 1.0)
+        self.assertEqual(base.scale_for(640, 568), 2.0)
+        self.assertEqual(base.scale_for(10000, 10000), base.MAX_SCALE)
+        p = dev_panels.PomodoroPanel()
+        _, s = base.render_panel(p, 640, 568, FAKE["pomodoro"])
+        # the ↺ button sits bottom-right in logical units regardless of physical size
+        self.assertEqual(p.hit((640 - 60) / s, (568 - 56) / s), "reset")
 
     def test_empty_states_render(self):
         dev_panels.ClipboardPanel().render(W, H, {"items": []})
@@ -52,7 +75,8 @@ class DevPanelsTest(unittest.TestCase):
 
     def test_error_card(self):
         img = base.error_card(W, H, "x", "boom")
-        self.assertEqual(img.getpixel((0, 0))[:3], KEY)
+        self.assertEqual(img.size, (W, H))
+        self.assertNotEqual(img.getpixel((W // 2, H // 2))[:3], KEY)
 
     def test_local_collectors(self):
         for cls in (dev_panels.TipsPanel, dev_panels.SysmonPanel, dev_panels.PortsPanel):

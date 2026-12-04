@@ -58,11 +58,85 @@ class Panel:
         return None
 
 
-# ------------------------------------------------------------------ fonts & text
-@lru_cache(maxsize=128)
-def font(name: str, size: int, var: Optional[str] = None):
+# ------------------------------------------------------------------ scale & style
+# Panels draw in *logical* units laid out for DESIGN_W x DESIGN_H. render_panel() picks a scale so the
+# real (physical) widget size is drawn natively — text stays crisp at any size instead of being stretched.
+DESIGN_W, DESIGN_H = 320, 284
+MIN_SCALE, MAX_SCALE = 0.6, 3.0
+SCALE = 1.0          # set by render_panel() for the duration of one render (Tk thread only)
+ANGULAR = True       # square corners everywhere (dev widget "직각" look); False = rounded
+_PHYS: Optional[Tuple[int, int]] = None
+
+
+def scale_for(w: int, h: int) -> float:
+    return max(MIN_SCALE, min(MAX_SCALE, min(w / DESIGN_W, h / DESIGN_H)))
+
+
+def render_panel(panel, w: int, h: int, data, error: Optional[str] = None):
+    """Renders `panel` at physical size w x h. Returns (image, scale); click coords / scale = logical."""
+    global SCALE, _PHYS
+    s = scale_for(w, h)
+    SCALE, _PHYS = s, (w, h)
     try:
-        f = ImageFont.truetype(os.path.join(FONT_DIR, name), size)
+        lw, lh = int(w / s), int(h / s)
+        img = error_card(lw, lh, panel.label, error) if error is not None else panel.render(lw, lh, data)
+    finally:
+        SCALE, _PHYS = 1.0, None
+    return img, s
+
+
+class ScaledDraw:
+    """ImageDraw wrapper: takes logical coordinates, draws at SCALE. textlength() answers in logical units."""
+
+    def __init__(self, img, s):
+        self._d = ImageDraw.Draw(img, "RGBA")   # "RGBA" mode blends translucent fills (canvas is RGB)
+        self.s = s
+
+    def _xy(self, xy):
+        s = self.s
+        if xy and isinstance(xy[0], (list, tuple)):
+            return [(p[0] * s, p[1] * s) for p in xy]
+        return [v * s for v in xy]
+
+    def _w(self, width):
+        return max(1, round(width * self.s)) if width else 0
+
+    def text(self, xy, text, font=None, fill=None, anchor=None, **kw):
+        self._d.text(self._xy(xy), text, font=font, fill=fill, anchor=anchor, **kw)
+
+    def textlength(self, text, font=None):
+        return self._d.textlength(text, font=font) / self.s
+
+    def rectangle(self, xy, fill=None, outline=None, width=1):
+        self._d.rectangle(self._xy(xy), fill=fill, outline=outline, width=self._w(width))
+
+    def rounded_rectangle(self, xy, radius=0, fill=None, outline=None, width=1):
+        if ANGULAR or radius <= 0:
+            return self.rectangle(xy, fill=fill, outline=outline, width=width)
+        self._d.rounded_rectangle(self._xy(xy), radius=radius * self.s, fill=fill, outline=outline,
+                                  width=self._w(width))
+
+    def ellipse(self, xy, fill=None, outline=None, width=1):
+        self._d.ellipse(self._xy(xy), fill=fill, outline=outline, width=self._w(width))
+
+    def arc(self, xy, start, end, fill=None, width=1):
+        self._d.arc(self._xy(xy), start, end, fill=fill, width=self._w(width))
+
+    def pieslice(self, xy, start, end, fill=None, outline=None, width=1):
+        self._d.pieslice(self._xy(xy), start, end, fill=fill, outline=outline, width=self._w(width))
+
+    def line(self, xy, fill=None, width=1):
+        self._d.line(self._xy(xy), fill=fill, width=self._w(width))
+
+    def polygon(self, xy, fill=None, outline=None):
+        self._d.polygon(self._xy(xy), fill=fill, outline=outline)
+
+
+# ------------------------------------------------------------------ fonts & text
+@lru_cache(maxsize=256)
+def _font(name: str, px: int, var: Optional[str]):
+    try:
+        f = ImageFont.truetype(os.path.join(FONT_DIR, name), px)
     except OSError:
         return ImageFont.load_default()
     if var:
@@ -71,6 +145,11 @@ def font(name: str, size: int, var: Optional[str] = None):
         except Exception:
             pass
     return f
+
+
+def font(name: str, size: float, var: Optional[str] = None):
+    """`size` is logical; the font is loaded at size * SCALE so text renders natively."""
+    return _font(name, max(6, round(size * SCALE)), var)
 
 
 def ko(size, bold=False):
@@ -100,9 +179,11 @@ def fit(d, text, fnt, max_w):
 
 # ------------------------------------------------------------------ card
 def card(w, h, bg=BG):
+    """Logical w x h card. The image itself is physical (render_panel's size, or w*SCALE x h*SCALE)."""
+    size = _PHYS or (round(w * SCALE), round(h * SCALE))
     # RGB canvas + "RGBA" draw mode = translucent fills blend onto the card (PIL only blends RGB images)
-    img = Image.new("RGB", (w, h), bg[:3])
-    return img, ImageDraw.Draw(img, "RGBA")
+    img = Image.new("RGB", size, bg[:3])
+    return img, ScaledDraw(img, SCALE)
 
 
 def protect(img):
@@ -110,20 +191,38 @@ def protect(img):
     return img.convert("RGB").point(lambda v: 2 if v == 1 else v).convert("RGBA")
 
 
+FRAME = (58, 68, 92)
+
+
 def finish(img, radius=18):
     w, h = img.size
     img = protect(img)
+    if ANGULAR:                       # square card with a 1px hairline frame
+        ImageDraw.Draw(img).rectangle((0, 0, w - 1, h - 1), outline=FRAME)
+        return img
     mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius * SCALE, fill=255)
     out = Image.new("RGBA", (w, h), KEY)
     out.paste(img, (0, 0), mask)
     return out
 
 
+def dot(d, cx, cy, r, fill):
+    """Status dot — a square in the angular look."""
+    if ANGULAR:
+        d.rectangle((cx - r, cy - r, cx + r, cy + r), fill=fill)
+    else:
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill)
+
+
 def title(d, w, text, sub="", accent=SKY, y=16):
-    """Small header used by every panel: accent dot + title (+ right-aligned subtitle)."""
-    d.ellipse((14, y - 3, 20, y + 3), fill=accent)
-    d.text((26, y), text, font=ko(11, True), fill=TEXT, anchor="lm")
+    """Small header used by every panel: accent mark + title (+ right-aligned subtitle)."""
+    if ANGULAR:
+        d.rectangle((0, y - 8, 4, y + 8), fill=accent)       # left accent bar
+        d.line((14, y + 14, w - 14, y + 14), fill=LINE)       # rule under the header
+    else:
+        dot(d, 17, y, 3, accent)
+    d.text((14 if ANGULAR else 26, y), text, font=ko(11, True), fill=TEXT, anchor="lm")
     if sub:
         d.text((w - 14, y), fit(d, sub, ko(9), w - 140), font=ko(9), fill=MUTED, anchor="rm")
 
