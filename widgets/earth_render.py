@@ -413,27 +413,48 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     for dx in range(notch_r + 4, w - notch_r - 4, dash * 2):
         d.line((dx, photo_h, min(dx + dash, w - notch_r - 4), photo_h), fill=(166, 162, 152, 255), width=1)
 
+    # Boarding-pass layout:  SEL ·····✈····· GR  ┊ [✈ tear-off tab = flight button]
     stub_cy = photo_h + stub_h // 2
-    km = haversine_km(home, (item.lat, item.lon))
-    x = pad
-    if km < 10:
-        d.text((x, stub_cy), "HOME", font=f_route, fill=(3, 105, 161), anchor="lm")
-        x += d.textlength("HOME", font=f_route) + _px(4, k, 3)
-        d.text((x, stub_cy), "· 현재 위치", font=f_route, fill=(28, 35, 48), anchor="lm")
-    else:
-        d.text((x, stub_cy), home_code, font=f_route, fill=(3, 105, 161), anchor="lm")
-        x += d.textlength(home_code, font=f_route) + _px(4, k, 3)
-        d.text((x, stub_cy), "✈", font=f_plane, fill=(3, 105, 161), anchor="lm")
-        x += d.textlength("✈", font=f_plane) + _px(4, k, 3)
-        d.text((x, stub_cy), format_flight(km), font=f_route, fill=(28, 35, 48), anchor="lm")
+    ink, muted, sky = (28, 35, 48), (110, 106, 98), (3, 105, 161)
+    f_code = font("bahnschrift.ttf", _px(20, k, 15))
+    f_tiny = font("malgun.ttf", _px(8, k, 7))
+    f_meta = font("malgunbd.ttf", _px(8, k, 7))
+    f_tab = font("seguisym.ttf", _px(12, k, 10))
+    code_cy = stub_cy - _px(2, k, 1)
+    sub_cy = stub_cy + _px(13, k, 10)
 
-    btn_w, btn_h = _px(28, k, 24), _px(22, k, 18)
-    bx1 = w - pad
-    bx0 = bx1 - btn_w
-    badge_fill = (56, 189, 248, 255) if flight_hover else (14, 165, 233, 255)
-    badge_fg = (12, 20, 34) if flight_hover else (255, 255, 255)
-    d.rounded_rectangle((bx0, stub_cy - btn_h // 2, bx1, stub_cy + btn_h // 2), radius=btn_h // 2, fill=badge_fill)
-    d.text(((bx0 + bx1) / 2, stub_cy), "✈", font=f_plane, fill=badge_fg, anchor="mm")
+    # tear-off tab on the right end: the flight (Skyscanner) button
+    tab_w = _px(44, k, 36)
+    tx0 = w - tab_w
+    d.rectangle((tx0, photo_h + 1, w, h), fill=(44, 60, 94, 255) if flight_hover else (28, 41, 68, 255))
+    for ty in range(photo_h + 3, h - 3, 6):
+        d.line((tx0, ty, tx0, ty + 3), fill=(166, 162, 152, 255), width=1)
+    d.text((tx0 + tab_w / 2 - _px(2, k, 1), stub_cy), "✈", font=f_tab, fill=(255, 255, 255), anchor="mm")
+
+    km = haversine_km(home, (item.lat, item.lon))
+    left_x, right_x = pad, tx0 - _px(12, k, 8)
+    d.text((left_x, code_cy), home_code, font=f_code, fill=ink, anchor="lm")
+    d.text((left_x, sub_cy), "출발", font=f_tiny, fill=muted, anchor="lm")
+    lx0 = left_x + d.textlength(home_code, font=f_code) + _px(10, k, 6)
+    if km < 10:
+        d.text((lx0, code_cy), "현재 위치", font=f_route, fill=sky, anchor="lm")
+    else:
+        dest = (item.country_code or "—").upper()
+        d.text((right_x, code_cy), dest, font=f_code, fill=ink, anchor="rm")
+        country = _fit_text(d, item.country, f_tiny, _px(48, k, 36)) if item.country else ""
+        if country:
+            d.text((right_x, sub_cy), country, font=f_tiny, fill=muted, anchor="rm")
+        lx0 = max(lx0, left_x + d.textlength("출발", font=f_tiny) + _px(10, k, 6))
+        right_w = max(d.textlength(dest, font=f_code), d.textlength(country, font=f_tiny) if country else 0)
+        lx1 = right_x - right_w - _px(10, k, 6)
+        for dx in range(int(lx0), int(lx1), 4):  # dotted route line
+            d.line((dx, code_cy, min(dx + 2, lx1), code_cy), fill=(150, 146, 136, 255), width=1)
+        mid = (lx0 + lx1) / 2
+        pw = d.textlength("✈", font=f_plane) + 8
+        d.rectangle((mid - pw / 2, code_cy - 8, mid + pw / 2, code_cy + 6), fill=(214, 210, 200, 255))
+        d.text((mid, code_cy), "✈", font=f_plane, fill=sky, anchor="mm")
+        d.text((mid, sub_cy), _fit_text(d, format_flight(km), f_meta, max(20, lx1 - lx0)),
+               font=f_meta, fill=sky, anchor="mm")
 
     # --- rounded corners + side notches (key-protect artwork first)
     base = _protect(base)
