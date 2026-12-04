@@ -1,0 +1,16 @@
+"""Candidate dev widgets for the 🎨 menu of dev_widget.py (menu order = list order)."""
+from .worktree import WorktreePanel
+from .grass import GrassPanel
+from .sysmon import SysmonPanel
+from .ports import PortsPanel
+from .pomodoro import PomodoroPanel
+
+PANELS = [
+    ("worktree", "🌳 워크트리 · PR 대시보드", WorktreePanel),
+    ("grass", "🌱 GitHub 잔디", GrassPanel),
+    ("sysmon", "📈 시스템 모니터", SysmonPanel),
+    ("ports", "📡 포트 레이더", PortsPanel),
+    ("pomodoro", "🍅 포모도로 + 커밋 수", PomodoroPanel),
+]
+PANEL_KEYS = [k for k, _, _ in PANELS]
+DEFAULT_PANEL = "worktree"
