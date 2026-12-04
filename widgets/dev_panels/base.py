@@ -231,6 +231,29 @@ def paste(img, src, box):
     img.paste(pic, (round(x0 * s), round(y0 * s)), mask)
 
 
+def paste_icon(img, icon_rgba, box, color=None):
+    """Pastes an RGBA icon (alpha = shape) into logical `box`, optionally recoloured. Crisp at any SCALE."""
+    x0, y0, x1, y1 = box
+    s = SCALE
+    size = (max(1, round((x1 - x0) * s)), max(1, round((y1 - y0) * s)))
+    icon = icon_rgba.resize(size, Image.Resampling.LANCZOS)
+    alpha = icon.getchannel("A")
+    fill = Image.new("RGB", size, color) if color else icon.convert("RGB")
+    img.paste(fill, (round(x0 * s), round(y0 * s)), alpha)
+
+
+ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+
+
+@lru_cache(maxsize=8)
+def asset(name: str):
+    """Loads widgets/assets/<name> once (RGBA), or None if missing."""
+    try:
+        return Image.open(os.path.join(ASSET_DIR, name)).convert("RGBA")
+    except OSError:
+        return None
+
+
 def dot(d, cx, cy, r, fill):
     """Status dot — a square in the angular look."""
     if ANGULAR:

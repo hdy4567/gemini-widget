@@ -1,5 +1,5 @@
 """🌱 GitHub 잔디 — last-year contribution calendar + profile bar, via `gh api graphql` (free, uses gh login).
-Click the "GitHub ↗" button (or anywhere on the profile bar) to open the profile."""
+Click the round GitHub cat button (or anywhere on the profile bar) to open the profile."""
 import datetime
 import io
 import json
@@ -124,8 +124,8 @@ class GrassPanel(base.Panel):
             d.rectangle((ax0, ay0, ax0 + av, ay0 + av), fill=LINE)
             d.text((ax0 + av / 2, ay0 + av / 2), data["login"][:1].upper(), font=base.num(14, "Bold"),
                    fill=TEXT, anchor="mm")
-        btn_w = 74
-        bx1, bx0 = w - 20, w - 20 - btn_w
+        mark = 30                                # round GitHub cat button (official mark, widgets/assets)
+        bx1, bx0 = w - 20, w - 20 - mark
         tx = ax0 + av + 9
         name = data.get("name") or data["login"]
         d.text((tx, by0 + 15), base.fit(d, name, base.ko(11, True), bx0 - tx - 8), font=base.ko(11, True),
@@ -137,14 +137,14 @@ class GrassPanel(base.Panel):
             meta += f" · 팔로워 {data['followers']}"
         d.text((tx, by0 + 30), base.fit(d, meta, base.ko(8), bx0 - tx - 8), font=base.ko(8), fill=MUTED,
                anchor="lm")
-        # GitHub-style secondary button (dark fill, hairline border)
         bcy = (by0 + by1) / 2
-        d.rounded_rectangle((bx0, bcy - 12, bx1, bcy + 12), radius=6, fill=GH_BTN_BG, outline=GH_BTN_LINE)
-        f_btn, f_arrow = base.num(11, "SemiBold"), base.sym(10)
-        tw = d.textlength("GitHub", font=f_btn) + 4 + d.textlength("↗", font=f_arrow)
-        tx0 = bx0 + (btn_w - tw) / 2
-        d.text((tx0, bcy), "GitHub", font=f_btn, fill=GH_BTN_FG, anchor="lm")
-        d.text((tx0 + tw, bcy), "↗", font=f_arrow, fill=GH_BTN_FG, anchor="rm")
+        icon = base.asset("github-mark.png")
+        box = (bx0, bcy - mark / 2, bx1, bcy + mark / 2)
+        if icon is not None:
+            base.paste_icon(img, icon, box, color=GH_BTN_FG)
+        else:                                    # asset missing -> plain round button with text
+            d.ellipse(box, fill=GH_BTN_BG, outline=GH_BTN_LINE)
+            d.text((bx0 + mark / 2, bcy), "GH", font=base.num(9, "Bold"), fill=GH_BTN_FG, anchor="mm")
         self.hits = [((12, by0, w - 12, by1), "open")]
         return base.finish(img)
 

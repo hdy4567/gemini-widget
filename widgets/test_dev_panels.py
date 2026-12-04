@@ -104,6 +104,20 @@ class DevPanelsTest(unittest.TestCase):
         clips.render(W, H, {"items": clips.items})
         self.assertEqual(clips.hits[0][1], 5)                  # hit payload = absolute index
 
+    def test_github_mark_asset_ships_and_is_used(self):
+        icon = base.asset("github-mark.png")
+        self.assertIsNotNone(icon)
+        self.assertEqual(icon.size, (256, 256))
+        self.assertGreater(icon.getchannel("A").getextrema()[1], 200)   # has an opaque shape
+        img, s = base.render_panel(dev_panels.GrassPanel(), 640, 568, FAKE["grass"])
+        # the round button spans logical x 270..300 at the bar centre: white ring on the left edge,
+        # the cat itself is a see-through cut-out in the middle (dark bar shows through)
+        cy = round((284 - 8 - 23) * s)
+        ring = img.getpixel((round(273 * s), cy))[:3]
+        middle = img.getpixel((round(285 * s), cy))[:3]
+        self.assertGreater(min(ring), 200)
+        self.assertLess(max(middle), 80)
+
     def test_error_card(self):
         img = base.error_card(W, H, "x", "boom")
         self.assertEqual(img.size, (W, H))
