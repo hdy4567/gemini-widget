@@ -23,7 +23,6 @@ FAKE = {
         {"port": 8080, "name": "java.exe", "pid": 2, "local": False, "kind": "dev", "since": time.time() - 4000},
     ]},
     "pomodoro": {"mode": "focus", "remaining": 1500, "length": 1500, "running": False, "rounds": 2, "commits": 7},
-    "tips": {"idx": 0, "tip": ("git", "git switch -c <브랜치>", "새 브랜치를 만들고 바로 그 브랜치로 이동")},
     "clipboard": {"items": [("def foo():\n    return 1", time.time()), ("https://github.com", time.time()),
                             ("그냥 글", time.time())]},
 }
@@ -31,7 +30,7 @@ FAKE = {
 
 class DevPanelsTest(unittest.TestCase):
     def test_registry_matches_fake_data(self):
-        self.assertEqual(len(dev_panels.PANELS), 7)
+        self.assertEqual(len(dev_panels.PANELS), 6)
         self.assertEqual(set(dev_panels.PANEL_KEYS), set(FAKE))
         self.assertIn(dev_panels.DEFAULT_PANEL, dev_panels.PANEL_KEYS)
 
@@ -49,10 +48,10 @@ class DevPanelsTest(unittest.TestCase):
         old = base.ANGULAR
         try:
             base.ANGULAR = True
-            img, _ = base.render_panel(dev_panels.TipsPanel(), W, H, FAKE["tips"])
+            img, _ = base.render_panel(dev_panels.PomodoroPanel(), W, H, FAKE["pomodoro"])
             self.assertNotEqual(img.getpixel((0, 0))[:3], KEY)     # square corner is painted
             base.ANGULAR = False
-            img, _ = base.render_panel(dev_panels.TipsPanel(), W, H, FAKE["tips"])
+            img, _ = base.render_panel(dev_panels.PomodoroPanel(), W, H, FAKE["pomodoro"])
             self.assertEqual(img.getpixel((0, 0))[:3], KEY)        # rounded corner is see-through
         finally:
             base.ANGULAR = old
@@ -124,16 +123,10 @@ class DevPanelsTest(unittest.TestCase):
         self.assertNotEqual(img.getpixel((W // 2, H // 2))[:3], KEY)
 
     def test_local_collectors(self):
-        for cls in (dev_panels.TipsPanel, dev_panels.SysmonPanel, dev_panels.PortsPanel):
+        for cls in (dev_panels.SysmonPanel, dev_panels.PortsPanel):
             with self.subTest(panel=cls.key):
                 p = cls()
                 p.render(W, H, p.collect())
-
-    def test_tips_click_advances(self):
-        p = dev_panels.TipsPanel()
-        first = p.collect()["idx"]
-        p.on_click(1, 1, None)
-        self.assertEqual(p.collect()["idx"], (first + 1) % len(dev_panels.tips.TIPS))
 
     def test_pomodoro_toggle_and_reset(self):
         p = dev_panels.PomodoroPanel()
