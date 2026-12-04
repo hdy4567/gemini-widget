@@ -7,7 +7,7 @@ import pyperclip
 from . import base
 from .base import AMBER, DIM, LINE, MUTED, PINK, SKY, TEXT
 
-MAX_ITEMS = 10
+MAX_ITEMS = 30
 CODE_HINT = re.compile(r"[{};=()<>\[\]]|^\s*(def|class|import|from|const|let|var|function|git|cd|python)\b", re.M)
 URL_HINT = re.compile(r"^https?://", re.I)
 
@@ -70,9 +70,13 @@ class ClipboardPanel(base.Panel):
             d.text((w / 2, h / 2 - 6), "아직 복사한 게 없어요", font=base.ko(12, True), fill=TEXT, anchor="mm")
             d.text((w / 2, h / 2 + 16), "Ctrl+C 하면 여기 쌓여요", font=base.ko(9), fill=MUTED, anchor="mm")
             return base.finish(img)
-        y = 32
+        y = 34
         row_h = 24
-        for i, (text, ts) in enumerate(items[: (h - y - 8) // row_h]):
+        list_bottom = h - 18
+        start, end = base.list_window(self, "clips", len(items), (list_bottom - y) // row_h, (0, y, w, list_bottom))
+        base.scrollbar(d, w - 8, y, list_bottom - 4, start, end - start, len(items))
+        for i in range(start, end):
+            text, ts = items[i]
             k = kind_of(text)
             tag, col = KIND_STYLE[k]
             top = i == 0
@@ -90,7 +94,8 @@ class ClipboardPanel(base.Panel):
             d.text((w - 20, y + 10), meta, font=base.ko(8), fill=MUTED, anchor="rm")
             self.hits.append(((12, y, w - 12, y + row_h - 3), i))
             y += row_h
-        d.text((w / 2, h - 10), "클릭하면 다시 복사", font=base.ko(8), fill=DIM, anchor="mm")
+        d.text((14, h - 9), "클릭하면 다시 복사", font=base.ko(8), fill=DIM, anchor="lm")
+        base.more_hint(d, w - 14, h - 9, start, end, len(items))
         return base.finish(img)
 
     def on_click(self, x, y, data):

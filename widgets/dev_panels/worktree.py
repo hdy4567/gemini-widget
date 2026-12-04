@@ -71,12 +71,16 @@ class WorktreePanel(base.Panel):
     def render(self, w, h, data):
         img, d = base.card(w, h)
         trees, prs = data["trees"], data["prs"]
-        base.title(d, w, self.label, f"갱신 {base.ago(data['at'])}", accent=GREEN)
+        base.title(d, w, self.label, f"워크트리 {len(trees)}개 · 갱신 {base.ago(data['at'])}", accent=GREEN)
         self.hits = []
-        y = 32
+        y = 34
         row_h = 38
-        max_rows = 4
-        for t in trees[:max_rows]:
+        pr_min = 28 + 18 * 2                      # keep room for at least 2 PR rows
+        tree_bottom = h - pr_min - 10
+        start, end = base.list_window(self, "trees", len(trees), (tree_bottom - y) // row_h,
+                                      (0, y, w, y + max(1, (tree_bottom - y) // row_h) * row_h))
+        base.scrollbar(d, w - 7, y, y + (end - start) * row_h - 4, start, end - start, len(trees))
+        for t in trees[start:end]:
             d.rounded_rectangle((12, y, w - 12, y + row_h - 4), radius=9, fill=(24, 30, 44), outline=LINE)
             name = os.path.basename(t["path"].rstrip("/\\"))
             tag = "실행" if t["main"] else "워크트리"
@@ -98,7 +102,7 @@ class WorktreePanel(base.Panel):
                 badges.append((f"↑{t['ahead']}", GREEN))
             if not badges and t.get("dirty") == 0:
                 badges.append(("최신", GREEN))
-            bx = w - 20
+            bx = w - 22
             for text, col in reversed(badges):
                 f = base.ko(9, True)
                 bw = d.textlength(text, font=f) + 12
@@ -107,8 +111,6 @@ class WorktreePanel(base.Panel):
                 bx -= bw + 4
             self.hits.append(((12, y, w - 12, y + row_h - 4), ("open", t["path"])))
             y += row_h
-        if len(trees) > max_rows:
-            d.text((w - 14, y - 2), f"+{len(trees) - max_rows}개 더", font=base.ko(8), fill=DIM, anchor="rm")
 
         # PRs
         y += 4
@@ -121,9 +123,13 @@ class WorktreePanel(base.Panel):
         else:
             d.text((70, y + 12), f"{len(prs)}개", font=base.ko(9), fill=MUTED, anchor="lm")
             py = y + 28
-            for pr in prs[: max(1, (h - 14 - py) // 18)]:
+            cap = max(1, (h - 8 - py + 9) // 18)
+            ps, pe = base.list_window(self, "prs", len(prs), cap, (0, py - 9, w, h))
+            base.scrollbar(d, w - 7, py - 8, py - 9 + (pe - ps) * 18, ps, pe - ps, len(prs))
+            base.more_hint(d, w - 14, y + 12, ps, pe, len(prs))
+            for pr in prs[ps:pe]:
                 d.text((14, py), f"#{pr['number']}", font=base.num(10, "Bold"), fill=PINK, anchor="lm")
-                d.text((50, py), base.fit(d, pr["title"], base.ko(9), w - 66), font=base.ko(9), fill=TEXT, anchor="lm")
+                d.text((50, py), base.fit(d, pr["title"], base.ko(9), w - 70), font=base.ko(9), fill=TEXT, anchor="lm")
                 self.hits.append(((12, py - 9, w - 12, py + 9), ("url", pr["url"])))
                 py += 18
         return base.finish(img)

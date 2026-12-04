@@ -73,6 +73,37 @@ class DevPanelsTest(unittest.TestCase):
         dev_panels.WorktreePanel().render(W, H, wt)
         dev_panels.WorktreePanel().render(W, H, dict(FAKE["worktree"], prs=[]))
 
+    def test_long_lists_scroll(self):
+        now = time.time()
+        rows = [{"port": 3000 + i, "name": f"p{i}.exe", "pid": i, "local": True, "kind": "dev", "since": now}
+                for i in range(40)]
+        p = dev_panels.PortsPanel()
+        p.render(W, H, {"rows": rows, "at": now})
+        first = [hp for _, hp in p.hits]
+        self.assertEqual(first[0], 3000)
+        self.assertLess(len(first), 40)                       # only a window is drawn
+        box = p.scroll_boxes["ports"]
+        self.assertTrue(p.on_scroll(W / 2, box[1] + 5, 3))   # wheel down 3 rows
+        p.render(W, H, {"rows": rows, "at": now})
+        self.assertEqual(p.hits[0][1], 3003)
+        p.on_scroll(W / 2, box[1] + 5, 999)                  # clamps at the end
+        p.render(W, H, {"rows": rows, "at": now})
+        self.assertEqual(p.hits[-1][1], 3039)
+        self.assertFalse(p.on_scroll(W / 2, 10, 1))           # header area does not scroll
+
+        wt = dict(FAKE["worktree"], trees=FAKE["worktree"]["trees"] * 5, prs=FAKE["worktree"]["prs"] * 12)
+        p = dev_panels.WorktreePanel()
+        p.render(W, H, wt)
+        self.assertIn("trees", p.scroll_boxes)
+        self.assertIn("prs", p.scroll_boxes)
+
+        clips = dev_panels.ClipboardPanel()
+        clips.items = [(f"item {i}", now) for i in range(30)]
+        clips.render(W, H, {"items": clips.items})
+        clips.on_scroll(W / 2, clips.scroll_boxes["clips"][1] + 5, 5)
+        clips.render(W, H, {"items": clips.items})
+        self.assertEqual(clips.hits[0][1], 5)                  # hit payload = absolute index
+
     def test_error_card(self):
         img = base.error_card(W, H, "x", "boom")
         self.assertEqual(img.size, (W, H))

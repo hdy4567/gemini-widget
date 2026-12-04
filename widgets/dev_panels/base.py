@@ -39,6 +39,17 @@ class Panel:
 
     def __init__(self):
         self.hits: List[Tuple[Tuple[int, int, int, int], Any]] = []   # (box, payload) from last render
+        self.scrolls = {}        # list name -> first visible row
+        self.scroll_boxes = {}   # list name -> box (logical) that receives the mouse wheel
+
+    def on_scroll(self, x: int, y: int, steps: int) -> bool:
+        """Mouse wheel over a scrollable list. Returns True if something moved (shell re-renders)."""
+        for name, (x0, y0, x1, y1) in self.scroll_boxes.items():
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                before = self.scrolls.get(name, 0)
+                self.scrolls[name] = max(0, before + steps)   # clamped on the next render
+                return True
+        return False
 
     def collect(self) -> Any:
         return None
@@ -207,6 +218,19 @@ def finish(img, radius=18):
     return out
 
 
+def paste(img, src, box):
+    """Pastes a picture (e.g. an avatar) into logical `box` of a card image, square or round per style."""
+    x0, y0, x1, y1 = box
+    s = SCALE
+    size = (max(1, round((x1 - x0) * s)), max(1, round((y1 - y0) * s)))
+    pic = src.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    mask = Image.new("L", size, 255)
+    if not ANGULAR:
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, size[0] - 1, size[1] - 1), fill=255)
+    img.paste(pic, (round(x0 * s), round(y0 * s)), mask)
+
+
 def dot(d, cx, cy, r, fill):
     """Status dot — a square in the angular look."""
     if ANGULAR:
@@ -233,6 +257,34 @@ def error_card(w, h, label, message):
     d.text((w / 2, h / 2 - 8), "데이터를 못 가져왔어요", font=ko(12, True), fill=TEXT, anchor="mm")
     d.text((w / 2, h / 2 + 14), fit(d, message, ko(9), w - 40), font=ko(9), fill=MUTED, anchor="mm")
     return finish(img)
+
+
+def list_window(panel, name, total, capacity, box):
+    """Visible slice [start, end) of a scrollable list; registers `box` for the mouse wheel."""
+    capacity = max(1, int(capacity))
+    start = max(0, min(panel.scrolls.get(name, 0), max(0, total - capacity)))
+    panel.scrolls[name] = start
+    if total > capacity:
+        panel.scroll_boxes[name] = box
+    else:
+        panel.scroll_boxes.pop(name, None)
+    return start, min(total, start + capacity)
+
+
+def scrollbar(d, x, y0, y1, start, capacity, total, color=MUTED):
+    """Thin square scrollbar; drawn only when the list overflows."""
+    if total <= capacity:
+        return
+    d.rectangle((x, y0, x + 2, y1), fill=LINE)
+    thumb = max(10, (y1 - y0) * capacity / total)
+    ty = y0 + (y1 - y0 - thumb) * start / max(1, total - capacity)
+    d.rectangle((x, ty, x + 2, ty + thumb), fill=color)
+
+
+def more_hint(d, x, y, start, end, total, anchor="rm"):
+    """'↕ 3–9 / 16' style hint for an overflowing list."""
+    if total > end - start:
+        d.text((x, y), f"↕ {start + 1}–{end} / {total}", font=ko(8), fill=DIM, anchor=anchor)
 
 
 def spark(d, box, values, color, vmax=None, fill_alpha=60):

@@ -74,9 +74,14 @@ class PortsPanel(base.Panel):
         y = 86
         d.text((14, y), "PORT", font=base.num(9), fill=DIM, anchor="lm")
         d.text((70, y), "프로세스", font=base.ko(8), fill=DIM, anchor="lm")
-        d.text((w - 14, y), "열린 지", font=base.ko(8), fill=DIM, anchor="rm")
+        d.text((w - 14, y), "처음 본 지", font=base.ko(8), fill=DIM, anchor="rm")
         y += 14
-        for row in rows[: (h - y - 10) // 22]:
+        list_top, list_bottom = y, h - 18
+        start, end = base.list_window(self, "ports", len(rows), (list_bottom - list_top) // 22,
+                                      (0, list_top, w, list_bottom))
+        base.scrollbar(d, w - 8, list_top, list_bottom - 4, start, end - start, len(rows))
+        base.more_hint(d, w - 14, h - 9, start, end, len(rows))
+        for row in rows[start:end]:
             col = GREEN if row["kind"] == "dev" else SKY
             d.rounded_rectangle((12, y, w - 12, y + 19), radius=6, fill=(24, 30, 44), outline=LINE)
             d.text((20, y + 10), str(row["port"]), font=base.num(11, "Bold"), fill=col, anchor="lm")

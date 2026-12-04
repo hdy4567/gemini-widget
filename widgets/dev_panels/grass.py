@@ -1,16 +1,24 @@
-"""🌱 GitHub 잔디 — last-year contribution calendar via `gh api graphql`; click to open the profile."""
+"""🌱 GitHub 잔디 — last-year contribution calendar + profile bar, via `gh api graphql` (free, uses gh login).
+Click the "GitHub ↗" button (or anywhere on the profile bar) to open the profile."""
 import datetime
+import io
 import json
 import webbrowser
+
+import requests
+from PIL import Image
 
 from . import base
 from .base import DIM, GREEN, LINE, MUTED, TEXT
 
 QUERY = """
-query { viewer { login contributionsCollection { contributionCalendar {
-  totalContributions weeks { contributionDays { date contributionCount } } } } } }
+query { viewer { login name avatarUrl(size: 96)
+  followers { totalCount } repositories(ownerAffiliations: OWNER) { totalCount }
+  contributionsCollection { contributionCalendar {
+    totalContributions weeks { contributionDays { date contributionCount } } } } } }
 """
 LEVELS = [(30, 36, 48), (14, 68, 41), (0, 109, 50), (38, 166, 65), (57, 211, 83)]
+GH_BTN_BG, GH_BTN_LINE, GH_BTN_FG = (33, 38, 45), (61, 68, 77), (240, 246, 252)
 
 
 def streaks(days):
@@ -37,62 +45,110 @@ class GrassPanel(base.Panel):
 
     def __init__(self):
         super().__init__()
-        self.login = None
+        self._avatar = None
+        self._avatar_url = None
+
+    def _load_avatar(self, url):
+        if not url or url == self._avatar_url:
+            return
+        try:
+            r = requests.get(url, timeout=8)
+            r.raise_for_status()
+            self._avatar = Image.open(io.BytesIO(r.content)).convert("RGB")
+            self._avatar_url = url
+        except Exception:
+            self._avatar = None
 
     def collect(self):
         raw = base.run(["gh", "api", "graphql", "-f", f"query={QUERY}"], timeout=30)
         v = json.loads(raw)["data"]["viewer"]
-        self.login = v["login"]
         cal = v["contributionsCollection"]["contributionCalendar"]
         days = [(dd["date"], dd["contributionCount"]) for wk in cal["weeks"] for dd in wk["contributionDays"]]
-        return {"login": v["login"], "total": cal["totalContributions"], "days": days}
+        self._load_avatar(v.get("avatarUrl"))
+        return {"login": v["login"], "name": v.get("name"), "total": cal["totalContributions"], "days": days,
+                "repos": v.get("repositories", {}).get("totalCount"),
+                "followers": v.get("followers", {}).get("totalCount"),
+                "avatar": self._avatar, "at": datetime.datetime.now()}
 
     def render(self, w, h, data):
         img, d = base.card(w, h)
         days = data["days"]
-        base.title(d, w, self.label, "@" + data["login"], accent=GREEN)
+        at = data.get("at")
+        base.title(d, w, self.label, f"갱신 {at:%H:%M}" if at else "", accent=GREEN)
         cur, longest = streaks(days)
         today = days[-1][1] if days else 0
 
+        # stats
         stats = [("올해", str(data["total"])), ("연속", f"{cur}일"), ("최장", f"{longest}일"), ("오늘", str(today))]
         cw = (w - 28 - 18) / 4
         for i, (lbl, val) in enumerate(stats):
             x0 = 14 + i * (cw + 6)
-            d.rounded_rectangle((x0, 32, x0 + cw, 78), radius=9, fill=(24, 30, 44), outline=LINE)
-            d.text((x0 + cw / 2, 47), lbl, font=base.ko(9), fill=MUTED, anchor="mm")
-            f = base.ko(14, True) if val.endswith("일") else base.num(15, "Bold")
+            d.rounded_rectangle((x0, 36, x0 + cw, 76), radius=9, fill=(24, 30, 44), outline=LINE)
+            d.text((x0 + cw / 2, 49), lbl, font=base.ko(9), fill=MUTED, anchor="mm")
+            f = base.ko(13, True) if val.endswith("일") else base.num(15, "Bold")
             d.text((x0 + cw / 2, 65), val, font=f, fill=GREEN if i == 1 else TEXT, anchor="mm")
 
-        # calendar: columns = weeks (oldest -> newest), rows = Sun..Sat
-        cell, gap = 4, 1
-        weeks = []
-        for i in range(0, len(days), 7):
-            weeks.append(days[i:i + 7])
-        max_cols = (w - 28) // (cell + gap)
-        weeks = weeks[-max_cols:]
-        peak = max([n for wk in weeks for _, n in wk] + [1])
-        gx = (w - len(weeks) * (cell + gap)) / 2
-        gy = 98
+        # calendar fills the width and the space between stats and the profile bar
+        bar_h = 46
+        cal_top, cal_bottom = 96, h - bar_h - 22
+        weeks = [days[i:i + 7] for i in range(0, len(days), 7)]
+        gap = 1
+        n = max(1, min(len(weeks), int((w - 28 + gap) // (3 + gap))))
+        weeks = weeks[-n:]
+        cell_w = (w - 28 - (n - 1) * gap) / n
+        cell_h = max(3, (cal_bottom - cal_top - 6 * gap) / 7)
+        peak = max([c for wk in weeks for _, c in wk] + [1])
         for c, wk in enumerate(weeks):
-            for r, (date, n) in enumerate(wk):
-                lvl = 0 if n == 0 else min(4, 1 + int(3 * n / peak))
-                x = gx + c * (cell + gap)
-                y = gy + r * (cell + gap) * 2
-                d.rectangle((x, y, x + cell, y + cell * 2 + gap), fill=LEVELS[lvl])
+            x = 14 + c * (cell_w + gap)
+            for r, (date, cnt) in enumerate(wk):
+                lvl = 0 if cnt == 0 else min(4, 1 + int(3 * cnt / peak))
+                y = cal_top + r * (cell_h + gap)
+                d.rectangle((x, y, x + cell_w - 0.01, y + cell_h - 0.01), fill=LEVELS[lvl])
             if wk and wk[0][0][8:10] <= "07":           # first week of a month -> month label
-                month = int(wk[0][0][5:7])
-                d.text((gx + c * (cell + gap), gy - 8), f"{month}", font=base.num(8), fill=DIM, anchor="lm")
-        legend_y = gy + 7 * (cell + gap) * 2 + 14
-        d.text((w - 14 - 5 * 11 - 6, legend_y), "적음", font=base.ko(8), fill=DIM, anchor="rm")
+                d.text((x, cal_top - 7), str(int(wk[0][0][5:7])), font=base.num(8), fill=DIM, anchor="lm")
+        legend_y = cal_bottom + 10
+        d.text((14, legend_y), "1년 기여", font=base.ko(8), fill=DIM, anchor="lm")
         for i, col in enumerate(LEVELS):
-            x = w - 14 - (5 - i) * 11
+            x = w - 14 - (5 - i) * 10
             d.rectangle((x, legend_y - 4, x + 8, legend_y + 4), fill=col)
-        d.text((14, legend_y), f"갱신 {datetime.datetime.now():%H:%M}", font=base.ko(8), fill=DIM, anchor="lm")
-        d.text((w / 2, h - 18), "클릭하면 GitHub 프로필 열기", font=base.ko(9), fill=DIM, anchor="mm")
-        self.hits = [((0, 0, w, h), "open")]
+        d.text((w - 14 - 5 * 10 - 4, legend_y), "적음", font=base.ko(8), fill=DIM, anchor="rm")
+
+        # profile bar: avatar · name/@login · repos/followers · [GitHub ↗]
+        by0, by1 = h - bar_h - 6, h - 8
+        d.rectangle((12, by0, w - 12, by1), fill=(22, 27, 34), outline=LINE)
+        av = 30
+        ax0, ay0 = 20, (by0 + by1) / 2 - av / 2
+        if data.get("avatar") is not None:
+            base.paste(img, data["avatar"], (ax0, ay0, ax0 + av, ay0 + av))
+        else:
+            d.rectangle((ax0, ay0, ax0 + av, ay0 + av), fill=LINE)
+            d.text((ax0 + av / 2, ay0 + av / 2), data["login"][:1].upper(), font=base.num(14, "Bold"),
+                   fill=TEXT, anchor="mm")
+        btn_w = 74
+        bx1, bx0 = w - 20, w - 20 - btn_w
+        tx = ax0 + av + 9
+        name = data.get("name") or data["login"]
+        d.text((tx, by0 + 15), base.fit(d, name, base.ko(11, True), bx0 - tx - 8), font=base.ko(11, True),
+               fill=TEXT, anchor="lm")
+        meta = f"@{data['login']}"
+        if data.get("repos") is not None:
+            meta += f" · 저장소 {data['repos']}"
+        if data.get("followers"):
+            meta += f" · 팔로워 {data['followers']}"
+        d.text((tx, by0 + 30), base.fit(d, meta, base.ko(8), bx0 - tx - 8), font=base.ko(8), fill=MUTED,
+               anchor="lm")
+        # GitHub-style secondary button (dark fill, hairline border)
+        bcy = (by0 + by1) / 2
+        d.rounded_rectangle((bx0, bcy - 12, bx1, bcy + 12), radius=6, fill=GH_BTN_BG, outline=GH_BTN_LINE)
+        f_btn, f_arrow = base.num(11, "SemiBold"), base.sym(10)
+        tw = d.textlength("GitHub", font=f_btn) + 4 + d.textlength("↗", font=f_arrow)
+        tx0 = bx0 + (btn_w - tw) / 2
+        d.text((tx0, bcy), "GitHub", font=f_btn, fill=GH_BTN_FG, anchor="lm")
+        d.text((tx0 + tw, bcy), "↗", font=f_arrow, fill=GH_BTN_FG, anchor="rm")
+        self.hits = [((12, by0, w - 12, by1), "open")]
         return base.finish(img)
 
     def on_click(self, x, y, data):
-        if data and data.get("login"):
+        if self.hit(x, y) == "open" and data and data.get("login"):
             webbrowser.open(f"https://github.com/{data['login']}")
         return False

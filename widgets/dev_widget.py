@@ -168,8 +168,19 @@ class DevWidget:
         self.img_label.bind("<B1-Motion>", self._do_drag)
         self.img_label.bind("<ButtonRelease-1>", self._on_release)
         self.img_label.bind("<Button-3>", self._show_menu)
+        self.img_label.bind("<MouseWheel>", self._on_wheel)
         self.root.bind("<Enter>", self._on_enter)
         self.root.bind("<Leave>", self._on_leave)
+
+    def _on_wheel(self, event):
+        """Mouse wheel scrolls whichever list is under the pointer (ports, worktrees, PRs, clipboard)."""
+        steps = -1 if event.delta > 0 else 1
+        s = self._scale or 1.0
+        try:
+            if self.panels[self.panel_key].on_scroll(event.x / s, event.y / s, steps):
+                self._queue_render()
+        except Exception as e:
+            logger.warn(f"Dev panel scroll failed ({self.panel_key}): {e}")
 
     def _show_menu(self, event):
         try:
