@@ -1,10 +1,8 @@
-import os
-import tempfile
 import time
 import unittest
 
 import dev_panels
-from dev_panels import base, ai_meter, grass, worktree
+from dev_panels import base, grass, worktree
 
 W, H = 320, 284
 KEY = base.KEY[:3]
@@ -25,7 +23,6 @@ FAKE = {
         {"port": 8080, "name": "java.exe", "pid": 2, "local": False, "kind": "dev", "since": time.time() - 4000},
     ]},
     "pomodoro": {"mode": "focus", "remaining": 1500, "length": 1500, "running": False, "rounds": 2, "commits": 7},
-    "ai_meter": ai_meter.SAMPLE,
     "tips": {"idx": 0, "tip": ("git", "git switch -c <브랜치>", "새 브랜치를 만들고 바로 그 브랜치로 이동")},
     "clipboard": {"items": [("def foo():\n    return 1", time.time()), ("https://github.com", time.time()),
                             ("그냥 글", time.time())]},
@@ -34,7 +31,7 @@ FAKE = {
 
 class DevPanelsTest(unittest.TestCase):
     def test_registry_matches_fake_data(self):
-        self.assertEqual(len(dev_panels.PANELS), 8)
+        self.assertEqual(len(dev_panels.PANELS), 7)
         self.assertEqual(set(dev_panels.PANEL_KEYS), set(FAKE))
         self.assertIn(dev_panels.DEFAULT_PANEL, dev_panels.PANEL_KEYS)
 
@@ -100,13 +97,6 @@ class DevPanelsTest(unittest.TestCase):
         d.rectangle((0, 0, 40, 40), fill=(255, 0, 0, 40))
         r, g, b = img.getpixel((20, 20))[:3]
         self.assertLess(r, 120)          # blended, not solid red
-
-    def test_ai_usage_file_is_created_with_sample(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "ai_usage.json")
-            data = ai_meter.load_usage(path)
-            self.assertTrue(os.path.exists(path))
-            self.assertTrue(data["sample"])
 
 
 if __name__ == "__main__":
