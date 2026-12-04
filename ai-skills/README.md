@@ -7,6 +7,7 @@
 - `pr-deep-review` — 호출부·UI 바인딩·예외 시나리오까지 추적하는 심층 PR 리뷰
 - `train-grill-me` — 1:1 라인별 기술 주석화 및 인터랙티브 코딩 훈련
 - `notebooklm-organize` — NotebookLM 노트북 라벨·목차 정리
+- `storyboard-to-screen-review` — 스토리보드 → 화면설계서(SCREEN-SPEC) → 프로토타입 → QA 리뷰, 피그마처럼 화면 요소를 클릭해 AI용 리뷰 핀 남기기(웹·WPF·WinForms·MFC·Tkinter·외부 UIA 피커, 배포 시 제거·검증)
 
 ## 새 PC에서 등록 방법
 저장소를 클론한 뒤 아래 PowerShell 스크립트를 한 번 실행하면 Antigravity(`~/.gemini/config/skills`), Orca/Codex(`~/.agents/skills`), Claude Code(`~/.claude/skills`)에 Junction(폴더 바로가기)으로 일괄 연결됩니다.
