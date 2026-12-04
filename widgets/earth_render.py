@@ -326,7 +326,7 @@ def _mini_map(base: Image.Image, world: Optional[Image.Image], box, home, dest, 
 
 def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home_code: str = "SEL",
                 world: Optional[Image.Image] = None, now: Optional[datetime] = None,
-                flight_hover: bool = False) -> Image.Image:
+                flight_hover: bool = False, stub_style: str = "default") -> Image.Image:
     k = _k(w, h)
     pad = _px(14, k, 10)
     stub_h = _px(44, k, 34)
@@ -392,9 +392,6 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     f_name = font("malgunbd.ttf", _px(16, k, 12))
     f_sub = font("malgun.ttf", _px(10, k, 8))
     f_coord = font("consola.ttf", _px(10, k, 8))
-    f_route = font("malgunbd.ttf", _px(10, k, 8))
-    f_plane = font("seguisym.ttf", _px(11, k, 9))
-    f_badge = font("malgunbd.ttf", _px(9, k, 8))
 
     y_sub = photo_h - _px(8, k, 6)
     y_name = y_sub - _px(16, k, 12)
@@ -407,54 +404,15 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
         x += d.textlength(country, font=f_sub)
     d.text((x, y_sub), format_coords(item.lat, item.lon), font=f_coord, fill=(170, 184, 204), anchor="ls")
 
-    # --- boarding-pass perforation & stub
+    # --- boarding-pass stub + flight button (style picked from the 🎨 menu, see earth_stubs.py)
+    import earth_stubs
     notch_r = _px(5, k, 4)
-    dash = _px(5, k, 3)
-    for dx in range(notch_r + 4, w - notch_r - 4, dash * 2):
-        d.line((dx, photo_h, min(dx + dash, w - notch_r - 4), photo_h), fill=(166, 162, 152, 255), width=1)
-
-    # Boarding-pass layout:  SEL ·····✈····· GR  ┊ [✈ tear-off tab = flight button]
-    stub_cy = photo_h + stub_h // 2
-    ink, muted, sky = (28, 35, 48), (110, 106, 98), (3, 105, 161)
-    f_code = font("bahnschrift.ttf", _px(20, k, 15))
-    f_tiny = font("malgun.ttf", _px(8, k, 7))
-    f_meta = font("malgunbd.ttf", _px(8, k, 7))
-    f_tab = font("seguisym.ttf", _px(12, k, 10))
-    code_cy = stub_cy - _px(2, k, 1)
-    sub_cy = stub_cy + _px(13, k, 10)
-
-    # tear-off tab on the right end: the flight (Skyscanner) button
-    tab_w = _px(44, k, 36)
-    tx0 = w - tab_w
-    d.rectangle((tx0, photo_h + 1, w, h), fill=(44, 60, 94, 255) if flight_hover else (28, 41, 68, 255))
-    for ty in range(photo_h + 3, h - 3, 6):
-        d.line((tx0, ty, tx0, ty + 3), fill=(166, 162, 152, 255), width=1)
-    d.text((tx0 + tab_w / 2 - _px(2, k, 1), stub_cy), "✈", font=f_tab, fill=(125, 211, 252), anchor="mm")
-
-    km = haversine_km(home, (item.lat, item.lon))
-    left_x, right_x = pad, tx0 - _px(12, k, 8)
-    d.text((left_x, code_cy), home_code, font=f_code, fill=ink, anchor="lm")
-    d.text((left_x, sub_cy), "출발", font=f_tiny, fill=muted, anchor="lm")
-    lx0 = left_x + d.textlength(home_code, font=f_code) + _px(10, k, 6)
-    if km < 10:
-        d.text((lx0, code_cy), "현재 위치", font=f_route, fill=sky, anchor="lm")
-    else:
-        dest = (item.country_code or "—").upper()
-        d.text((right_x, code_cy), dest, font=f_code, fill=ink, anchor="rm")
-        country = _fit_text(d, item.country, f_tiny, _px(48, k, 36)) if item.country else ""
-        if country:
-            d.text((right_x, sub_cy), country, font=f_tiny, fill=muted, anchor="rm")
-        lx0 = max(lx0, left_x + d.textlength("출발", font=f_tiny) + _px(10, k, 6))
-        right_w = max(d.textlength(dest, font=f_code), d.textlength(country, font=f_tiny) if country else 0)
-        lx1 = right_x - right_w - _px(10, k, 6)
-        for dx in range(int(lx0), int(lx1), 4):  # dotted route line
-            d.line((dx, code_cy, min(dx + 2, lx1), code_cy), fill=(150, 146, 136, 255), width=1)
-        mid = (lx0 + lx1) / 2
-        pw = d.textlength("✈", font=f_plane) + 8
-        d.rectangle((mid - pw / 2, code_cy - 8, mid + pw / 2, code_cy + 6), fill=(214, 210, 200, 255))
-        d.text((mid, code_cy), "✈", font=f_plane, fill=sky, anchor="mm")
-        d.text((mid, sub_cy), _fit_text(d, format_flight(km), f_meta, max(20, lx1 - lx0)),
-               font=f_meta, fill=sky, anchor="mm")
+    stub = earth_stubs.Stub(
+        img=base, w=w, h=h, k=k, pad=pad, top=photo_h, stub_h=stub_h, notch_r=notch_r,
+        home_code=home_code, dest_code=(item.country_code or "—").upper(), country=item.country,
+        km=haversine_km(home, (item.lat, item.lon)), hover=flight_hover,
+    )
+    extra_mask = earth_stubs.draw(stub_style, stub)
 
     # --- rounded corners + side notches (key-protect artwork first)
     base = _protect(base)
@@ -463,6 +421,8 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
     md.rounded_rectangle((0, 0, w - 1, h - 1), radius=_px(20, k, 12), fill=255)
     md.ellipse((-notch_r, photo_h - notch_r, notch_r, photo_h + notch_r), fill=0)
     md.ellipse((w - 1 - notch_r, photo_h - notch_r, w - 1 + notch_r, photo_h + notch_r), fill=0)
+    if extra_mask:
+        extra_mask(md)
     out = Image.new("RGBA", (w, h), TRANSPARENT_KEY)
     out.paste(base, (0, 0), mask)
     return out

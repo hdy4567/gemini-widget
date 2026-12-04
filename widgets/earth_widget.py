@@ -23,6 +23,7 @@ import desktop_pin
 import logger
 import app_paths
 import earth_render
+import earth_stubs
 from earth_render import EarthItem
 
 WIDGET_WIDTH = 320
@@ -229,6 +230,9 @@ class EarthWidget:
         self.current_photo_ref = None
         self.current_item = None
         self._flight_hovered = False
+        self.stub_style = self.settings.get("stub_style", earth_stubs.DEFAULT_STYLE)
+        if self.stub_style not in earth_stubs.STYLE_KEYS:
+            self.stub_style = earth_stubs.DEFAULT_STYLE
         self.slide_timer = None
         self.clock_timer = None
         self.offset_x = 0
@@ -259,6 +263,7 @@ class EarthWidget:
             "desktop_pinned": True,
             "interval_sec": 30,
             "home": dict(DEFAULT_HOME),
+            "stub_style": earth_stubs.DEFAULT_STYLE,
         }
         if os.path.exists(SETTINGS_FILE):
             try:
@@ -273,6 +278,7 @@ class EarthWidget:
             self.settings["always_on_top"] = self.always_on_top
             self.settings["desktop_pinned"] = self.desktop_pinned
             self.settings["interval_sec"] = self.interval_sec
+            self.settings["stub_style"] = self.stub_style
             if self.root.state() == "normal":
                 self.settings["x"] = self.root.winfo_x()
                 self.settings["y"] = self.root.winfo_y()
@@ -327,6 +333,8 @@ class EarthWidget:
         tk.Button(self.header, text="🌐", command=self.open_in_earth, **btn_cfg).pack(side="right", pady=2)
         tk.Button(self.header, text="✈️", command=self.open_flights, **btn_cfg).pack(side="right", pady=2)
         tk.Button(self.header, text="🔄", command=self.next_location, **btn_cfg).pack(side="right", pady=2)
+        self.btn_design = tk.Button(self.header, text="🎨", command=self.show_design_menu, **btn_cfg)
+        self.btn_design.pack(side="right", pady=2)
         self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
         self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
@@ -405,6 +413,29 @@ class EarthWidget:
             self.save_settings()
         if not getattr(self, "_drag_moved", False) and self._in_flight_stub(event.y):
             self.open_flights()
+
+    def show_design_menu(self):
+        """🎨 — pick the boarding-pass stub design (same pattern as the photo widget's frame menu)."""
+        menu = tk.Menu(self.root, tearoff=0, bg="#121722", fg="#d8dee9",
+                       activebackground="#232b3b", activeforeground="#ffffff")
+        for key, label in earth_stubs.STUB_STYLES:
+            mark = "✓ " if self.stub_style == key else "   "
+            menu.add_command(label=f"{mark}{label}", command=lambda s=key: self.set_stub_style(s))
+            if key == earth_stubs.DEFAULT_STYLE:
+                menu.add_separator()
+        try:
+            x = self.btn_design.winfo_rootx()
+            y = self.btn_design.winfo_rooty() + self.btn_design.winfo_height()
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def set_stub_style(self, style: str):
+        if style not in earth_stubs.STYLE_KEYS:
+            return
+        self.stub_style = style
+        self.save_settings()
+        self._render_current()
 
     def toggle_desktop_pin(self):
         self.desktop_pinned = not self.desktop_pinned
@@ -586,7 +617,8 @@ class EarthWidget:
             try:
                 card = earth_render.render_card(self.current_item, WIDGET_WIDTH, WIDGET_HEIGHT,
                                                 self.home, self.home_code, world=self.world_img,
-                                                flight_hover=self._flight_hovered)
+                                                flight_hover=self._flight_hovered,
+                                                stub_style=self.stub_style)
                 self._set_image(card)
             except Exception as e:
                 logger.warn(f"Earth card render failed: {e}")

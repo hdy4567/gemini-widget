@@ -127,5 +127,23 @@ class TestCard(unittest.TestCase):
         self.assertEqual(out.getpixel((319, photo_h))[:3], KEY)
 
 
+    def test_every_stub_style_renders_and_reacts_to_hover(self):
+        import earth_stubs
+        item = er.EarthItem("파리", 48.8566, 2.3522, 12, image=Image.new("RGB", (320, 284), (40, 60, 90)),
+                            country="보스니아 헤르체고비나", country_code="FR", temp_c=12.4)
+        stub_h = max(34, round(44 * (284 / 232.0)))
+        for style in earth_stubs.STYLE_KEYS:
+            with self.subTest(style=style):
+                out = er.render_card(item, 320, 284, SEOUL, stub_style=style)
+                hover = er.render_card(item, 320, 284, SEOUL, stub_style=style, flight_hover=True)
+                self.assertEqual(out.size, (320, 284))
+                self.assertNotEqual(out.tobytes(), hover.tobytes())
+                self.assertEqual(out.getpixel((0, 284 - stub_h))[:3], KEY)  # side notch survives
+        # near home and unknown style both fall back gracefully
+        home = er.EarthItem("서울", 37.5665, 126.978, 12, image=Image.new("RGB", (320, 284)))
+        for style in earth_stubs.STYLE_KEYS + ["nope"]:
+            self.assertEqual(er.render_card(home, 320, 284, SEOUL, stub_style=style).size, (320, 284))
+
+
 if __name__ == "__main__":
     unittest.main()
