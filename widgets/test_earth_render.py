@@ -114,5 +114,18 @@ class TestCard(unittest.TestCase):
         self.assertEqual(card.size, (320, 240))
 
 
+    def test_boarding_stub_has_side_notches(self):
+        item = er.EarthItem("파리", 48.8566, 2.3522, 12, image=Image.new("RGB", (320, 240), (40, 60, 90)),
+                            country="프랑스", country_code="FR", temp_c=12.4)
+        out = er.render_card(item, 320, 240, SEOUL)
+        out_hover = er.render_card(item, 320, 240, SEOUL, flight_hover=True)
+        self.assertEqual(out.size, (320, 240))
+        self.assertNotEqual(out.tobytes(), out_hover.tobytes())
+        stub_h = max(34, round(44 * (240 / 240.0)))
+        photo_h = 240 - stub_h
+        self.assertEqual(out.getpixel((0, photo_h))[:3], KEY)
+        self.assertEqual(out.getpixel((319, photo_h))[:3], KEY)
+
+
 if __name__ == "__main__":
     unittest.main()

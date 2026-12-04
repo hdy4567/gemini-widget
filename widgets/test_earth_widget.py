@@ -60,6 +60,19 @@ class TestEarthWidget(unittest.TestCase):
         self.assertEqual(self.app.current_photo_ref.height(), earth_widget.WIDGET_HEIGHT)
         self.assertIsNotNone(self.app.clock_timer)  # clock refresh scheduled
 
+    @patch("webbrowser.open_new_tab")
+    def test_open_flights_includes_current_location(self, mock_open):
+        item = EarthItem("산토리니", 36.3932, 25.4615, 13, country="그리스", country_code="GR")
+        self.app.current_item = item
+        self.app.open_flights()
+        mock_open.assert_called_once()
+        url = mock_open.call_args[0][0]
+        self.assertEqual(url, "https://www.skyscanner.co.kr/transport/flights/sel/gr/")
+
+    def test_curated_item_has_country_code(self):
+        item = self.app._curated_item()
+        self.assertTrue(item.country_code, f"Missing country_code for {item.name} ({item.country})")
+
     def test_existing_controls_kept(self):
         for name in ("btn_pin", "btn_desktop_pin"):
             self.assertTrue(hasattr(self.app, name))
