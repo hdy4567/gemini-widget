@@ -1,0 +1,56 @@
+# PC 기반 제어 커리큘럼
+
+하부(Ch 1~7: 하드웨어·커널) → 상부(①~⑧: 응용·인프라) 순서로 실습한다.
+
+- 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**. Python·Spring Boot는 쓰지 않는다(비전·클라우드 CI/CD가 필요해지면 그때 추가).
+- 실습 방법: 각 소단위 폴더의 `TASK.md`를 읽고 `/train-grill-me-v2`를 부른다. 예: `curriculum/ch1-memory/1-1-stack-value-copy 를 D 모드로 훈련`
+- 코드는 각 폴더의 `practice/`에 직접 작성한다. 훈련 기록은 train-grill-me-v2 규칙대로 `.solo-build/`(git 제외)에 남는다.
+- 소단위 하나 = 졸업 단위 하나. F 모드 졸업 질문을 스스로 설명하면 체크한다.
+
+## 표 1. 하부 하드웨어·커널 제어 소단위
+
+| 챕터 | 소단위 | 폴더 | 졸업 |
+|---|---|---|---|
+| Ch 1. 메모리 (RAM) | ① 스택 프레임 & 값 복사 | [`ch1-memory/1-1-stack-value-copy`](ch1-memory/1-1-stack-value-copy/TASK.md) | ☐ |
+| Ch 1. 메모리 (RAM) | ② GC 힙 & 세대별 수거 | [`ch1-memory/1-2-gc-heap-generations`](ch1-memory/1-2-gc-heap-generations/TASK.md) | ☐ |
+| Ch 1. 메모리 (RAM) | ③ 비관리 주소 & 캐시 라인 정렬 | [`ch1-memory/1-3-unmanaged-cacheline`](ch1-memory/1-3-unmanaged-cacheline/TASK.md) | ☐ |
+| Ch 1. 메모리 (RAM) | ④ [추가] 가상 메모리 & 소유권 vs GC 힙 vs 제로카피 뷰 | [`ch1-memory/1-4-virtual-memory-ownership`](ch1-memory/1-4-virtual-memory-ownership/TASK.md) | ☐ |
+| Ch 2. CPU (코어) | ① 비트/레지스터 & SIMD 병렬 연산 | [`ch2-cpu/2-1-bits-simd`](ch2-cpu/2-1-bits-simd/TASK.md) | ☐ |
+| Ch 2. CPU (코어) | ② 멀티코어 스케줄링(코어 격리) & 원자적 경합 | [`ch2-cpu/2-2-scheduling-atomics`](ch2-cpu/2-2-scheduling-atomics/TASK.md) | ☐ |
+| Ch 2. CPU (코어) | ③ 하드웨어 클럭, 정밀 주기 & 상태머신(FSM) | [`ch2-cpu/2-3-clock-period-fsm`](ch2-cpu/2-3-clock-period-fsm/TASK.md) | ☐ |
+| Ch 3. OS (커널 경계) | ① 프로세스 & OS 핸들 수명 관리 | [`ch3-os/3-1-process-handles`](ch3-os/3-1-process-handles/TASK.md) | ☐ |
+| Ch 3. OS (커널 경계) | ② 커널 동기화 객체 & IPC | [`ch3-os/3-2-sync-ipc`](ch3-os/3-2-sync-ipc/TASK.md) | ☐ |
+| Ch 3. OS (커널 경계) | ③ 네이티브 시스템 콜 & COM 경계 | [`ch3-os/3-3-syscall-com`](ch3-os/3-3-syscall-com/TASK.md) | ☐ |
+| Ch 4. 디스크 (스토리지) | ① OS 페이지 캐시 우회 & 블록 I/O | [`ch4-disk/4-1-pagecache-blockio`](ch4-disk/4-1-pagecache-blockio/TASK.md) | ☐ |
+| Ch 4. 디스크 (스토리지) | ② 바이트 직렬화 & 엔디언 | [`ch4-disk/4-2-serialization-endian`](ch4-disk/4-2-serialization-endian/TASK.md) | ☐ |
+| Ch 4. 디스크 (스토리지) | ③ 구조체 메모리 레이아웃 매핑 | [`ch4-disk/4-3-struct-layout`](ch4-disk/4-3-struct-layout/TASK.md) | ☐ |
+| Ch 5. 버스 & 통신 | ① UART 비동기 직렬 프레임 (RS-485) | [`ch5-bus-comm/5-1-uart-rs485`](ch5-bus-comm/5-1-uart-rs485/TASK.md) | ☐ |
+| Ch 5. 버스 & 통신 | ② 생 소켓(NIC) & TCP 스트림 프레이밍 | [`ch5-bus-comm/5-2-socket-tcp-framing`](ch5-bus-comm/5-2-socket-tcp-framing/TASK.md) | ☐ |
+| Ch 5. 버스 & 통신 | ③ 비동기 I/O 취소 & 버퍼 풀링 | [`ch5-bus-comm/5-3-async-cancel-bufferpool`](ch5-bus-comm/5-3-async-cancel-bufferpool/TASK.md) | ☐ |
+| Ch 5. 버스 & 통신 | ④ [추가] 비동기 I/O 멀티플렉싱 & async 상태머신 | [`ch5-bus-comm/5-4-io-multiplexing-async`](ch5-bus-comm/5-4-io-multiplexing-async/TASK.md) | ☐ |
+| Ch 6. GPU (병렬 가속기) [외부] | ① Host↔Device(VRAM) 메모리 복사 & 피닝 | [`ch6-gpu/6-1-host-device-copy`](ch6-gpu/6-1-host-device-copy/TASK.md) | ☐ |
+| Ch 6. GPU (병렬 가속기) [외부] | ② 커맨드 큐 & 컴퓨트 셰이더 디스패치 | [`ch6-gpu/6-2-command-queue-compute`](ch6-gpu/6-2-command-queue-compute/TASK.md) | ☐ |
+| Ch 6. GPU (병렬 가속기) [외부] | ③ CPU-GPU 비동기 펜스 동기화 | [`ch6-gpu/6-3-cpu-gpu-fence`](ch6-gpu/6-3-cpu-gpu-fence/TASK.md) | ☐ |
+| Ch 6. GPU (병렬 가속기) [외부] | ④ [추가] 이벤트 루프 → 레이아웃 → 렌더 트리 → GPU 컴포지터 | [`ch6-gpu/6-4-event-loop-render-pipeline`](ch6-gpu/6-4-event-loop-render-pipeline/TASK.md) | ☐ |
+| Ch 7. 외부 MCU (STM32) [외부] | ① 물리 메모리 & MMIO 레지스터 직접 제어 | [`ch7-mcu-stm32/7-1-mmio-registers`](ch7-mcu-stm32/7-1-mmio-registers/TASK.md) | ☐ |
+| Ch 7. 외부 MCU (STM32) [외부] | ② NVIC 선점, 하드웨어 타이머 & 제어 시퀀스 | [`ch7-mcu-stm32/7-2-nvic-timer-sequence`](ch7-mcu-stm32/7-2-nvic-timer-sequence/TASK.md) | ☐ |
+| Ch 7. 외부 MCU (STM32) [외부] | ③ DMA 컨트롤러 & 캐시 일관성 | [`ch7-mcu-stm32/7-3-dma-cache-coherency`](ch7-mcu-stm32/7-3-dma-cache-coherency/TASK.md) | ☐ |
+| Ch 7. 외부 MCU (STM32) [외부] | ④ 산업용 버스 페리퍼럴 (UART/CAN/SPI/I2C) | [`ch7-mcu-stm32/7-4-industrial-bus-peripherals`](ch7-mcu-stm32/7-4-industrial-bus-peripherals/TASK.md) | ☐ |
+| Ch 7. 외부 MCU (STM32) [외부] | ⑤ RTOS 커널 프리미티브 (FreeRTOS) | [`ch7-mcu-stm32/7-5-rtos-freertos`](ch7-mcu-stm32/7-5-rtos-freertos/TASK.md) | ☐ |
+
+## 표 2. 상부 응용·인프라 계층
+
+| 계층 | 기반 챕터 | 대표 완제품 | 폴더 | 졸업 |
+|---|---|---|---|---|
+| ① 데이터·저장 엔진 | Ch 1, 4 | 로컬 DB(SQLite), RDBMS(PostgreSQL, MSSQL), 인메모리 캐시(Redis), 시계열·컬럼형 DB(Timescale, ClickHouse), 검색·벡터 DB(Elasticsearch, Qdrant) | [`layers/L1-data-storage`](layers/L1-data-storage/TASK.md) | ☐ |
+| ② 서버·API 프레임워크 | Ch 2, 5 | 웹·API 서버(ASP.NET Core, FastAPI, Nginx), RPC·게이트웨이(gRPC, Envoy, 리버스 프록시, 로드밸런서) | [`layers/L2-server-api`](layers/L2-server-api/TASK.md) | ☐ |
+| ③ 메시징·이벤트 브로커 | Ch 1, 4, 5 | IoT/설비 브로커(Mosquitto MQTT, Sparkplug B), 분산 스트리밍·큐(Kafka, RabbitMQ) | [`layers/L3-messaging-broker`](layers/L3-messaging-broker/TASK.md) | ☐ |
+| ④ 산업용 필드버스·워크플로우 | Ch 2, 5, 7 | 설비 프로토콜 스택(OPC UA, EtherCAT, PROFINET, CC-Link), SoftPLC 런타임, 분산 워크플로우 엔진(Temporal, Airflow) | [`layers/L4-fieldbus-workflow`](layers/L4-fieldbus-workflow/TASK.md) | ☐ |
+| ⑤ AI 추론·그래픽·HMI 엔진 | Ch 2, 6 | AI 런타임(ONNX Runtime, TensorRT, CUDA, DirectML), 2D/UI 렌더러(Skia, Direct2D, WPF/Avalonia 렌더링 엔진) | [`layers/L5-ai-graphics-hmi`](layers/L5-ai-graphics-hmi/TASK.md) | ☐ |
+| ⑥ 보안·직렬화 미들웨어 | Ch 1, 2, 5 | 암호화 터널(TLS/SSL), 인증·인가(OAuth 2.0, JWT), 바이너리·텍스트 직렬화기(Protobuf, FlatBuffers, System.Text.Json) | [`layers/L6-security-serialization`](layers/L6-security-serialization/TASK.md) | ☐ |
+| ⑦ OS 가상화·컨테이너 인프라 | Ch 3 | 컨테이너·오케스트레이션(Docker, Kubernetes, etcd), 커널 격리(Linux namespaces/cgroups, Windows Job Objects, eBPF), 하이퍼바이저(Hyper-V, KVM) | [`layers/L7-virtualization-container`](layers/L7-virtualization-container/TASK.md) | ☐ |
+| ⑧ 런타임·컴파일러·관측성 | 언어↔하드웨어 번역·계측기 | .NET CLR, RyuJIT, NativeAOT, Wasm / OpenTelemetry, Prometheus, Wireshark, PerfView | [`layers/L8-runtime-observability`](layers/L8-runtime-observability/TASK.md) | ☐ |
+
+## 미확인 사항
+- 원본 이미지 2장과의 대조는 아직 직접 하지 않았다.
+- '4대 원리' 중 표에 편입된 것은 3곳(1-4, 5-4, 6-4)뿐이다. 1-4가 원래 2개였다면 1-4·1-5로 나눈다.
