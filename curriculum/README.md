@@ -1,8 +1,9 @@
 # PC 기반 제어 커리큘럼
 
-하부(Ch 1~7: 하드웨어·커널) → 상부(①~⑧: 응용·인프라) 순서로 실습한다.
+3단 구조: **1단 기반**(Ch 1~7: 하드웨어·커널) → **2단 계층**(①~⑧: 응용·인프라) → **3단 응용 트랙**(Ch 8 머신 비전 → Ch 9 로봇 제어).
+앞 단을 전부 끝낼 필요는 없다. 각 소단위의 '다시 쓰는 앞 챕터'만 끝나 있으면 들어간다.
 
-- 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**. Python·Spring Boot는 쓰지 않는다(비전·클라우드 CI/CD가 필요해지면 그때 추가).
+- 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**, Ch 9-⑦(ROS 2·강화학습)만 **C++/Python**. Spring Boot는 쓰지 않는다(클라우드 CI/CD가 필요해지면 그때 추가).
 - 실습 방법: 각 소단위 폴더의 `TASK.md`를 읽고 `/train-grill-me-v2`를 부른다. 예: `curriculum/ch1-memory/1-1-stack-value-copy 를 D 모드로 훈련`
 - 코드는 각 폴더의 `practice/`에 직접 작성한다. 훈련 기록은 train-grill-me-v2 규칙대로 `.solo-build/`(git 제외)에 남는다.
 - 소단위 하나 = 졸업 단위 하나. F 모드 졸업 질문을 스스로 설명하면 체크한다.
@@ -50,6 +51,23 @@
 | ⑥ 보안·직렬화 미들웨어 | Ch 1, 2, 5 | 암호화 터널(TLS/SSL), 인증·인가(OAuth 2.0, JWT), 바이너리·텍스트 직렬화기(Protobuf, FlatBuffers, System.Text.Json) | [`layers/L6-security-serialization`](layers/L6-security-serialization/TASK.md) | ☐ |
 | ⑦ OS 가상화·컨테이너 인프라 | Ch 3 | 컨테이너·오케스트레이션(Docker, Kubernetes, etcd), 커널 격리(Linux namespaces/cgroups, Windows Job Objects, eBPF), 하이퍼바이저(Hyper-V, KVM) | [`layers/L7-virtualization-container`](layers/L7-virtualization-container/TASK.md) | ☐ |
 | ⑧ 런타임·컴파일러·관측성 | 언어↔하드웨어 번역·계측기 | .NET CLR, RyuJIT, NativeAOT, Wasm / OpenTelemetry, Prometheus, Wireshark, PerfView | [`layers/L8-runtime-observability`](layers/L8-runtime-observability/TASK.md) | ☐ |
+
+## 표 3. 응용 트랙 (Ch 8 → Ch 9)
+
+| 챕터 | 소단위 | 다시 쓰는 앞 챕터 | 폴더 | 졸업 |
+|---|---|---|---|---|
+| Ch 8. 머신 비전 [외부] | ① 카메라 인터페이스 & 트리거 | Ch5 (통신) | [`ch8-machine-vision/8-1-camera-interface-trigger`](ch8-machine-vision/8-1-camera-interface-trigger/TASK.md) | ☐ |
+| Ch 8. 머신 비전 [외부] | ② 프레임 버퍼 & 제로카피 | Ch1-4, Ch5-3 | [`ch8-machine-vision/8-2-frame-buffer-zero-copy`](ch8-machine-vision/8-2-frame-buffer-zero-copy/TASK.md) | ☐ |
+| Ch 8. 머신 비전 [외부] | ③ 이미지 처리 기초 | Ch2-1 (SIMD) | [`ch8-machine-vision/8-3-image-processing-basics`](ch8-machine-vision/8-3-image-processing-basics/TASK.md) | ☐ |
+| Ch 8. 머신 비전 [외부] | ④ 하드웨어 트리거 동기화 | Ch2-3, Ch7-2 | [`ch8-machine-vision/8-4-hardware-trigger-sync`](ch8-machine-vision/8-4-hardware-trigger-sync/TASK.md) | ☐ |
+| Ch 8. 머신 비전 [외부] | ⑤ AI 추론 연결 | 상부 ⑤ | [`ch8-machine-vision/8-5-ai-inference-integration`](ch8-machine-vision/8-5-ai-inference-integration/TASK.md) | ☐ |
+| Ch 9. 로봇 제어 | ① 좌표계 & 기구학 | Ch2-1 (SIMD 행렬 연산) | [`ch9-robot-control/9-1-coordinates-kinematics`](ch9-robot-control/9-1-coordinates-kinematics/TASK.md) | ☐ |
+| Ch 9. 로봇 제어 | ② 궤적 생성 | Ch2-3 | [`ch9-robot-control/9-2-trajectory-generation`](ch9-robot-control/9-2-trajectory-generation/TASK.md) | ☐ |
+| Ch 9. 로봇 제어 | ③ 서보 제어 | Ch7-2, 상부 ④ | [`ch9-robot-control/9-3-servo-control`](ch9-robot-control/9-3-servo-control/TASK.md) | ☐ |
+| Ch 9. 로봇 제어 | ④ 로봇 팔 연동 | Ch5-2 | [`ch9-robot-control/9-4-robot-arm-integration`](ch9-robot-control/9-4-robot-arm-integration/TASK.md) | ☐ |
+| Ch 9. 로봇 제어 | ⑤ 비전 + 로봇 | Ch8 | [`ch9-robot-control/9-5-vision-robot`](ch9-robot-control/9-5-vision-robot/TASK.md) | ☐ |
+| Ch 9. 로봇 제어 | ⑥ 안전 | Ch2-3, Ch3-2 | [`ch9-robot-control/9-6-safety`](ch9-robot-control/9-6-safety/TASK.md) | ☐ |
+| Ch 9. 로봇 제어 | ⑦ (선택) 이동 로봇·AMR·휴머노이드 & 강화학습 | 상부 ⑤ | [`ch9-robot-control/9-7-ros2-mobile-rl`](ch9-robot-control/9-7-ros2-mobile-rl/TASK.md) | ☐ |
 
 ## 미확인 사항
 - 원본 이미지 2장과의 대조는 아직 직접 하지 않았다.
