@@ -1,5 +1,5 @@
 /*!
- * VisualReviewOverlay v2.0.0 - Figma-style click-to-review overlay for AI agents (DEV ONLY)
+ * VisualReviewOverlay v3.1.0 - Figma-style click-to-review overlay for AI agents (DEV ONLY)
  * Skill: storyboard-to-screen-review. Copy this file verbatim; do not retype it.
  * Release-scan marker: VISUAL_REVIEW_OVERLAY_SENTINEL
  *
@@ -8,13 +8,18 @@
  * (singleton factory). Auto-init when: <script data-auto-init>, ?review=1,
  * localStorage ENABLE_AI_REVIEW === 'true', or window.VISUAL_REVIEW_AUTO_INIT = {...} set beforehand.
  * Pages served with a non-UTF-8 charset must load it with <script charset="utf-8">.
+ *
+ * v3: label view (Ctrl+Alt+Shift+T or the "라벨" button) draws "SCR01-BTN-SUBMIT · 주문하기" over every
+ * element that owns a spec ID, using the spec map (options.specMap / specMapUrl / <endpoint>/../spec-map).
+ * Pins get specLabel / specBehavior. With an endpoint, pin statuses set by pin-status.py (@R-003 orders)
+ * are picked up from <endpoint>/status. Rules: references/spec-labels-and-mentions.md.
  */
 (function () {
   'use strict';
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (window.VisualReviewOverlay && window.initVisualReview) return; // already loaded (HMR, double include)
 
-  const VERSION = '2.0.0';
+  const VERSION = '3.1.0';
   const SENTINEL = 'VISUAL_REVIEW_OVERLAY_SENTINEL';
   const CURRENT_SCRIPT = document.currentScript;
   const STATUSES = ['open', 'resolved', 'wontfix', 'needs-info'];
@@ -33,7 +38,16 @@
     autoEnable: false,
     textLimit: 80,
     onPin: null,
+    // v3
+    specMap: null,          // { 'SCR01-BTN-SUBMIT': { label, behavior, kind, screen } }
+    specMapUrl: null,       // TSV from build-spec-map.py; default: <endpoint without /pins>/spec-map
+    labelHotkey: { ctrl: true, alt: true, shift: true, meta: false, code: 'KeyT' },
+    showLabels: false,      // start with the label view on
+    statusPollMs: 5000,     // with an endpoint: read <endpoint>/status for statuses set by pin-status.py (0 = off)
   };
+  const LABEL_MAX = 300;
+  const LABEL_TEXT_MAX = 24;
+  const SPEC_ID_RE = /^(?:SCR\d{2,3}|CMN)(?:-[A-Z0-9]+){2,}$/;
 
   // Everything pointer-ish is taken at window capture phase while review mode is ON.
   const POINTER_EVENTS = ['pointerdown', 'pointerup', 'pointermove', 'pointerover', 'pointerout',
@@ -84,10 +98,18 @@
 .modal-box textarea { width: 100%; height: 50vh; font: 12px/1.45 ui-monospace, Consolas, monospace; }
 .modal-box .row { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
 .modal-box button { font: inherit; border: 1px solid #c9cdd2; background: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.labels { position: fixed; top: 0; left: 0; width: 0; height: 0; pointer-events: none; }
+.slabel { position: fixed; pointer-events: none; border: 1px dashed #2563eb; border-radius: 2px; }
+.slabel-tag { position: absolute; left: -1px; bottom: 100%; margin-bottom: 1px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #1d4ed8; color: #fff; font: 600 11px/15px system-ui, "Segoe UI", "Malgun Gothic", sans-serif; padding: 0 4px; border-radius: 2px; }
+.slabel.inside .slabel-tag { bottom: auto; top: 0; margin: 0; }
+.slabel.missing { border-color: #94a3b8; } .slabel.missing .slabel-tag { background: #475569; }
+.labels-more { position: fixed; left: 8px; bottom: 8px; background: #1d4ed8; color: #fff; font: 600 11px/15px system-ui, sans-serif; padding: 2px 6px; border-radius: 4px; }
+.bar .labels-toggle.active { background: #1d4ed8; border-color: #1d4ed8; }
 `;
 
   const HTML = `
 <div class="root">
+  <div class="labels"></div>
   <div class="glass"></div>
   <div class="hl"><span class="hl-label"></span></div>
   <div class="pins"></div>
@@ -107,6 +129,7 @@
   <div class="bar">
     <button data-act="toggle" class="toggle" type="button" title="리뷰 모드 켜기/끄기 (Ctrl+Alt+Shift+R)"></button>
     <span class="count" title="이 화면의 열린 핀 / 전체 열린 핀">0/0</span>
+    <button data-act="labels" class="labels-toggle" type="button" title="설계서 라벨 보기 켜기/끄기 (Ctrl+Alt+Shift+T)">라벨</button>
     <select class="state" title="상태 전환 (?state=)" hidden></select>
     <button data-act="copy" type="button" title="열린 핀 전체를 AI용 Markdown으로 복사">복사</button>
     <button data-act="export" type="button" title="JSON 내보내기">JSON</button>
@@ -139,6 +162,12 @@
       this._endpointTimer = 0;
       this._endpointWarned = false;
       this._destroyed = false;
+      this.labelsOn = false;
+      this._spec = {};
+      this._labelPool = [];
+      this._labelTimer = 0;
+      this._labelLast = 0;
+      this._statusTimer = 0;
       this._onCapture = this._onCapture.bind(this);
       this._onKeyCapture = this._onKeyCapture.bind(this);
       this._onFocusCapture = this._onFocusCapture.bind(this);
@@ -166,6 +195,38 @@
       this._renderCount();
     }
     toggle() { if (this.active) this.disable(); else this.enable(); }
+
+    // ---------- v3: label view + spec map ----------
+    showLabels(on) {
+      this.labelsOn = !!on;
+      if (!this.el) { this.options.showLabels = this.labelsOn; return; }
+      this.el.labelsToggle.classList.toggle('active', this.labelsOn);
+      if (this.labelsOn) { this.reloadSpecMap(); this._renderLabels(); } else this._clearLabels();
+    }
+    toggleLabels() { this.showLabels(!this.labelsOn); }
+    /** Spec entry { label, behavior, kind, screen } for an ID in any native form, or null. */
+    getSpec(id) { return this._spec[normSpecId(id)] || null; }
+    /** Re-reads the spec map (options.specMap, else specMapUrl / <endpoint>/../spec-map). Resolves to the entry count. */
+    reloadSpecMap() {
+      const o = this.options;
+      if (o.specMap && typeof o.specMap === 'object') {
+        const m = {};
+        Object.keys(o.specMap).forEach((k) => { m[normSpecId(k)] = Object.assign({ label: '', behavior: '', kind: '', screen: '' }, o.specMap[k]); });
+        this._spec = m;
+        if (this.labelsOn) this._renderLabels();
+        return Promise.resolve(Object.keys(m).length);
+      }
+      const url = o.specMapUrl || (typeof o.endpoint === 'string' && /\/pins\/?$/.test(o.endpoint) ? o.endpoint.replace(/\/pins\/?$/, '/spec-map') : null);
+      if (!url || typeof fetch !== 'function') return Promise.resolve(Object.keys(this._spec).length);
+      return fetch(url, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((text) => {
+          if (text) this._spec = parseSpecMap(text);
+          if (this.labelsOn) this._renderLabels();
+          return Object.keys(this._spec).length;
+        })
+        .catch(() => Object.keys(this._spec).length);
+    }
     getPins() { return JSON.parse(JSON.stringify(this.pins)); }
     setPinStatus(pinId, status) {
       const pin = this.pins.find((p) => p.pinId === pinId);
@@ -229,6 +290,10 @@
       window.removeEventListener('scroll', this._scheduleRender, { capture: true });
       window.removeEventListener('resize', this._scheduleRender);
       clearInterval(this._interval);
+      clearInterval(this._statusTimer);
+      clearTimeout(this._labelTimer);
+      this._labelPool = [];
+      this.labelsOn = false;
       clearTimeout(this._endpointTimer);
       clearTimeout(this._toastTimer);
       cancelAnimationFrame(this._raf);
@@ -268,6 +333,7 @@
         text: $('.pop textarea'), status: $('.pop-status'), del: $('[data-act="delete"]'),
         bar: $('.bar'), toggle: $('.toggle'), count: $('.count'), state: $('.state'), file: $('.file'),
         toast: $('.toast'), modal: $('.modal'), modalText: $('.modal textarea'),
+        labels: $('.labels'), labelsToggle: $('.labels-toggle'),
       };
       STATUSES.forEach((s) => {
         const o = document.createElement('option');
@@ -287,7 +353,120 @@
       window.addEventListener('resize', this._scheduleRender, { passive: true });
       this._interval = setInterval(this._scheduleRender, 800);
       this._renderCount();
+      this.reloadSpecMap();
+      this._startStatusPoll();
       if (this.options.autoEnable) this.enable();
+      if (this.options.showLabels) this.showLabels(true);
+    }
+
+    // ---------- v3: statuses set on disk by pin-status.py ----------
+    _startStatusPoll() {
+      clearInterval(this._statusTimer);
+      const ep = this.options.endpoint;
+      const ms = this.options.statusPollMs;
+      if (!ep || !ms || typeof fetch !== 'function' || !/\/pins\/?$/.test(ep)) return;
+      const url = ep.replace(/\/?$/, '') + '/status';
+      const poll = () => {
+        if (!this.el) return;
+        fetch(url, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((data) => {
+          if (data && typeof data === 'object') this._applyStatuses(data);
+        }).catch(() => { /* receiver not running: ignore */ });
+      };
+      this._statusTimer = setInterval(poll, ms);
+      poll();
+    }
+    /** Applies { pinId: { status, updatedAt } } when newer than the local copy. Returns how many changed. */
+    _applyStatuses(data) {
+      let changed = 0;
+      this.pins.forEach((p) => {
+        const s = data[p.pinId];
+        if (!s || STATUSES.indexOf(s.status) === -1 || !s.updatedAt) return;
+        const local = p.updatedAt || p.createdAt || '';
+        if (s.updatedAt > local && s.status !== (p.status || 'open')) {
+          p.status = s.status;
+          p.updatedAt = s.updatedAt;
+          changed += 1;
+        }
+      });
+      if (changed) this._persist();
+      return changed;
+    }
+
+    // ---------- v3: label rendering ----------
+    _labelTargets() {
+      const attrs = this.options.specAttributes;
+      const sel = attrs.map((a) => '[' + a + ']').join(',');
+      let list = [];
+      try { list = document.querySelectorAll(sel); } catch (e) { return { items: [], total: 0 }; }
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const out = [];
+      let total = 0;
+      for (let i = 0; i < list.length; i += 1) {
+        const el = list[i];
+        if (this.host && this.host.contains(el)) continue;
+        let id = null;
+        for (let k = 0; k < attrs.length; k += 1) {
+          const v = el.getAttribute(attrs[k]);
+          if (!v) continue;
+          const n = normSpecId(v);
+          if (attrs[k] === 'data-spec-id' || SPEC_ID_RE.test(n)) { id = n; break; }
+        }
+        if (!id) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.right < 0 || r.top > vh || r.left > vw) continue;
+        if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ visibilityProperty: true })) continue;
+        total += 1;
+        if (out.length < LABEL_MAX) out.push({ el, id, r });
+      }
+      return { items: out, total };
+    }
+    _renderLabels() {
+      if (!this.el || !this.labelsOn) return;
+      const now = Date.now();
+      const wait = 500 - (now - this._labelLast);
+      if (wait > 0) {
+        if (!this._labelTimer) this._labelTimer = setTimeout(() => { this._labelTimer = 0; this._renderLabels(); }, wait);
+        return;
+      }
+      this._labelLast = now;
+      const res = this._labelTargets();
+      const items = res.items || [];
+      const box = this.el.labels;
+      while (this._labelPool.length < items.length) {
+        const d = document.createElement('div');
+        d.className = 'slabel';
+        const tag = document.createElement('span');
+        tag.className = 'slabel-tag';
+        d.appendChild(tag);
+        box.appendChild(d);
+        this._labelPool.push(d);
+      }
+      const hasMap = Object.keys(this._spec).length > 0; // no spec map at all: plain ID, no "?"
+      this._labelPool.forEach((d, i) => {
+        const it = items[i];
+        if (!it) { d.hidden = true; return; }
+        const spec = hasMap ? this._spec[it.id] : {};
+        d.hidden = false;
+        d.className = 'slabel' + (spec ? '' : ' missing') + (it.r.top < 17 ? ' inside' : '');
+        d.style.left = it.r.left + 'px';
+        d.style.top = it.r.top + 'px';
+        d.style.width = it.r.width + 'px';
+        d.style.height = it.r.height + 'px';
+        d.firstChild.textContent = labelText(it.id, spec);
+      });
+      let more = box.querySelector('.labels-more');
+      const extra = res.total - items.length;
+      if (extra > 0) {
+        if (!more) { more = document.createElement('div'); more.className = 'labels-more'; box.appendChild(more); }
+        more.textContent = '+' + extra;
+      } else if (more) more.remove();
+    }
+    _clearLabels() {
+      clearTimeout(this._labelTimer);
+      this._labelTimer = 0;
+      this._labelPool = [];
+      if (this.el) this.el.labels.textContent = '';
     }
     _setupStates() {
       if (!this.el) return;
@@ -359,6 +538,12 @@
         this.toggle();
         return;
       }
+      if (e.type === 'keydown' && this._isHotkey(e, this.options.labelHotkey)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) this.toggleLabels();
+        return;
+      }
       const path = e.composedPath ? e.composedPath() : [];
       if (this._inHost(path)) {
         // Typing in our popover must not trigger page shortcuts or modal Escape handlers.
@@ -402,8 +587,8 @@
       // otherwise the default action scrolls the document
     }
 
-    _isHotkey(e) {
-      const h = this.options.hotkey;
+    _isHotkey(e, hotkey) {
+      const h = hotkey === undefined ? this.options.hotkey : hotkey;
       if (!h) return false;
       return e.code === h.code && !!e.ctrlKey === !!h.ctrl && !!e.altKey === !!h.alt &&
         !!e.shiftKey === !!h.shift && !!e.metaKey === !!h.meta;
@@ -413,6 +598,7 @@
       const st = this._pop;
       switch (act) {
         case 'toggle': this.toggle(); break;
+        case 'labels': this.toggleLabels(); break;
         case 'copy': this.copyMarkdown(); break;
         case 'export': this._download(); break;
         case 'import': this.el.file.value = ''; this.el.file.click(); break;
@@ -479,7 +665,10 @@
     _drawHighlight(el) {
       if (!this.el) return;
       const hl = this.el.hl;
-      if (!el || !el.getBoundingClientRect || el === document.documentElement || el === document.body) {
+      // hidden (display:none / visibility:hidden) or detached elements get no border
+      if (!el || !el.getBoundingClientRect || el === document.documentElement || el === document.body ||
+          !el.isConnected || !el.getClientRects().length ||
+          (typeof getComputedStyle === 'function' && getComputedStyle(el).visibility === 'hidden')) {
         hl.style.display = 'none';
         return;
       }
@@ -494,9 +683,11 @@
     }
     _label(el) {
       const spec = this._specOf(el);
-      if (spec.id && spec.owner === el) return spec.id + (spec.index != null ? ' [' + spec.index + ']' : '');
+      const entry = spec.id ? this._spec[normSpecId(spec.id)] : null;
+      const named = spec.id ? spec.id + (entry && entry.label ? ' · ' + clip(entry.label, LABEL_TEXT_MAX) : '') : null;
+      if (spec.id && spec.owner === el) return named + (spec.index != null ? ' [' + spec.index + ']' : '');
       const base = summarize(el) || 'element';
-      return spec.id ? base + ' ⊂ ' + spec.id : base;
+      return spec.id ? base + ' ⊂ ' + named : base;
     }
     _pick(el, x, y) {
       if (el === document.documentElement) el = document.body || el;
@@ -533,8 +724,8 @@
       if (!st || !this.el) return;
       if (st.mode === 'new') {
         const p = this._payload(st.el, st.x, st.y);
-        this.el.popTitle.textContent = '새 핀 · ' + (p.specId || p.tag || 'element');
-        this.el.popSub.textContent = [p.componentHint, p.source, p.selector].filter(Boolean).join(' · ');
+        this.el.popTitle.textContent = '새 핀 · ' + (p.specId || p.tag || 'element') + (p.specLabel ? ' · ' + p.specLabel : '');
+        this.el.popSub.textContent = [p.specBehavior ? '설계: ' + p.specBehavior : null, p.componentHint, p.source, p.selector].filter(Boolean).join(' · ');
       } else {
         const p = st.pin;
         this.el.popTitle.textContent = p.pinId + ' · ' + (p.specId || p.tag || 'element') + ' · ' + (p.status || 'open');
@@ -637,6 +828,11 @@
         uiState: uiState(el, this.getState()),
         units: 'css-px',
       };
+      const entry = spec.id ? this._spec[normSpecId(spec.id)] : null;
+      if (entry) {
+        if (entry.label) p.specLabel = entry.label;
+        if (entry.behavior) p.specBehavior = entry.behavior;
+      }
       // keep the original six fields even when empty; drop other empty values
       Object.keys(p).forEach((k) => {
         if ((p[k] === null || p[k] === undefined) && ['specId', 'componentHint', 'selector', 'boundingBox', 'textSnippet'].indexOf(k) === -1) delete p[k];
@@ -709,8 +905,10 @@
         this._raf = 0;
         if (!this.el) return;
         this._renderPins();
+        if (this.labelsOn) this._renderLabels();
         if (this._pop && this._pop.el && this._pop.el.isConnected) this._drawHighlight(this._pop.el);
         else if (this.active && this._hoverEl && this._hoverEl.isConnected) this._drawHighlight(this._hoverEl);
+        else if (this._hoverEl || !this._pop) { this._hoverEl = null; this._drawHighlight(null); } // hovered element removed/navigated away
       });
     }
     _renderPins() {
@@ -825,6 +1023,25 @@
   }
 
   // ---------- helpers ----------
+  function normSpecId(v) {
+    return String(v == null ? '' : v).trim().toUpperCase().replace(/_/g, '-').replace(/^(IDC|IDD)-/, '');
+  }
+  /** build-spec-map.py TSV -> { ID: { kind, label, behavior, screen } } (first occurrence wins). */
+  function parseSpecMap(text) {
+    const out = {};
+    String(text).split(/\r?\n/).forEach((line) => {
+      if (!line || line.charAt(0) === '#') return;
+      const c = line.split('\t');
+      const id = normSpecId(c[0]);
+      // only real spec IDs: a dev server answering an unknown URL with index.html must not become a "map"
+      if (!SPEC_ID_RE.test(id) || out[id]) return;
+      out[id] = { kind: c[1] || '', label: c[2] || '', behavior: c[3] || '', screen: c[4] || '' };
+    });
+    return out;
+  }
+  function labelText(id, spec) {
+    return spec ? (spec.label ? id + ' · ' + clip(spec.label, LABEL_TEXT_MAX) : id) : id + ' ?';
+  }
   function parentComposed(n) {
     if (!n) return null;
     if (n.parentElement) return n.parentElement;
@@ -1080,7 +1297,10 @@
       if (options) {
         Object.keys(options).forEach((k) => { if (k !== 'storageKey') existing.options[k] = options[k]; });
         existing._setupStates();
+        if ('endpoint' in options || 'statusPollMs' in options) existing._startStatusPoll();
+        if ('specMap' in options || 'specMapUrl' in options || 'endpoint' in options) existing.reloadSpecMap();
         if (options.autoEnable) existing.enable();
+        if (options.showLabels) existing.showLabels(true);
       }
       return existing;
     }

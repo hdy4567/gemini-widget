@@ -1,10 +1,11 @@
 ﻿// DevReviewOverlay.Wpf.cs - Figma-style click-to-review for WPF apps. DEBUG ONLY.
-// Skill: storyboard-to-screen-review v2.0.0. Needs ../dotnet/DevReviewCore.cs. Copy both verbatim.
+// Skill: storyboard-to-screen-review v3.1.0. Needs ../dotnet/DevReviewCore.cs. Copy both verbatim.
 // Install once on the UI thread, e.g. in App.OnStartup:
 //     #if DEBUG
 //     DevTools.Review.WpfReviewOverlay.Install();
 //     #endif
 // Use: Ctrl+Alt+Shift+R toggles review mode -> click an element -> comment (Ctrl+Enter saves) -> Esc leaves.
+// Ctrl+Alt+Shift+T toggles the spec label view (ID · label from .review/spec-map.tsv on every element that owns a spec ID).
 // Pins: clipboard (Markdown) + <project>/.review/pins.md and pins.jsonl.
 // Spec ID slot: AutomationProperties.AutomationId="SCR01-BTN-SUBMIT" (x:Name="SCR01_BTN_SUBMIT" also works).
 // Requires .NET Framework 4.6.2+ or .NET Core 3.1+/.NET 5+ (UseWPF). C# 7.3 compatible.
@@ -62,6 +63,7 @@ namespace DevTools.Review
         {
             if (!_installed) return;
             Disable();
+            HideLabels();
             InputManager.Current.PreProcessInput -= OnPreProcessInput;
             _installed = false;
         }
@@ -74,7 +76,14 @@ namespace DevTools.Review
         public static void Enable()
         {
             _active = true;
+            SpecMap.Refresh();
             Mouse.OverrideCursor = Cursors.Cross;
+            if (_watch == null)
+            {
+                _watch = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
+                _watch.Tick += (s, e) => CheckTarget();
+            }
+            _watch.Start();
             Toast("리뷰 모드 ON — 요소를 클릭하세요 (Esc: 끄기)");
         }
 
@@ -82,8 +91,21 @@ namespace DevTools.Review
         {
             _active = false;
             _hoverTarget = null;
+            if (_watch != null) _watch.Stop();
             Mouse.OverrideCursor = null;
             SetHighlight(null);
+        }
+
+        private static DispatcherTimer _watch;
+
+        // hide the border when the hovered element or its window hides, closes or navigates away
+        private static void CheckTarget()
+        {
+            if (_suspended || _adorner == null) return;
+            UIElement t = _adorner.AdornedElement;
+            if (t != null && t.IsVisible && PresentationSource.FromVisual(t) != null) return;
+            SetHighlight(null);
+            _hoverTarget = null;
         }
 
         // ---------- input interception ----------
@@ -97,10 +119,10 @@ namespace DevTools.Review
                 if (k == null || _suspended) return;
                 Key key = k.Key == Key.System ? k.SystemKey : k.Key;
                 const ModifierKeys all = ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift;
-                if (key == Key.R && (Keyboard.Modifiers & all) == all)
+                if ((key == Key.R || key == Key.T) && (Keyboard.Modifiers & all) == all)
                 {
                     e.Cancel();
-                    Toggle();
+                    if (key == Key.R) Toggle(); else ToggleLabels();
                 }
                 else if (_active && key == Key.Escape)
                 {
@@ -200,7 +222,7 @@ namespace DevTools.Review
         {
             DependencyObject hit = null;
             VisualTreeHelper.HitTest(root,
-                d => d is HighlightAdorner ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue,
+                d => d is HighlightAdorner || d is SpecLabelsAdorner ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue,
                 r => { hit = r.VisualHit; return HitTestResultBehavior.Stop; },
                 new PointHitTestParameters(rootPoint));
             DependencyObject cur = hit;
@@ -317,6 +339,7 @@ namespace DevTools.Review
                 pin["specIdAttr"] = attr;
                 pin["specIdFrom"] = ownerAt == 0 ? "self" : "ancestor";
             }
+            ReviewCore.AddSpecInfo(pin); // specLabel / specBehavior from .review/spec-map.tsv
             int limit = Math.Min(chain.Count, (ownerAt >= 0 ? ownerAt : 0) + 16);
             for (int i = 0; i < limit; i++)
             {
@@ -563,6 +586,172 @@ namespace DevTools.Review
             return list;
         }
 
+        // ---------- spec label view (Ctrl+Alt+Shift+T, references/spec-labels-and-mentions.md section 2) ----------
+        internal const int MaxLabels = 300;
+        private static bool _labels;
+        private static DispatcherTimer _labelTimer;
+        private static readonly List<SpecLabelsAdorner> LabelAdorners = new List<SpecLabelsAdorner>();
+
+        /// <summary>True while the spec label view is on (independent of review mode).</summary>
+        public static bool LabelsVisible { get { return _labels; } }
+
+        public static void ToggleLabels()
+        {
+            if (_labels) HideLabels(); else ShowLabels();
+        }
+
+        public static void ShowLabels()
+        {
+            if (_labels) return;
+            _labels = true;
+            SpecMap.Refresh(); // re-read the spec-map when the file changed
+            _labelTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) }; // max 2 refreshes/s
+            _labelTimer.Tick += OnLabelTimer;
+            _labelTimer.Start();
+            int shown = RefreshLabels();
+            Toast("라벨 보기 ON — " + shown.ToString(CultureInfo.InvariantCulture) + "개 · " +
+                  (SpecMap.Count > 0 ? "spec-map " + SpecMap.Count.ToString(CultureInfo.InvariantCulture) + "개" : "spec-map 없음 (ID만 표시)") +
+                  " (Ctrl+Alt+Shift+T: 끄기)");
+        }
+
+        /// <summary>Removes every label adorner and stops the refresh timer.</summary>
+        public static void HideLabels()
+        {
+            _labels = false;
+            if (_labelTimer != null)
+            {
+                _labelTimer.Stop();
+                _labelTimer.Tick -= OnLabelTimer;
+                _labelTimer = null;
+            }
+            foreach (SpecLabelsAdorner a in LabelAdorners) RemoveAdorner(a);
+            LabelAdorners.Clear();
+        }
+
+        /// <summary>Label texts currently drawn (tests, diagnostics).</summary>
+        internal static List<string> LabelTexts()
+        {
+            var list = new List<string>();
+            foreach (SpecLabelsAdorner a in LabelAdorners) list.AddRange(a.Texts);
+            return list;
+        }
+
+        internal static int LabelAdornerCount { get { return LabelAdorners.Count; } }
+
+        /// <summary>Spec owners not drawn because of the 300 cap (shown as +N).</summary>
+        internal static int LabelOverflow()
+        {
+            int n = 0;
+            foreach (SpecLabelsAdorner a in LabelAdorners) n += a.Overflow;
+            return n;
+        }
+
+        private static void OnLabelTimer(object sender, EventArgs e)
+        {
+            if (!_labels || _suspended) return;
+            RefreshLabels();
+        }
+
+        private static void RemoveAdorner(Adorner a)
+        {
+            var layer = VisualTreeHelper.GetParent(a) as AdornerLayer;
+            if (layer != null) layer.Remove(a);
+        }
+
+        /// <summary>One adorner per visible top-level window of this thread; returns the number of labels drawn.</summary>
+        internal static int RefreshLabels()
+        {
+            if (!_labels) return 0;
+            SpecMap.Refresh();
+            var roots = new List<UIElement>();
+            foreach (object o in PresentationSource.CurrentSources)
+            {
+                var src = o as PresentationSource;
+                if (src == null || !src.CheckAccess() || src.IsDisposed) continue;
+                Visual rv = src.RootVisual;
+                var w = rv as Window;
+                UIElement root;
+                if (w != null)
+                {
+                    if (IsOurs(w) || !w.IsVisible || w.WindowState == WindowState.Minimized) continue;
+                    root = w.Content as UIElement;
+                }
+                else root = rv as UIElement; // e.g. HwndSource without a Window (no adorner layer: skipped below)
+                if (root != null && root.IsVisible && !roots.Contains(root)) roots.Add(root);
+            }
+            for (int i = LabelAdorners.Count - 1; i >= 0; i--)
+            {
+                SpecLabelsAdorner a = LabelAdorners[i];
+                if (!roots.Contains(a.AdornedElement) || VisualTreeHelper.GetParent(a) == null)
+                {
+                    RemoveAdorner(a);
+                    LabelAdorners.RemoveAt(i);
+                }
+            }
+            int budget = MaxLabels, shown = 0;
+            foreach (UIElement root in roots)
+            {
+                SpecLabelsAdorner a = null;
+                foreach (SpecLabelsAdorner x in LabelAdorners) if (x.AdornedElement == root) { a = x; break; }
+                if (a == null)
+                {
+                    AdornerLayer layer = AdornerLayer.GetAdornerLayer(root);
+                    if (layer == null) continue;
+                    a = new SpecLabelsAdorner(root);
+                    layer.Add(a);
+                    LabelAdorners.Add(a);
+                }
+                var boxes = new List<Rect>();
+                var texts = new List<string>();
+                int total = 0;
+                CollectSpecOwners(root, root, new Rect(root.RenderSize), boxes, texts, ref total, budget, 0);
+                a.Update(boxes, texts, total - boxes.Count);
+                budget -= boxes.Count;
+                shown += boxes.Count;
+            }
+            return shown;
+        }
+
+        /// <summary>Elements that own a spec ID themselves (AutomationId or x:Name), visible inside the window and every clipping ancestor.</summary>
+        private static void CollectSpecOwners(UIElement root, DependencyObject d, Rect clip, List<Rect> boxes, List<string> texts, ref int total, int budget, int depth)
+        {
+            if (depth > 256 || !(d is Visual)) return;
+            var ui = d as UIElement;
+            if (ui != null)
+            {
+                if (!ui.IsVisible) return;
+                string nativeId, attr;
+                string spec = SpecOf(d, out nativeId, out attr);
+                bool clips = ui.ClipToBounds || d is ScrollContentPresenter;
+                if (spec != null || clips)
+                {
+                    Rect r;
+                    if (ui == root) r = new Rect(root.RenderSize);
+                    else
+                    {
+                        try { r = ui.TransformToAncestor(root).TransformBounds(new Rect(ui.RenderSize)); }
+                        catch (InvalidOperationException) { return; }
+                    }
+                    if (spec != null && r.Width > 0 && r.Height > 0 && r.IntersectsWith(clip))
+                    {
+                        total++;
+                        if (boxes.Count < budget)
+                        {
+                            boxes.Add(r);
+                            texts.Add(ReviewCore.SpecLabelText(spec));
+                        }
+                    }
+                    if (clips)
+                    {
+                        clip = Rect.Intersect(clip, r);
+                        if (clip.IsEmpty) return;
+                    }
+                }
+            }
+            int n = VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < n; i++) CollectSpecOwners(root, VisualTreeHelper.GetChild(d, i), clip, boxes, texts, ref total, budget, depth + 1);
+        }
+
         // ---------- UI ----------
         private static void SetHighlight(DependencyObject target)
         {
@@ -587,7 +776,7 @@ namespace DevTools.Review
             {
                 string nativeId, attr;
                 string spec = SpecOf(chain[i], out nativeId, out attr);
-                if (spec != null) return i == 0 ? spec : target.GetType().Name + " ⊂ " + spec;
+                if (spec != null) return i == 0 ? ReviewCore.SpecLabelText(spec) : target.GetType().Name + " ⊂ " + ReviewCore.SpecLabelText(spec);
             }
             return target.GetType().Name;
         }
@@ -633,6 +822,8 @@ namespace DevTools.Review
             var details = new StringBuilder();
             details.Append(pin.Get("specId") ?? "(spec ID 없음)");
             if (pin.Get("componentHint") != null) details.Append("  ·  ").Append(pin.Get("componentHint"));
+            string spec = ReviewCore.SpecSummary(pin.Get("specId"));
+            if (spec != null) details.Append("\n설계서: ").Append(spec);
             if (pin.Get("source") != null) details.Append("\n").Append(pin.Get("source"));
             if (pin.Get("textSnippet") != null) details.Append("\n\"").Append(pin.Get("textSnippet")).Append('"');
             var info = new TextBlock { Text = details.ToString(), TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 8) };
@@ -754,6 +945,65 @@ namespace DevTools.Review
             var bg = new Rect(0, top, ft.Width + 10, h);
             dc.DrawRectangle(Accent, null, bg);
             dc.DrawText(ft, new Point(5, top + 2));
+        }
+    }
+
+    /// <summary>Spec label view for one window: dashed outline + "ID · label" tag per spec-owning element. Click-through.</summary>
+    internal sealed class SpecLabelsAdorner : Adorner
+    {
+        private static readonly Brush LineBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)));
+        private static readonly Brush LabelBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8)));
+        private static readonly Pen Dashed = FrozenPen(new Pen(LineBrush, 1) { DashStyle = DashStyles.Dash });
+        private static readonly Typeface Face = new Typeface("Segoe UI");
+        private List<Rect> _boxes = new List<Rect>();
+        private List<string> _texts = new List<string>();
+        private int _overflow;
+
+        public SpecLabelsAdorner(UIElement adorned) : base(adorned)
+        {
+            IsHitTestVisible = false;
+        }
+
+        internal List<string> Texts { get { return _texts; } }
+
+        internal int Overflow { get { return _overflow; } }
+
+        private static Brush Frozen(Brush b) { b.Freeze(); return b; }
+
+        private static Pen FrozenPen(Pen p) { p.Freeze(); return p; }
+
+        internal void Update(List<Rect> boxes, List<string> texts, int overflow)
+        {
+            bool same = overflow == _overflow && boxes.Count == _boxes.Count;
+            for (int i = 0; same && i < boxes.Count; i++) same = boxes[i] == _boxes[i] && texts[i] == _texts[i];
+            _boxes = boxes;
+            _texts = texts;
+            _overflow = overflow;
+            if (!same) InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            for (int i = 0; i < _boxes.Count; i++)
+            {
+                Rect r = _boxes[i];
+                dc.DrawRectangle(null, Dashed, new Rect(r.X + 0.5, r.Y + 0.5, Math.Max(0, r.Width - 1), Math.Max(0, r.Height - 1)));
+                var ft = new FormattedText(_texts[i], CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Face, 11, Brushes.White, ppd);
+                double h = ft.Height + 2;
+                double top = r.Y - h >= 0 ? r.Y - h : r.Y; // above the element, inside when there is no room
+                dc.DrawRectangle(LabelBrush, null, new Rect(r.X, top, ft.Width + 8, h));
+                dc.DrawText(ft, new Point(r.X + 4, top + 1));
+            }
+            if (_overflow > 0)
+            {
+                var ft = new FormattedText("+" + _overflow.ToString(CultureInfo.InvariantCulture), CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight, Face, 11, Brushes.White, ppd);
+                Size s = AdornedElement.RenderSize;
+                var bg = new Rect(Math.Max(0, s.Width - ft.Width - 12), Math.Max(0, s.Height - ft.Height - 6), ft.Width + 8, ft.Height + 2);
+                dc.DrawRectangle(LabelBrush, null, bg);
+                dc.DrawText(ft, new Point(bg.X + 4, bg.Y + 1));
+            }
         }
     }
 }

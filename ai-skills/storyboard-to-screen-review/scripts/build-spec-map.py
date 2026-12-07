@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """build-spec-map.py - turns SCREEN-SPEC.md component tables into <root>/.review/spec-map.tsv. DEV ONLY.
 
-Skill: storyboard-to-screen-review2 v3.0.0. Standard library only (Python 3.7+).
+Skill: storyboard-to-screen-review v3.1.0. Standard library only (Python 3.7+).
 
     python build-spec-map.py --spec docs/SCREEN-SPEC.md [--root .] [--out <file>]
 

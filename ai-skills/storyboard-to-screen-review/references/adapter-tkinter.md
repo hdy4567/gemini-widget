@@ -1,4 +1,4 @@
-# Tkinter 어댑터 (v2.0.0)
+# Tkinter 어댑터 (v3.1.0)
 
 파일: `assets/tkinter/dev_review_overlay.py` — 그대로 복사한다(표준 라이브러리만 사용, Python 3.7+). 공통 규칙은 `review-contract.md`.
 
@@ -32,6 +32,14 @@ root.mainloop()
 - `source`: 위젯이 속한 가장 가까운 사용자 클래스의 정의 줄(`app/views.py:12 (OrderFrame)`).
 - 입력 위젯(Entry·Text·Spinbox·Combobox)은 값 대신 `[TEntry]`, 비밀번호(`show="*"`)는 `[TEntry:password]`.
 - 테스트·자동화: `DevReviewOverlay(root, ask_comment=lambda pin: "코멘트")`로 입력 창을 바꿔 끼운다.
+
+## ➕ v3 추가: 라벨 보기 · spec-map
+- `Ctrl+Alt+Shift+T` → 이름(`name=`)에 spec ID가 있고 화면에 보이는 위젯마다 파란 테두리 + `SCR01-BTN-SUBMIT · 주문하기` 라벨. 다시 누르면 끈다. 리뷰 모드와 따로 동작. 코드로는 `overlay.show_labels(True)` / `toggle_labels()` / `labels_on`.
+- spec-map: `DEV_REVIEW_SPEC_MAP`(파일이 있을 때) → `<project_root>/.review/spec-map.tsv`. 파일 시각이 바뀌면 다시 읽는다. 없으면 라벨은 ID만, 명세에 없는 ID는 회색 `ID ?`(spec-map이 있을 때만).
+- 라벨은 위젯 위에 놓이지만 라벨을 누른 클릭은 아래 위젯으로 넘겨준다(좌표로 가장 안쪽 위젯을 찾아 `event_generate`) → 라벨이 켜져 있어도 앱을 그대로 조작할 수 있다.
+- 켜져 있을 때만 0.5초마다 위치를 다시 잡는다. 최대 300개, 넘으면 창 왼쪽 아래에 `+N`. 끄면 라벨 위젯과 타이머를 모두 없앤다.
+- 핀에 `specLabel`·`specBehavior`가 붙고(Markdown에도), 리뷰 모드 마우스 라벨과 코멘트 창 머리에 라벨·`설계: 동작`이 보인다.
+- 제거: 같은 파일 안이라 위 제거 규칙 그대로(추가 작업 없음). 규칙 전체: `spec-labels-and-mentions.md`.
 
 ## 제거·검증
 - 소스 배포: `dev_review_overlay.py`를 배포 목록에서 뺀다.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pin-status.py - marks review pins resolved / wontfix / needs-info / open after an @R-003 order. DEV ONLY.
 
-Skill: storyboard-to-screen-review2 v3.0.0. Standard library only (Python 3.7+).
+Skill: storyboard-to-screen-review v3.1.0. Standard library only (Python 3.7+).
 
     python pin-status.py --root . --status resolved R-003 R-005
     python pin-status.py --root . --status needs-info R-007 --note "which color?"

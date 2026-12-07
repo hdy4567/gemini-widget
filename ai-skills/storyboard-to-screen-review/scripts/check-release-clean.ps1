@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Fails when review tooling (VisualReviewOverlay / DevReviewOverlay) is found in a release build output.
-  Skill: storyboard-to-screen-review v2.0.0.
+  Skill: storyboard-to-screen-review v3.1.0.
 
 .DESCRIPTION
   Scans every file under -Path byte by byte for the ASCII/UTF-8 and UTF-16LE forms of the markers, so
