@@ -1,4 +1,4 @@
-# 리뷰 계약 (모든 플랫폼 공통) — v2.0.0
+# 리뷰 계약 (모든 플랫폼 공통) — v3.1.0
 
 웹·WPF·WinForms·MFC/Win32·Tkinter·외부 피커(UI Automation)가 **같은 ID 규칙, 같은 핀 데이터, 같은 Markdown**을 쓰기 위한 약속이다. 새 플랫폼 어댑터도 이 문서만 지키면 AI가 똑같이 읽고 찾아간다.
 
@@ -87,7 +87,7 @@
 | `clickPoint` | `{xPct, yPct}` 요소 안 클릭 위치(%) — 핀은 페이지 좌표가 아니라 요소에 붙는다 |
 | `uiState` | 클릭 순간 상태. 웹: `state`(`?state=`), `disabled`, `checked`, `expanded`, `selected`, `pressed`, `focused`, `hidden` … · 데스크톱: `enabled`, `focused`, `checked`, `selected`, `expanded`, `readOnly` … |
 | `createdAt` · `updatedAt` | ISO 8601 UTC |
-| `overlayVersion` | `2.0.0` |
+| `overlayVersion` | `3.1.0` |
 
 플랫폼 전용 필드:
 - 웹: `framework`(react·vue·svelte·angular), `route`, `url`, `title`, `tag`, `role`, `viewport` `{width, height, devicePixelRatio, scrollX, scrollY}`, `pagePosition`(스크롤 포함 문서 좌표)
@@ -105,7 +105,7 @@
 ```markdown
 # Visual UI Review Feedback
 
-> 2 pin(s) · status: open · exported 2026-12-04T07:22:10.929Z · VisualReviewOverlay v2.0.0 · platform: web
+> 2 pin(s) · status: open · exported 2026-12-04T07:22:10.929Z · VisualReviewOverlay v3.1.0 · platform: web
 > How to resolve: grep the `specId` literal → open `source` (file:line) → fall back to `selector` / `textSnippet`. Record each pinId as resolved / wontfix / needs-info in QA-REVIEW.md.
 
 ## R-001 · SCR01-BTN-SUBMIT · open
@@ -125,7 +125,7 @@
 ```markdown
 # Visual UI Review Feedback
 
-> DevReviewOverlay v2.0.0 · platform: mfc · newest pin at the bottom · status: open / resolved / wontfix / needs-info
+> DevReviewOverlay v3.1.0 · platform: mfc · newest pin at the bottom · status: open / resolved / wontfix / needs-info
 > How to resolve: grep the `specId` (also its native form, review-contract §2) → open `source` → fall back to `selector` / `textSnippet`. Record each pinId in QA-REVIEW.md.
 
 ## R-003 · SCR02-BTN-SAVE · open

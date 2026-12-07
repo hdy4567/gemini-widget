@@ -1,5 +1,5 @@
 ﻿// DevReviewCore.cs - shared core of the .NET desktop review adapters (WPF / WinForms). DEBUG ONLY.
-// Skill: storyboard-to-screen-review v2.0.0. Copy this file verbatim; do not retype it.
+// Skill: storyboard-to-screen-review v3.1.0. Copy this file verbatim; do not retype it.
 // Pin format and ID rules: references/review-contract.md (sections 1-3, 6).
 // Removal: everything is inside #if DEBUG, and the project also excludes this folder from
 // non-Debug builds (see references/adapter-wpf.md or adapter-winforms.md).
@@ -53,7 +53,7 @@ namespace DevTools.Review
     internal static class ReviewCore
     {
         public const string Sentinel = "VISUAL_REVIEW_OVERLAY_SENTINEL";
-        public const string Version = "2.0.0";
+        public const string Version = "3.1.0";
 
         private static readonly Regex SpecToken = new Regex(
             @"^(?:IDC_|IDD_)?((?:SCR\d{2,3}|CMN)(?:[-_][A-Z0-9]+){2,})$",
@@ -61,7 +61,7 @@ namespace DevTools.Review
 
         private static readonly string[] KnownKeys =
         {
-            "pinId", "status", "platform", "comment", "specId", "specIdAttr", "specIdFrom", "specIndex", "nativeId",
+            "pinId", "status", "platform", "comment", "specId", "specIdAttr", "specIdFrom", "specLabel", "specBehavior", "specIndex", "nativeId",
             "componentHint", "framework", "source", "selector", "window", "route", "url", "title", "tag", "role",
             "textSnippet", "boundingBox", "units", "screenRect", "dpiScale", "pagePosition", "viewport", "clickPoint",
             "uiState", "createdAt", "updatedAt", "overlayVersion",
@@ -216,6 +216,8 @@ namespace DevTools.Review
             if (p.Get("specIdFrom") != null) specInfo.Add(p.Get("specIdFrom"));
             if (p.Get("specIndex") != null) specInfo.Add("index " + p.Get("specIndex"));
             Line(sb, "specId", spec == null ? "(none)" : Code(spec) + (specInfo.Count > 0 ? " (" + string.Join(", ", specInfo.ToArray()) + ")" : ""));
+            if (p.Get("specLabel") != null) Line(sb, "specLabel", OneLine(p.Get("specLabel")));
+            if (p.Get("specBehavior") != null) Line(sb, "specBehavior", OneLine(p.Get("specBehavior")));
             if (p.Get("nativeId") != null) Line(sb, "nativeId", Code(p.Get("nativeId")));
             Line(sb, "componentHint", (p.Get("componentHint") == null ? "(none)" : Code(p.Get("componentHint"))) +
                                       (p.Get("platform") != null ? " (" + p.Get("platform") + ")" : ""));
@@ -257,6 +259,49 @@ namespace DevTools.Review
         private static void Line(StringBuilder sb, string key, string value)
         {
             sb.Append("- **").Append(key).Append("**: ").Append(value).Append('\n');
+        }
+
+        private static string OneLine(string s)
+        {
+            return s.Replace("\r", " ").Replace("\n", " ").Replace("\t", " ");
+        }
+
+        // ---------- spec-map (references/spec-labels-and-mentions.md sections 1-3) ----------
+        public const int SpecLabelMax = 24;
+
+        /// <summary>Label text for the label view and the hover highlight: "ID · label" (label clipped to 24 chars),
+        /// "ID ?" when a spec-map is loaded but has no row for the ID, plain "ID" when there is no spec-map.</summary>
+        public static string SpecLabelText(string specId)
+        {
+            if (string.IsNullOrEmpty(specId)) return specId;
+            SpecEntry e = SpecMap.Find(specId);
+            if (e == null) return SpecMap.Count > 0 ? specId + " ?" : specId;
+            string label = Clip(e.Label, SpecLabelMax);
+            return label == null ? specId : specId + " · " + label;
+        }
+
+        /// <summary>Adds specLabel / specBehavior to the pin when its specId is in the spec-map (re-reads the file if it changed).</summary>
+        public static SpecEntry AddSpecInfo(ReviewPin pin)
+        {
+            if (pin == null) return null;
+            SpecMap.Refresh();
+            SpecEntry e = SpecMap.Find(pin.Get("specId"));
+            if (e == null) return null;
+            if (e.Label.Length > 0) pin["specLabel"] = e.Label;
+            if (e.Behavior.Length > 0) pin["specBehavior"] = e.Behavior;
+            return e;
+        }
+
+        /// <summary>"label · behavior · screen" (empty parts left out) for the comment window header, or null.</summary>
+        public static string SpecSummary(string specId)
+        {
+            SpecEntry e = SpecMap.Find(specId);
+            if (e == null) return null;
+            var parts = new List<string>();
+            if (e.Label.Length > 0) parts.Add(e.Label);
+            if (e.Behavior.Length > 0) parts.Add(e.Behavior);
+            if (e.Screen.Length > 0) parts.Add("[" + e.Screen + "]");
+            return parts.Count == 0 ? null : string.Join(" · ", parts.ToArray());
         }
 
         private static string Code(string s)
@@ -377,6 +422,132 @@ namespace DevTools.Review
                 }
             }
             sb.Append('"');
+        }
+    }
+
+    /// <summary>One row of spec-map.tsv: ID, kind, label, behavior, screen (missing cells are "").</summary>
+    internal sealed class SpecEntry
+    {
+        public string Id = "";
+        public string Kind = "";
+        public string Label = "";
+        public string Behavior = "";
+        public string Screen = "";
+    }
+
+    /// <summary>
+    /// The screen spec as the app reads it: DEV_REVIEW_SPEC_MAP, else &lt;project root&gt;/.review/spec-map.tsv.
+    /// TSV (UTF-8, LF): ID, kind, label, behavior, screen; '#' lines are comments; the first row for an ID wins.
+    /// A missing or unreadable file is an empty map (labels then show the ID only). Refresh() re-reads the file
+    /// only when its path, write time or size changed. Thread-safe (the UIA picker reads it from a worker thread).
+    /// </summary>
+    internal static class SpecMap
+    {
+        private static readonly object Gate = new object();
+        private static Dictionary<string, SpecEntry> _entries = new Dictionary<string, SpecEntry>(StringComparer.Ordinal);
+        private static string _path;
+        private static DateTime _stamp = DateTime.MinValue;
+        private static long _length = -2;
+
+        /// <summary>The file in use: DEV_REVIEW_SPEC_MAP when it names an existing file, else the project root one.</summary>
+        public static string FilePath
+        {
+            get
+            {
+                string env = Environment.GetEnvironmentVariable("DEV_REVIEW_SPEC_MAP");
+                if (!string.IsNullOrEmpty(env))
+                {
+                    try
+                    {
+                        string full = Path.GetFullPath(env.Trim().Trim('"'));
+                        if (File.Exists(full)) return full;
+                    }
+                    catch (Exception) { /* bad path: fall back to the project root */ }
+                }
+                return Path.Combine(Path.Combine(ReviewCore.ProjectRoot, ".review"), "spec-map.tsv");
+            }
+        }
+
+        public static int Count
+        {
+            get
+            {
+                if (_path == null) Refresh(); // first use: load once
+                lock (Gate) return _entries.Count;
+            }
+        }
+
+        /// <summary>Re-reads the file when it changed since the last read. Never throws.</summary>
+        public static void Refresh()
+        {
+            lock (Gate)
+            {
+                string path;
+                DateTime stamp = DateTime.MinValue;
+                long length = -1;
+                try
+                {
+                    path = FilePath;
+                    var fi = new FileInfo(path);
+                    if (fi.Exists)
+                    {
+                        stamp = fi.LastWriteTimeUtc;
+                        length = fi.Length;
+                    }
+                }
+                catch (Exception) { return; }
+                if (string.Equals(path, _path, StringComparison.OrdinalIgnoreCase) && stamp == _stamp && length == _length) return;
+                var map = new Dictionary<string, SpecEntry>(StringComparer.Ordinal);
+                if (length >= 0)
+                {
+                    try { Parse(File.ReadAllLines(path, Encoding.UTF8), map); }
+                    catch (Exception) { return; } // locked while being written: keep the old map, retry next time
+                }
+                _entries = map;
+                _path = path;
+                _stamp = stamp;
+                _length = length;
+            }
+        }
+
+        /// <summary>Row for a spec ID in any notation (SCR01_BTN_SUBMIT, scr01-btn-submit ...), or null. Does not re-read the file.</summary>
+        public static SpecEntry Find(string specId)
+        {
+            if (string.IsNullOrEmpty(specId)) return null;
+            string key = ReviewCore.ToSpecId(specId) ?? specId.Trim().ToUpperInvariant();
+            if (_path == null) Refresh(); // first use: load once
+            lock (Gate)
+            {
+                SpecEntry e;
+                return _entries.TryGetValue(key, out e) ? e : null;
+            }
+        }
+
+        internal static void Parse(IEnumerable<string> lines, Dictionary<string, SpecEntry> map)
+        {
+            foreach (string raw in lines)
+            {
+                if (raw == null) continue;
+                string line = raw.TrimEnd('\r', '\n');
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0 || trimmed[0] == '#') continue;
+                string[] c = line.Split('\t');
+                string first = c[0].Trim().TrimStart('﻿');
+                string id = ReviewCore.ToSpecId(first) ?? first.ToUpperInvariant();
+                if (id.Length == 0 || map.ContainsKey(id)) continue; // first row wins
+                var e = new SpecEntry();
+                e.Id = id;
+                e.Kind = Cell(c, 1);
+                e.Label = Cell(c, 2);
+                e.Behavior = Cell(c, 3);
+                e.Screen = Cell(c, 4);
+                map.Add(id, e);
+            }
+        }
+
+        private static string Cell(string[] cells, int i)
+        {
+            return i < cells.Length ? cells[i].Trim() : "";
         }
     }
 }

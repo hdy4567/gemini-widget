@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   External click-to-review picker for any Windows desktop app (UI Automation). Zero lines of app code.
-  Skill: storyboard-to-screen-review v2.0.0. Guide: references/adapter-desktop-uia.md.
+  Skill: storyboard-to-screen-review v3.1.0. Guide: references/adapter-desktop-uia.md.
 
 .DESCRIPTION
   Opens a small always-on-top window and registers the hotkey Ctrl+Shift+Alt+P.
@@ -12,6 +12,8 @@
   Spec ID: the UI Automation AutomationId (WPF AutomationProperties.AutomationId or x:Name, WinForms Name).
   Win32/MFC controls report their numeric control ID; it is mapped back to the IDC_ name through resource.h
   (searched under -ProjectRoot, or given with -ResourceHeader). Typed values of text and password boxes are never read.
+  Spec map: when <ProjectRoot>\.review\spec-map.tsv (or $env:DEV_REVIEW_SPEC_MAP) has the spec ID, the pin also gets
+  specLabel / specBehavior. The picker has no label view (Ctrl+Alt+Shift+T is an in-app adapter feature).
 
   Project root: -ProjectRoot, else $env:DEV_REVIEW_ROOT, else the nearest folder above the current folder that has
   .git or a .sln/.slnx, else the current folder.
@@ -284,6 +286,7 @@ namespace DevTools.Review.Uia
                 pin["specIdAttr"] = specAttr;
                 pin["specIdFrom"] = specAt == 0 ? "self" : "ancestor";
             }
+            ReviewCore.AddSpecInfo(pin); // specLabel / specBehavior from .review/spec-map.tsv (or DEV_REVIEW_SPEC_MAP)
             if (index >= 0) pin["specIndex"] = index.ToString(CultureInfo.InvariantCulture);
             pin["nativeId"] = nativeId;
 
@@ -352,7 +355,7 @@ namespace DevTools.Review.Uia
             {
                 Pin = pin,
                 ScreenRect = sr,
-                Label = specId == null ? own : specAt == 0 ? specId : typeName + " \u2282 " + specId,
+                Label = specId == null ? own : specAt == 0 ? ReviewCore.SpecLabelText(specId) : typeName + " \u2282 " + ReviewCore.SpecLabelText(specId),
             };
         }
 
@@ -1098,5 +1101,5 @@ if ($SelfTest) {
     exit 0
 }
 
-Write-Output ('DevReview UIA picker v2.0.0 - hotkey Ctrl+Shift+Alt+P - pins: ' + (Join-Path $ProjectRoot '.review') + ' - close the picker window to stop')
+Write-Output ('DevReview UIA picker v3.1.0 - hotkey Ctrl+Shift+Alt+P - pins: ' + (Join-Path $ProjectRoot '.review') + ' - close the picker window to stop')
 [DevTools.Review.Uia.UiaPicker]::Run([string[]]$headers)

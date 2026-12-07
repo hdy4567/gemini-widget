@@ -1,4 +1,4 @@
-# 외부 피커 — UI Automation (v2.0.0)
+# 외부 피커 — UI Automation (v3.1.0)
 
 파일: `scripts/uia-review-picker.ps1` (+ 같은 스킬의 `assets/dotnet/DevReviewCore.cs`를 읽어 씀). 공통 규칙은 `review-contract.md`.
 **앱 코드 0줄**: 실행 중인 아무 Windows 데스크톱 앱(WPF·WinForms·MFC/Win32·Qt·Electron·Java …)을 밖에서 가리켜 핀을 만든다. 앱에 아무것도 들어가지 않으므로 배포 제거 작업이 없다.
@@ -39,6 +39,10 @@ powershell -ExecutionPolicy Bypass -File <skill>\scripts\uia-review-picker.ps1 -
 | `boundingBox` · `screenRect` · `dpiScale` | 최상위 창 클라이언트 기준 / 화면 기준 물리 픽셀 / 모니터 배율 |
 | `uiState` | enabled · focused · checked · selected · expanded · readOnly · offscreen |
 | 추가 | `frameworkId`(WPF·WinForm·Win32·Chrome …), `className`, `controlId`, `resourceHeader`, `cell`, `process` |
+
+## 라벨 보기 / spec-map
+- spec-map(`DEV_REVIEW_SPEC_MAP` → `<ProjectRoot>/.review/spec-map.tsv`, `spec-labels-and-mentions.md` §1)에 ID가 있으면 핀에 `specLabel`·`specBehavior`가 붙고, 집을 때 하이라이트 라벨이 `ID · label`로 나온다. 파일이 없으면 지금처럼 ID만.
+- 피커에는 라벨 보기(`Ctrl+Alt+Shift+T`)가 없다. 화면 전체 라벨은 앱 안 어댑터(WPF·WinForms 등)에서 켠다.
 
 ## 자가 진단 (UI 없이)
 ```powershell

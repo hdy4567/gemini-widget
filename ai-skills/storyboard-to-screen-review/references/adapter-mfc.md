@@ -1,4 +1,4 @@
-# MFC / Win32 어댑터 (v2.0.0)
+# MFC / Win32 어댑터 (v3.1.0)
 
 파일: `assets/mfc/DevReviewOverlay.h` + `assets/mfc/DevReviewOverlay.cpp` — 그대로 복사한다(ASCII 전용 파일: 한국어 UI 문자열은 `\u` 이스케이프라 코드 페이지와 상관없이 컴파일된다). 공통 규칙은 `review-contract.md`.
 지원: Visual Studio 2017+ (C++11 이상), MFC(공유 DLL·정적) 또는 순수 Win32, 유니코드·MBCS 빌드 모두, x86·x64.
@@ -75,6 +75,15 @@ static bool ChartHitTest(HWND hwnd, POINT pt, wchar_t* id, int idChars, RECT* rc
 DevReview::SetCustomHitTest(ChartHitTest);
 #endif
 ```
+
+## 라벨 보기 · spec-map
+공통 규칙은 `spec-labels-and-mentions.md` §1~3. MFC/Win32에서 다른 점만 적는다.
+- `Ctrl+Alt+Shift+T` → 라벨 켜기/끄기(리뷰 모드와 따로, 자동 반복 무시). 코드로는 `DevReview::ToggleLabels()` / `LabelsVisible()`.
+- spec-map 찾기: 환경변수 `DEV_REVIEW_SPEC_MAP`(그 파일이 있을 때) → `<프로젝트 루트>\.review\spec-map.tsv`(루트는 핀 저장 위치와 같음). 파일 시각이 바뀌면 다시 읽는다. 파일이 없으면 라벨은 ID만(`?` 없음).
+- 대상: 그 UI 스레드의 보이는 최상위 창 안에서, **자기 컨트롤 ID**의 resource.h 이름이 spec ID인 보이는 컨트롤만(부모 창 클리핑 반영). 직접 그리는 항목(사용자 히트 테스트)은 라벨 대상이 아니다.
+- 모양: 최상위 창마다 그 창이 소유한 클릭 통과 레이어드 창 1개(`WS_EX_TRANSPARENT`·`WS_EX_LAYERED`·`WS_EX_NOACTIVATE`·`WS_EX_TOOLWINDOW`, 항상 위 아님 → 다른 프로그램 창을 가리지 않음). 점선 `#2563eb`, 라벨 `#1d4ed8` 흰 글씨 11px(DPI 비례, 오버레이와 같은 글꼴).
+- 300개를 넘으면 넘친 창의 오른쪽 아래에 `+N`. 갱신은 켜져 있을 때 0.5초 타이머(`SetTimer`)로만, 바뀐 게 없으면 다시 그리지 않는다. 끄거나 `Uninstall()`하면 타이머·레이어 창·글꼴을 모두 정리.
+- 핀: spec-map에 ID가 있으면 `specLabel`·`specBehavior`가 JSON·Markdown에 붙고, 하이라이트 라벨은 `ID · label`, 코멘트 창 머리에 label · screen + behavior가 나온다.
 
 ## 제거·검증
 ```powershell

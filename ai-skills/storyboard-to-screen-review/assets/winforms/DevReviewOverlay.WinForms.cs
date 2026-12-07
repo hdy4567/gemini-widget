@@ -1,10 +1,11 @@
-﻿// DevReviewOverlay.WinForms.cs - Figma-style click-to-review for WinForms apps. DEBUG ONLY.
-// Skill: storyboard-to-screen-review v2.0.0. Needs ../dotnet/DevReviewCore.cs. Copy both verbatim.
+// DevReviewOverlay.WinForms.cs - Figma-style click-to-review for WinForms apps. DEBUG ONLY.
+// Skill: storyboard-to-screen-review v3.1.0. Needs ../dotnet/DevReviewCore.cs. Copy both verbatim.
 // Install once in Program.Main, before Application.Run:
 //     #if DEBUG
 //     DevTools.Review.WinFormsReviewOverlay.Install();
 //     #endif
 // Use: Ctrl+Alt+Shift+R toggles review mode -> click a control -> comment (Ctrl+Enter saves) -> Esc leaves.
+// Ctrl+Alt+Shift+T toggles the spec label view (ID · label from .review/spec-map.tsv on every control named with a spec ID).
 // Pins: clipboard (Markdown) + <project>/.review/pins.md and pins.jsonl.
 // Spec ID slot: the control's Name (designer field), e.g. SCR01_BTN_SUBMIT. ToolStrip items work too.
 // .NET Framework 4.6.2+ or .NET Core 3.1+/.NET 5+ (UseWindowsForms). C# 7.3 compatible.
@@ -19,6 +20,7 @@ namespace DevTools.Review
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Drawing;
+    using System.Drawing.Drawing2D;
     using System.Globalization;
     using System.Runtime.InteropServices;
     using System.Text;
@@ -59,6 +61,7 @@ namespace DevTools.Review
         {
             if (_instance == null) return;
             _instance.Disable();
+            HideLabels();
             Application.RemoveMessageFilter(_instance);
             _instance = null;
         }
@@ -76,6 +79,7 @@ namespace DevTools.Review
         private void Enable()
         {
             _active = true;
+            SpecMap.Refresh();
             EnsureHighlight();
             Toast("리뷰 모드 ON — 컨트롤을 클릭하세요 (Esc: 끄기)");
         }
@@ -84,11 +88,32 @@ namespace DevTools.Review
         {
             _active = false;
             _hoverKey = null;
+            _hoverTarget = null;
             if (_highlight != null && !_highlight.IsDisposed) _highlight.Hide();
+        }
+
+        private Control _hoverTarget;
+        private System.Windows.Forms.Timer _watch;
+
+        // hide the border when the hovered control's window hides, closes or navigates away
+        private void CheckTarget()
+        {
+            if (_suspended || _highlight == null || _highlight.IsDisposed || !_highlight.Visible) return;
+            Control t = _hoverTarget;
+            if (t != null && !t.IsDisposed && t.Visible) return;
+            _highlight.Hide();
+            _hoverKey = null;
+            _hoverTarget = null;
         }
 
         private void EnsureHighlight()
         {
+            if (_watch == null)
+            {
+                _watch = new System.Windows.Forms.Timer { Interval = 200 };
+                _watch.Tick += (s, e) => CheckTarget();
+                _watch.Start();
+            }
             if (_highlight == null || _highlight.IsDisposed)
             {
                 _highlight = new HighlightForm();
@@ -108,6 +133,11 @@ namespace DevTools.Review
                 if (key == Keys.R && (Control.ModifierKeys & all) == all)
                 {
                     ToggleCore();
+                    return true;
+                }
+                if (key == Keys.T && (Control.ModifierKeys & all) == all)
+                {
+                    ToggleLabels();
                     return true;
                 }
                 if (_active && key == Keys.Escape)
@@ -142,7 +172,7 @@ namespace DevTools.Review
         {
             Control c = Control.FromChildHandle(hwnd);
             Control top = c != null ? c.TopLevelControl ?? c : null;
-            return top is HighlightForm || (top != null && ReferenceEquals(top.Tag, HighlightForm.OverlayTag));
+            return top is HighlightForm || top is SpecLabelsForm || (top != null && ReferenceEquals(top.Tag, HighlightForm.OverlayTag));
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -245,7 +275,7 @@ namespace DevTools.Review
             string spec = SpecOf(h, out nativeId, out self);
             string type = h.Item != null ? h.Item.GetType().Name : h.Control.GetType().Name;
             if (spec == null) return type;
-            return self ? spec : type + " ⊂ " + spec;
+            return self ? ReviewCore.SpecLabelText(spec) : type + " ⊂ " + ReviewCore.SpecLabelText(spec);
         }
 
         private void Hover(IntPtr hwnd, Point screen)
@@ -255,6 +285,7 @@ namespace DevTools.Review
             string key = h.Control.Handle.ToString() + "|" + (h.Item != null ? h.Item.GetHashCode().ToString(CultureInfo.InvariantCulture) : "");
             if (key == _hoverKey) return;
             _hoverKey = key;
+            _hoverTarget = h.Control;
             EnsureHighlight();
             _highlight.ShowAt(ScreenBounds(h), LabelOf(h));
         }
@@ -307,6 +338,7 @@ namespace DevTools.Review
                 pin["specIdAttr"] = h.Item != null && self ? "ToolStripItem.Name" : "Name";
                 pin["specIdFrom"] = self ? "self" : "ancestor";
             }
+            ReviewCore.AddSpecInfo(pin); // specLabel / specBehavior from .review/spec-map.tsv
             if (h.Index >= 0) pin["specIndex"] = h.Index.ToString(CultureInfo.InvariantCulture);
             if (nativeId == null)
             {
@@ -436,6 +468,161 @@ namespace DevTools.Review
             return s;
         }
 
+        // ---------- spec label view (Ctrl+Alt+Shift+T, references/spec-labels-and-mentions.md section 2) ----------
+        internal const int MaxLabels = 300;
+        private static bool _labels;
+        private static Timer _labelTimer;
+        private static readonly List<SpecLabelsForm> LabelForms = new List<SpecLabelsForm>();
+
+        /// <summary>True while the spec label view is on (independent of review mode).</summary>
+        public static bool LabelsVisible { get { return _labels; } }
+
+        public static void ToggleLabels()
+        {
+            if (_labels) HideLabels(); else ShowLabels();
+        }
+
+        public static void ShowLabels()
+        {
+            if (_labels) return;
+            _labels = true;
+            SpecMap.Refresh(); // re-read the spec-map when the file changed
+            _labelTimer = new Timer { Interval = 500 }; // max 2 refreshes/s
+            _labelTimer.Tick += OnLabelTimer;
+            _labelTimer.Start();
+            int shown = RefreshLabels();
+            Toast("라벨 보기 ON — " + shown.ToString(CultureInfo.InvariantCulture) + "개 · " +
+                  (SpecMap.Count > 0 ? "spec-map " + SpecMap.Count.ToString(CultureInfo.InvariantCulture) + "개" : "spec-map 없음 (ID만 표시)") +
+                  " (Ctrl+Alt+Shift+T: 끄기)");
+        }
+
+        /// <summary>Closes every label window and stops the refresh timer.</summary>
+        public static void HideLabels()
+        {
+            _labels = false;
+            if (_labelTimer != null)
+            {
+                _labelTimer.Stop();
+                _labelTimer.Tick -= OnLabelTimer;
+                _labelTimer.Dispose();
+                _labelTimer = null;
+            }
+            foreach (SpecLabelsForm f in LabelForms) if (!f.IsDisposed) f.Dispose();
+            LabelForms.Clear();
+        }
+
+        /// <summary>Label texts currently drawn (tests, diagnostics).</summary>
+        internal static List<string> LabelTexts()
+        {
+            var list = new List<string>();
+            foreach (SpecLabelsForm f in LabelForms) if (!f.IsDisposed) list.AddRange(f.Texts);
+            return list;
+        }
+
+        internal static int LabelFormCount { get { return LabelForms.Count; } }
+
+        /// <summary>Spec owners not drawn because of the 300 cap (shown as +N).</summary>
+        internal static int LabelOverflow()
+        {
+            int n = 0;
+            foreach (SpecLabelsForm f in LabelForms) if (!f.IsDisposed) n += f.Overflow;
+            return n;
+        }
+
+        private static void OnLabelTimer(object sender, EventArgs e)
+        {
+            if (!_labels || (_instance != null && _instance._suspended)) return;
+            RefreshLabels();
+        }
+
+        /// <summary>One click-through window over the client area of each visible form of this thread; returns the number of labels drawn.</summary>
+        internal static int RefreshLabels()
+        {
+            if (!_labels) return 0;
+            SpecMap.Refresh();
+            var forms = new List<Form>();
+            foreach (Form f in Application.OpenForms) forms.Add(f); // copy: showing a label window changes OpenForms
+            var targets = new List<Form>();
+            foreach (Form f in forms)
+            {
+                if (f.IsDisposed || f.InvokeRequired || !f.IsHandleCreated || IsOurs(f.Handle)) continue;
+                if (!f.Visible || !f.TopLevel || f.IsMdiChild || f.WindowState == FormWindowState.Minimized) continue;
+                targets.Add(f);
+            }
+            for (int i = LabelForms.Count - 1; i >= 0; i--)
+            {
+                SpecLabelsForm lf = LabelForms[i];
+                if (lf.IsDisposed || !targets.Contains(lf.Target))
+                {
+                    if (!lf.IsDisposed) lf.Dispose();
+                    LabelForms.RemoveAt(i);
+                }
+            }
+            int budget = MaxLabels, shown = 0;
+            foreach (Form target in targets)
+            {
+                SpecLabelsForm lf = null;
+                foreach (SpecLabelsForm x in LabelForms) if (x.Target == target) { lf = x; break; }
+                Rectangle client = target.RectangleToScreen(target.ClientRectangle);
+                var boxes = new List<Rectangle>();
+                var texts = new List<string>();
+                int total = 0;
+                string own = ReviewCore.ToSpecId(target.Name);
+                if (own != null && client.Width > 0 && client.Height > 0)
+                {
+                    total++;
+                    if (boxes.Count < budget) { boxes.Add(client); texts.Add(ReviewCore.SpecLabelText(own)); }
+                }
+                CollectSpecOwners(target, client, boxes, texts, ref total, budget, 0);
+                if (lf == null)
+                {
+                    if (total == 0) continue;
+                    lf = new SpecLabelsForm(target);
+                    LabelForms.Add(lf);
+                }
+                lf.ShowItems(client, boxes, texts, total - boxes.Count);
+                budget -= boxes.Count;
+                shown += boxes.Count;
+            }
+            return shown;
+        }
+
+        /// <summary>Controls and ToolStrip items whose own Name is a spec ID, visible inside every parent's client area (screen px).</summary>
+        private static void CollectSpecOwners(Control parent, Rectangle clip, List<Rectangle> boxes, List<string> texts, ref int total, int budget, int depth)
+        {
+            if (depth > 64) return;
+            foreach (Control c in parent.Controls)
+            {
+                if (!c.Visible) continue;
+                Rectangle r = parent.RectangleToScreen(c.Bounds);
+                if (!r.IntersectsWith(clip)) continue; // scrolled out or clipped: children are hidden too
+                string spec = ReviewCore.ToSpecId(c.Name);
+                if (spec != null && r.Width > 0 && r.Height > 0)
+                {
+                    total++;
+                    if (boxes.Count < budget) { boxes.Add(r); texts.Add(ReviewCore.SpecLabelText(spec)); }
+                }
+                var strip = c as ToolStrip;
+                if (strip != null)
+                {
+                    foreach (ToolStripItem item in strip.Items)
+                    {
+                        string s = ReviewCore.ToSpecId(item.Name);
+                        if (s == null || !item.Visible || item.Placement != ToolStripItemPlacement.Main) continue;
+                        Rectangle ir = strip.RectangleToScreen(item.Bounds);
+                        if (ir.Width <= 0 || ir.Height <= 0 || !ir.IntersectsWith(clip)) continue;
+                        total++;
+                        if (boxes.Count < budget) { boxes.Add(ir); texts.Add(ReviewCore.SpecLabelText(s)); }
+                    }
+                }
+                if (c.HasChildren)
+                {
+                    Rectangle inner = Rectangle.Intersect(clip, c.RectangleToScreen(c.ClientRectangle));
+                    if (inner.Width > 0 && inner.Height > 0) CollectSpecOwners(c, inner, boxes, texts, ref total, budget, depth + 1);
+                }
+            }
+        }
+
         // ---------- UI ----------
         private static string AskComment(ReviewPin pin, Control owner)
         {
@@ -453,10 +640,12 @@ namespace DevTools.Review
                 var details = new StringBuilder();
                 details.Append(pin.Get("specId") ?? "(spec ID 없음)");
                 if (pin.Get("componentHint") != null) details.Append("  ·  ").Append(pin.Get("componentHint"));
+                string spec = ReviewCore.SpecSummary(pin.Get("specId"));
+                if (spec != null) details.Append("\r\n설계서: ").Append(spec);
                 if (pin.Get("textSnippet") != null) details.Append("\r\n\"").Append(pin.Get("textSnippet")).Append('"');
                 var box = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
                 box.Font = new Font(f.Font.FontFamily, 10f);
-                var info = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 48, Text = details.ToString(), ForeColor = Color.DimGray, Padding = new Padding(0, 0, 0, 6) };
+                var info = new Label { Dock = DockStyle.Top, AutoSize = false, Height = spec != null ? 80 : 48, Text = details.ToString(), ForeColor = Color.DimGray, Padding = new Padding(0, 0, 0, 6), UseMnemonic = false };
                 var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, Padding = new Padding(0, 6, 0, 0) };
                 var cancel = new Button { Text = "취소 (Esc)", DialogResult = DialogResult.Cancel, AutoSize = true };
                 var save = new Button { Text = "저장 (Ctrl+Enter)", AutoSize = true };
@@ -574,6 +763,108 @@ namespace DevTools.Review
             using (var brush = new SolidBrush(Accent)) e.Graphics.FillRectangle(brush, _labelBox);
             TextRenderer.DrawText(e.Graphics, _label, Font, _labelBox, Color.White, Accent,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    /// <summary>Spec label view over one form's client area: dashed outline + "ID · label" tag per control. Click-through.</summary>
+    internal sealed class SpecLabelsForm : Form
+    {
+        private static readonly Color LineColor = Color.FromArgb(0x25, 0x63, 0xEB);
+        private static readonly Color LabelColor = Color.FromArgb(0x1D, 0x4E, 0xD8);
+        private const int WS_EX_TRANSPARENT = 0x20;
+        private const int WS_EX_TOOLWINDOW = 0x80;
+        private const int WS_EX_LAYERED = 0x80000;
+        private const int WS_EX_NOACTIVATE = 0x8000000;
+        private readonly Font _labelFont = new Font("Segoe UI", 11f, GraphicsUnit.Pixel);
+        private List<Rectangle> _boxes = new List<Rectangle>();
+        private List<string> _texts = new List<string>();
+        private int _overflow;
+
+        public SpecLabelsForm(Form target)
+        {
+            Target = target;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.Magenta;
+            TransparencyKey = Color.Magenta;
+            DoubleBuffered = true;
+            Tag = HighlightForm.OverlayTag;
+            Owner = target; // stays just above its form (not above other apps), hides when the form is minimized
+        }
+
+        internal Form Target { get; private set; }
+
+        internal List<string> Texts { get { return _texts; } }
+
+        internal int Overflow { get { return _overflow; } }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        /// <summary>client: the target's client area on screen; boxes: screen rectangles.</summary>
+        internal void ShowItems(Rectangle client, List<Rectangle> boxes, List<string> texts, int overflow)
+        {
+            var local = new List<Rectangle>(boxes.Count);
+            foreach (Rectangle r in boxes) local.Add(new Rectangle(r.X - client.X, r.Y - client.Y, r.Width, r.Height));
+            bool same = Bounds == client && overflow == _overflow && local.Count == _boxes.Count;
+            for (int i = 0; same && i < local.Count; i++) same = local[i] == _boxes[i] && texts[i] == _texts[i];
+            _boxes = local;
+            _texts = texts;
+            _overflow = overflow;
+            if (local.Count == 0 && overflow == 0)
+            {
+                if (Visible) Hide();
+                return;
+            }
+            if (Bounds != client) Bounds = client;
+            if (!Visible) Show();
+            if (!same) Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Color.Magenta);
+            const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            using (var pen = new Pen(LineColor, 1) { DashStyle = DashStyle.Dash })
+            using (var bg = new SolidBrush(LabelColor))
+            {
+                for (int i = 0; i < _boxes.Count; i++)
+                {
+                    Rectangle r = _boxes[i];
+                    g.DrawRectangle(pen, r.X, r.Y, Math.Max(0, r.Width - 1), Math.Max(0, r.Height - 1));
+                    Size text = TextRenderer.MeasureText(g, _texts[i], _labelFont, Size.Empty, flags);
+                    int h = text.Height + 2;
+                    int top = r.Y - h >= 0 ? r.Y - h : r.Y; // above the control, inside when there is no room
+                    var label = new Rectangle(r.X, top, text.Width + 8, h);
+                    g.FillRectangle(bg, label);
+                    TextRenderer.DrawText(g, _texts[i], _labelFont, new Point(label.X + 4, label.Y + 1), Color.White, LabelColor, flags);
+                }
+                if (_overflow > 0)
+                {
+                    string more = "+" + _overflow.ToString(CultureInfo.InvariantCulture);
+                    Size text = TextRenderer.MeasureText(g, more, _labelFont, Size.Empty, flags);
+                    var label = new Rectangle(Math.Max(0, ClientSize.Width - text.Width - 12), Math.Max(0, ClientSize.Height - text.Height - 6), text.Width + 8, text.Height + 2);
+                    g.FillRectangle(bg, label);
+                    TextRenderer.DrawText(g, more, _labelFont, new Point(label.X + 4, label.Y + 1), Color.White, LabelColor, flags);
+                }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _labelFont.Dispose();
+            base.Dispose(disposing);
         }
     }
 

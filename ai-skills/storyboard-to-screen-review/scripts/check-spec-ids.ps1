@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Compares the spec IDs in SCREEN-SPEC.md with the IDs written in source code (web and desktop forms).
-  Skill: storyboard-to-screen-review v2.0.0.
+  Skill: storyboard-to-screen-review v3.1.0.
 
 .DESCRIPTION
   Spec IDs look like SCR01-BTN-SUBMIT or CMN-HDR-MAIN (references/review-contract.md section 1).

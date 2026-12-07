@@ -1,4 +1,4 @@
-# 설계서 라벨 · `@핀` 지목 수정 (v3.0.0, storyboard-to-screen-review2 전용)
+# 설계서 라벨 · `@핀` 지목 수정 (v3.1.0, storyboard-to-screen-review 전용)
 
 v2(`storyboard-to-screen-review`)에 없던 두 기능의 공통 규칙이다. 모든 어댑터(웹·WPF·WinForms·MFC/Win32·Tkinter·UIA 피커)가 이 문서를 따른다. 나머지 규칙(ID 문법·핀 형식·제거)은 `review-contract.md` 그대로.
 
@@ -34,7 +34,7 @@ CMN-HDR-MAIN	HDR	로고, 사용자 메뉴		전체
 
 | 항목 | 규칙 |
 |---|---|
-| 켜고 끄기 | `Ctrl+Alt+Shift+L` (리뷰 모드와 따로 동작). 웹은 툴바 `라벨` 버튼도. 코드로는 각 어댑터의 `ToggleLabels()`/`toggleLabels()` |
+| 켜고 끄기 | `Ctrl+Alt+Shift+T` (리뷰 모드와 따로 동작). 웹은 툴바 `라벨` 버튼도. 코드로는 각 어댑터의 `ToggleLabels()`/`toggleLabels()` |
 | 대상 | **자기 자신에** spec ID 슬롯이 있는 요소만(조상에게 물려받은 ID는 라벨 안 함). 화면(창·뷰포트)에 실제로 보이는 것만 |
 | 라벨 글자 | `SCR01-BTN-SUBMIT · 주문하기` — label이 24자를 넘으면 `…`로 자름. spec-map에 없는 ID는 `SCR01-BTN-X ?` (명세에 없음 표시, 회색). spec-map 파일 자체가 없으면 `?` 없이 ID만 |
 | 모양 | 요소 둘레에 1px 파란 점선(`#2563eb`), 요소 왼쪽 위 바깥(공간이 없으면 안쪽)에 파란 바탕(`#1d4ed8`) 흰 글씨 11px 라벨. 클릭은 통과(라벨이 앱 조작을 막지 않음) |

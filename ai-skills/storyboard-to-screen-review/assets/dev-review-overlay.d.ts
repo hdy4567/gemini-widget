@@ -1,4 +1,4 @@
-// Type declarations for dev-review-overlay.js (VisualReviewOverlay v2.0.0, DEV ONLY).
+// Type declarations for dev-review-overlay.js (VisualReviewOverlay v3.1.0, DEV ONLY).
 // Copy this file next to dev-review-overlay.js. The script runs for its side effects and sets
 // window.VisualReviewOverlay / window.initVisualReview, so in TypeScript:
 //
@@ -45,6 +45,23 @@ declare global {
     textLimit?: number;
     /** Called after each new pin is saved. */
     onPin?: ((pin: VisualReviewPin) => void) | null;
+    /** v3: spec entries by ID (any native form). Wins over specMapUrl. */
+    specMap?: Record<string, VisualReviewSpecEntry> | null;
+    /** v3: URL of the TSV from build-spec-map.py. Default: endpoint with /pins replaced by /spec-map. */
+    specMapUrl?: string | null;
+    /** v3: label view hotkey. Default Ctrl+Alt+Shift+T. null disables it. */
+    labelHotkey?: VisualReviewHotkey | null;
+    /** v3: start with the label view on. */
+    showLabels?: boolean;
+    /** v3: with an endpoint, poll <endpoint>/status every N ms for statuses set by pin-status.py. 0 = off. Default 5000. */
+    statusPollMs?: number;
+  }
+
+  interface VisualReviewSpecEntry {
+    label?: string;
+    behavior?: string;
+    kind?: string;
+    screen?: string;
   }
 
   interface VisualReviewBox {
@@ -65,6 +82,11 @@ declare global {
     specIdFrom?: 'self' | 'ancestor';
     specIndex?: string;
     componentHint: string | null;
+    /** v3: from the spec map (SCREEN-SPEC label / behavior) */
+    specLabel?: string;
+    specBehavior?: string;
+    /** v3: reason set by pin-status.py --note */
+    note?: string;
     framework?: 'react' | 'vue' | 'svelte' | 'angular';
     /** "file:line[:col]" when a framework or dev plugin exposes it */
     source?: string;
@@ -95,6 +117,12 @@ declare global {
     enable(): void;
     disable(): void;
     toggle(): void;
+    /** v3 label view */
+    readonly labelsOn: boolean;
+    showLabels(on: boolean): void;
+    toggleLabels(): void;
+    getSpec(id: string): VisualReviewSpecEntry | null;
+    reloadSpecMap(): Promise<number>;
     getPins(): VisualReviewPin[];
     setPinStatus(pinId: string, status: VisualReviewStatus): boolean;
     clearPins(): void;

@@ -1,5 +1,5 @@
 // DevReviewOverlay.cpp - Figma-style click-to-review for MFC / Win32 apps. DEBUG ONLY.
-// Skill: storyboard-to-screen-review v2.0.0. Copy DevReviewOverlay.h/.cpp verbatim (ASCII only).
+// Skill: storyboard-to-screen-review v3.1.0. Copy DevReviewOverlay.h/.cpp verbatim (ASCII only).
 // Build settings for this file: "Not Using Precompiled Headers" + excluded from Release builds
 // (see references/adapter-mfc.md). Everything below compiles only when _DEBUG is defined.
 // MFC apps (_AFXDLL, or define DEVREVIEW_MFC for static MFC) also get dialog/view class names.
@@ -28,7 +28,7 @@ namespace
 {
 // ---------- constants ----------
 const wchar_t kSentinel[] = L"VISUAL_REVIEW_OVERLAY_SENTINEL";
-const wchar_t kVersion[] = L"2.0.0";
+const wchar_t kVersion[] = L"3.1.0";
 const UINT kPickMsg = WM_APP + 0x5A1;
 const COLORREF kAccent = RGB(0xFF, 0x3B, 0x6B);
 const COLORREF kColorKey = RGB(0xFF, 0x00, 0xFF);
@@ -36,6 +36,12 @@ const COLORREF kToastBack = RGB(0x1D, 0x1F, 0x23);
 const wchar_t kHighlightClass[] = L"DevReviewOverlayHighlight";
 const wchar_t kCommentClass[] = L"DevReviewOverlayComment";
 const wchar_t kToastClass[] = L"DevReviewOverlayToast";
+const wchar_t kLabelClass[] = L"DevReviewOverlayLabels";
+const COLORREF kLabelLine = RGB(0x25, 0x63, 0xEB);
+const COLORREF kLabelBack = RGB(0x1D, 0x4E, 0xD8);
+const size_t kLabelMax = 300;     // labels drawn at once (the rest are counted as +N)
+const size_t kLabelChars = 24;    // spec label characters before the ellipsis
+const UINT kLabelRefreshMs = 500; // at most twice per second, only while labels are on
 const int kInfoId = 100;
 const int kEditId = 101;
 const int kSaveId = IDOK;
@@ -77,6 +83,43 @@ bool g_idsLoaded = false;
 std::wstring g_rootCache;
 std::map<std::wstring, std::wstring> g_rcCache;
 
+// spec-map (.review/spec-map.tsv): spec ID -> design-spec row
+struct SpecInfo
+{
+    std::wstring kind, label, behavior, screen;
+};
+std::map<std::wstring, SpecInfo> g_specMap;
+std::wstring g_specMapPath;
+FILETIME g_specMapTime = {};
+bool g_specMapChecked = false;
+bool g_specMapExists = false;
+
+// label view: one click-through layer per visible top-level window of this thread
+struct LabelItem
+{
+    RECT box; // layer coordinates
+    RECT tag;
+    std::wstring text;
+};
+struct LabelLayer
+{
+    HWND owner;
+    RECT frame; // owner window rect (screen)
+    UINT dpi;
+    std::vector<LabelItem> items;
+    std::wstring more; // "+N" when over kLabelMax
+    RECT moreBox;
+    LabelLayer() : owner(nullptr), dpi(96)
+    {
+        frame.left = frame.top = frame.right = frame.bottom = 0;
+        moreBox = frame;
+    }
+};
+std::map<HWND, LabelLayer> g_labelLayers; // key: our layer window
+std::map<UINT, HFONT> g_labelFonts;       // key: dpi
+bool g_labelsOn = false;
+UINT_PTR g_labelTimer = 0;
+
 struct Target
 {
     HWND hwnd;
@@ -95,6 +138,8 @@ struct Pin
 {
     std::wstring pinId, status, platform, comment;
     std::wstring specId, specIdAttr, specIdFrom, specIndex, nativeId, componentHint, source, selector, window, textSnippet;
+    bool hasSpecInfo; // specId found in the spec-map -> specLabel / specBehavior
+    std::wstring specLabel, specBehavior;
     bool hasBox;
     Box box, screen;
     double dpiScale;
@@ -105,7 +150,7 @@ struct Pin
     std::vector<std::pair<std::wstring, std::wstring> > uiState; // name -> JSON literal
     std::wstring className, resourceHeader, createdAt;
     int controlId;
-    Pin() : hasBox(false), dpiScale(1.0), hasDlu(false), hasClick(false), clickX(0), clickY(0), controlId(0)
+    Pin() : hasSpecInfo(false), hasBox(false), dpiScale(1.0), hasDlu(false), hasClick(false), clickX(0), clickY(0), controlId(0)
     {
         box.x = box.y = box.w = box.h = 0;
         screen = dlu = box;
@@ -526,6 +571,100 @@ std::wstring RcSourceOf(const std::wstring& symbol, const std::wstring& header)
     return result;
 }
 
+// ---------- spec-map (references/spec-labels-and-mentions.md section 1) ----------
+std::wstring FromUtf8(const std::string& b)
+{
+    size_t skip = (b.size() >= 3 && static_cast<unsigned char>(b[0]) == 0xEF && static_cast<unsigned char>(b[1]) == 0xBB &&
+                   static_cast<unsigned char>(b[2]) == 0xBF) ? 3 : 0;
+    if (b.size() <= skip) return std::wstring();
+    int len = static_cast<int>(b.size() - skip);
+    int n = MultiByteToWideChar(CP_UTF8, 0, b.data() + skip, len, nullptr, 0);
+    if (n <= 0) return std::wstring();
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, b.data() + skip, len, &w[0], n);
+    return w;
+}
+
+// DEV_REVIEW_SPEC_MAP (when that file exists), else <project root>\.review\spec-map.tsv.
+std::wstring SpecMapPath()
+{
+    std::wstring env = Trim(EnvVar(L"DEV_REVIEW_SPEC_MAP"));
+    if (!env.empty() && PathExists(env) && !IsDirectory(env)) return env;
+    return ProjectRoot() + L"\\.review\\spec-map.tsv";
+}
+
+// Re-reads the TSV only when its path or write time changed. A missing file is an empty map (not an error).
+void LoadSpecMap()
+{
+    std::wstring path = SpecMapPath();
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    ZeroMemory(&fa, sizeof(fa));
+    bool exists = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) && !(fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    FILETIME stamp = {};
+    if (exists) stamp = fa.ftLastWriteTime;
+    if (g_specMapChecked && exists == g_specMapExists && path == g_specMapPath && CompareFileTime(&stamp, &g_specMapTime) == 0) return;
+    g_specMapChecked = true;
+    g_specMapExists = exists;
+    g_specMapPath = path;
+    g_specMapTime = stamp;
+    g_specMap.clear();
+    if (!exists) return;
+    std::wstring text = FromUtf8(ReadBytes(path));
+    size_t pos = 0;
+    while (pos < text.size())
+    {
+        size_t eol = text.find(L'\n', pos);
+        if (eol == std::wstring::npos) eol = text.size();
+        std::wstring line = text.substr(pos, eol - pos);
+        pos = eol + 1;
+        if (!line.empty() && line[line.size() - 1] == L'\r') line.erase(line.size() - 1);
+        if (Trim(line).empty() || line[0] == L'#') continue; // comment / header
+        std::vector<std::wstring> f; // ID, kind, label, behavior, screen
+        size_t start = 0;
+        for (;;)
+        {
+            size_t tab = line.find(L'\t', start);
+            if (tab == std::wstring::npos) { f.push_back(Trim(line.substr(start))); break; }
+            f.push_back(Trim(line.substr(start, tab - start)));
+            start = tab + 1;
+        }
+        std::wstring id = ToSpecId(f[0]);
+        if (id.empty() || g_specMap.find(id) != g_specMap.end()) continue; // first row wins
+        SpecInfo s;
+        if (f.size() > 1) s.kind = f[1];
+        if (f.size() > 2) s.label = f[2];
+        if (f.size() > 3) s.behavior = f[3];
+        if (f.size() > 4) s.screen = f[4];
+        g_specMap.insert(std::make_pair(id, s));
+    }
+}
+
+const SpecInfo* FindSpec(const std::wstring& specId)
+{
+    if (specId.empty()) return nullptr;
+    std::map<std::wstring, SpecInfo>::const_iterator it = g_specMap.find(specId);
+    return it == g_specMap.end() ? nullptr : &it->second;
+}
+
+// Whitespace collapsed; more than kLabelChars characters -> first kLabelChars + U+2026.
+std::wstring ShortLabel(const std::wstring& s)
+{
+    std::wstring o = Clip(s, static_cast<size_t>(-1));
+    if (o.size() <= kLabelChars) return o;
+    size_t n = kLabelChars;
+    if (o[n - 1] >= 0xD800 && o[n - 1] <= 0xDBFF) --n; // do not split a surrogate pair
+    return o.substr(0, n) + L"\u2026";
+}
+
+// "SCR01-BTN-SUBMIT \u00B7 label"; an ID missing from an existing spec-map gets " ?" when markUnknown.
+std::wstring SpecCaption(const std::wstring& specId, bool markUnknown)
+{
+    const SpecInfo* s = FindSpec(specId);
+    if (!s) return markUnknown && g_specMapExists ? specId + L" ?" : specId;
+    std::wstring label = ShortLabel(s->label);
+    return label.empty() ? specId : specId + L" \u00B7 " + label;
+}
+
 // ---------- windows ----------
 std::wstring ClassOf(HWND h)
 {
@@ -620,7 +759,7 @@ bool IsOurWindow(HWND h)
     HWND root = GetAncestor(h, GA_ROOT);
     if (root == g_highlight || (g_commentWnd && root == g_commentWnd)) return true;
     std::wstring c = ClassOf(root);
-    return c == kToastClass || c == kHighlightClass || c == kCommentClass;
+    return c == kToastClass || c == kHighlightClass || c == kCommentClass || c == kLabelClass;
 }
 
 bool IsMenuWindow(HWND h)
@@ -733,7 +872,8 @@ std::wstring LabelOf(const Target& t)
     std::wstring spec = SpecForTarget(t, nativeId, attr, self, header);
     std::wstring type = t.customId.empty() ? FriendlyType(t.hwnd) : L"item " + t.customId;
     if (spec.empty()) return type;
-    return self ? spec : type + L" \u2282 " + spec;
+    std::wstring caption = SpecCaption(spec, false); // "ID \u00b7 label" when the spec-map knows the ID
+    return self ? caption : type + L" \u2282 " + caption;
 }
 
 std::wstring LabelBefore(HWND h)
@@ -793,6 +933,13 @@ Pin BuildPin(const Target& t, POINT pt)
     {
         p.specIdAttr = attr;
         p.specIdFrom = self ? L"self" : L"ancestor";
+        LoadSpecMap();
+        if (const SpecInfo* si = FindSpec(p.specId))
+        {
+            p.hasSpecInfo = true;
+            p.specLabel = si->label;
+            p.specBehavior = si->behavior;
+        }
     }
     if (t.index >= 0) p.specIndex = Int(t.index);
     std::wstring type = FriendlyType(t.hwnd);
@@ -955,6 +1102,11 @@ std::wstring ToJson(const Pin& p)
     AddJsonStr(o, L"specIdAttr", p.specIdAttr, false);
     AddJsonStr(o, L"specIdFrom", p.specIdFrom, false);
     AddJsonStr(o, L"specIndex", p.specIndex, false);
+    if (p.hasSpecInfo)
+    {
+        AddJson(o, L"specLabel", J(p.specLabel));
+        AddJson(o, L"specBehavior", J(p.specBehavior));
+    }
     AddJsonStr(o, L"nativeId", p.nativeId, false);
     AddJsonStr(o, L"componentHint", p.componentHint, true);
     AddJsonStr(o, L"source", p.source, false);
@@ -1019,6 +1171,11 @@ std::wstring ToMarkdownSection(const Pin& p)
     if (!p.specIdFrom.empty()) info += (info.empty() ? L"" : L", ") + p.specIdFrom;
     if (!p.specIndex.empty()) info += (info.empty() ? L"" : L", ") + std::wstring(L"index ") + p.specIndex;
     Line(o, L"specId", p.specId.empty() ? std::wstring(L"(none)") : Code(p.specId) + (info.empty() ? L"" : L" (" + info + L")"));
+    if (p.hasSpecInfo)
+    {
+        Line(o, L"specLabel", p.specLabel.empty() ? std::wstring(L"(none)") : p.specLabel);
+        Line(o, L"specBehavior", p.specBehavior.empty() ? std::wstring(L"(none)") : p.specBehavior);
+    }
     if (!p.nativeId.empty()) Line(o, L"nativeId", Code(p.nativeId));
     Line(o, L"componentHint", (p.componentHint.empty() ? std::wstring(L"(none)") : Code(p.componentHint)) + L" (" + p.platform + L")");
     if (!p.source.empty()) Line(o, L"source", Code(p.source));
@@ -1277,6 +1434,13 @@ struct CommentState
 };
 CommentState* g_comment = nullptr;
 
+// Lines of the details text shown above the comment box (3..6).
+int InfoLines(const std::wstring& details)
+{
+    int lines = 1 + static_cast<int>(std::count(details.begin(), details.end(), L'\n'));
+    return (std::max)(3, (std::min)(6, lines));
+}
+
 void LayoutComment(HWND dlg)
 {
     RECT rc;
@@ -1286,7 +1450,7 @@ void LayoutComment(HWND dlg)
     int lineH = MulDiv(18, dpi, 96);
     int btnH = MulDiv(28, dpi, 96);
     int btnW = MulDiv(140, dpi, 96);
-    int infoH = lineH * 3;
+    int infoH = lineH * InfoLines(WindowText(GetDlgItem(dlg, kInfoId)));
     MoveWindow(GetDlgItem(dlg, kInfoId), m, m, rc.right - 2 * m, infoH, TRUE);
     MoveWindow(GetDlgItem(dlg, kEditId), m, m + infoH + m / 2, rc.right - 2 * m, rc.bottom - (m + infoH + m / 2) - btnH - 2 * m, TRUE);
     MoveWindow(GetDlgItem(dlg, kCancelId), rc.right - m - btnW, rc.bottom - m - btnH, btnW, btnH, TRUE);
@@ -1342,7 +1506,7 @@ std::wstring AskComment(HWND owner, const std::wstring& title, const std::wstrin
     st.ok = false;
     int dpi = static_cast<int>(DpiOf(owner));
     int w = MulDiv(480, dpi, 96);
-    int hgt = MulDiv(300, dpi, 96);
+    int hgt = MulDiv(300 + 18 * (InfoLines(details) - 3), dpi, 96);
     RECT area;
     if (!owner || !GetWindowRect(owner, &area)) SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kCommentClass, title.c_str(),
@@ -1396,6 +1560,287 @@ std::wstring AskComment(HWND owner, const std::wstring& title, const std::wstrin
     return st.ok ? st.text : std::wstring();
 }
 
+// ---------- label view (references/spec-labels-and-mentions.md section 2) ----------
+// Ctrl+Alt+Shift+T: every visible control whose OWN id maps to a spec ID gets a dashed outline and an
+// "ID \u00B7 label" tag. Drawn on click-through layered windows owned by each top-level window of this thread.
+HFONT LabelFont(UINT dpi)
+{
+    std::map<UINT, HFONT>::iterator it = g_labelFonts.find(dpi);
+    if (it != g_labelFonts.end()) return it->second;
+    EnsureFont();
+    LOGFONTW lf;
+    ZeroMemory(&lf, sizeof(lf));
+    HFONT f = nullptr;
+    if (GetObjectW(g_font, sizeof(lf), &lf))
+    {
+        lf.lfHeight = -MulDiv(11, static_cast<int>(dpi), 96); // 11px at 96 DPI, same face as the overlay font
+        lf.lfWidth = 0;
+        f = CreateFontIndirectW(&lf);
+    }
+    if (!f) return g_font; // not cached: g_font is never deleted here
+    g_labelFonts[dpi] = f;
+    return f;
+}
+
+LRESULT CALLBACK LabelProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_NCHITTEST: return HTTRANSPARENT;
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_ERASEBKGND: return 1;
+    case WM_NCDESTROY: g_labelLayers.erase(h); break; // also when the owner window is destroyed
+    case WM_PAINT:
+    {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        HBRUSH key = CreateSolidBrush(kColorKey);
+        FillRect(dc, &rc, key);
+        DeleteObject(key);
+        std::map<HWND, LabelLayer>::const_iterator it = g_labelLayers.find(h);
+        if (it != g_labelLayers.end())
+        {
+            const LabelLayer& layer = it->second;
+            SetBkMode(dc, TRANSPARENT); // dash gaps stay color-keyed (see-through)
+            HPEN pen = CreatePen(PS_DASH, 1, kLabelLine);
+            HGDIOBJ oldPen = SelectObject(dc, pen);
+            HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            for (size_t i = 0; i < layer.items.size(); ++i)
+                Rectangle(dc, layer.items[i].box.left, layer.items[i].box.top, layer.items[i].box.right, layer.items[i].box.bottom);
+            SelectObject(dc, oldBrush);
+            SelectObject(dc, oldPen);
+            DeleteObject(pen);
+            HBRUSH back = CreateSolidBrush(kLabelBack);
+            SetTextColor(dc, RGB(255, 255, 255));
+            HGDIOBJ oldFont = SelectObject(dc, LabelFont(layer.dpi));
+            for (size_t i = 0; i < layer.items.size(); ++i)
+            {
+                RECT tr = layer.items[i].tag;
+                FillRect(dc, &tr, back);
+                DrawTextW(dc, layer.items[i].text.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
+            if (!layer.more.empty())
+            {
+                RECT tr = layer.moreBox;
+                FillRect(dc, &tr, back);
+                DrawTextW(dc, layer.more.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
+            SelectObject(dc, oldFont);
+            DeleteObject(back);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+BOOL CALLBACK CollectWindows(HWND h, LPARAM lp)
+{
+    reinterpret_cast<std::vector<HWND>*>(lp)->push_back(h);
+    return TRUE;
+}
+
+// The part of the control not clipped away by its parents' client areas (screen coordinates).
+bool VisibleRect(HWND c, RECT& vis)
+{
+    if (!GetWindowRect(c, &vis) || IsRectEmpty(&vis)) return false;
+    HWND desktop = GetDesktopWindow();
+    for (HWND p = GetAncestor(c, GA_PARENT); p && p != desktop; p = GetAncestor(p, GA_PARENT))
+    {
+        RECT cr;
+        if (!GetClientRect(p, &cr)) return false;
+        MapWindowPoints(p, nullptr, reinterpret_cast<POINT*>(&cr), 2);
+        if (!IntersectRect(&vis, &vis, &cr)) return false;
+        if (!(GetWindowLongW(p, GWL_STYLE) & WS_CHILD)) break;
+    }
+    return true;
+}
+
+bool SameLayer(const LabelLayer& a, const LabelLayer& b)
+{
+    if (!EqualRect(&a.frame, &b.frame) || a.dpi != b.dpi || a.more != b.more || !EqualRect(&a.moreBox, &b.moreBox) ||
+        a.items.size() != b.items.size())
+        return false;
+    for (size_t i = 0; i < a.items.size(); ++i)
+        if (!EqualRect(&a.items[i].box, &b.items[i].box) || !EqualRect(&a.items[i].tag, &b.items[i].tag) || a.items[i].text != b.items[i].text)
+            return false;
+    return true;
+}
+
+// Tag above the element's top-left corner (inside when there is no room), kept inside the layer.
+void LayoutTags(LabelLayer& layer)
+{
+    HDC dc = GetDC(nullptr);
+    HGDIOBJ oldFont = SelectObject(dc, LabelFont(layer.dpi));
+    int dpi = static_cast<int>(layer.dpi);
+    int padX = MulDiv(4, dpi, 96);
+    int padY = MulDiv(1, dpi, 96);
+    int fw = layer.frame.right - layer.frame.left;
+    int fh = layer.frame.bottom - layer.frame.top;
+    for (size_t i = 0; i < layer.items.size(); ++i)
+    {
+        LabelItem& it = layer.items[i];
+        SIZE sz = {};
+        GetTextExtentPoint32W(dc, it.text.c_str(), static_cast<int>(it.text.size()), &sz);
+        int w = sz.cx + 2 * padX;
+        int hgt = sz.cy + 2 * padY;
+        int x = it.box.left;
+        int y = it.box.top - hgt;
+        if (y < 0) y = it.box.top;
+        if (x + w > fw) x = fw - w;
+        if (x < 0) x = 0;
+        SetRect(&it.tag, x, y, x + w, y + hgt);
+    }
+    if (!layer.more.empty())
+    {
+        SIZE sz = {};
+        GetTextExtentPoint32W(dc, layer.more.c_str(), static_cast<int>(layer.more.size()), &sz);
+        int w = sz.cx + 2 * padX;
+        int hgt = sz.cy + 2 * padY;
+        SetRect(&layer.moreBox, (std::max)(0, fw - w - padX), (std::max)(0, fh - hgt - padX), 0, 0);
+        layer.moreBox.right = layer.moreBox.left + w;
+        layer.moreBox.bottom = layer.moreBox.top + hgt;
+    }
+    SelectObject(dc, oldFont);
+    ReleaseDC(nullptr, dc);
+}
+
+void RefreshLabels()
+{
+    if (!g_labelsOn) return;
+    LoadSpecMap();
+    if (!g_idsLoaded) LoadResourceIds(nullptr);
+    EnsureFont();
+    std::vector<HWND> tops;
+    EnumThreadWindows(GetCurrentThreadId(), CollectWindows, reinterpret_cast<LPARAM>(&tops));
+    std::vector<LabelLayer> wanted;
+    size_t drawn = 0, overflow = 0;
+    size_t overflowLayer = static_cast<size_t>(-1);
+    for (size_t t = 0; t < tops.size(); ++t)
+    {
+        HWND top = tops[t];
+        if (!IsWindowVisible(top) || IsIconic(top) || IsOurWindow(top) || IsMenuWindow(top)) continue;
+        if (GetWindowLongW(top, GWL_STYLE) & WS_CHILD) continue;
+        LabelLayer layer;
+        layer.owner = top;
+        if (!GetWindowRect(top, &layer.frame) || IsRectEmpty(&layer.frame)) continue;
+        layer.dpi = DpiOf(top);
+        std::vector<HWND> kids;
+        EnumChildWindows(top, CollectWindows, reinterpret_cast<LPARAM>(&kids));
+        bool overflowHere = false;
+        for (size_t k = 0; k < kids.size(); ++k)
+        {
+            HWND c = kids[k];
+            if (!IsWindowVisible(c) || !(GetWindowLongW(c, GWL_STYLE) & WS_CHILD)) continue;
+            std::wstring spec = ToSpecId(IdName(GetDlgCtrlID(c), nullptr)); // own id only, never an ancestor's
+            if (spec.empty()) continue;
+            RECT vis;
+            if (!VisibleRect(c, vis)) continue;
+            if (drawn >= kLabelMax) { ++overflow; overflowHere = true; continue; }
+            ++drawn;
+            LabelItem item;
+            item.box = vis;
+            OffsetRect(&item.box, -layer.frame.left, -layer.frame.top);
+            SetRectEmpty(&item.tag);
+            item.text = SpecCaption(spec, true);
+            layer.items.push_back(item);
+        }
+        if (layer.items.empty() && !overflowHere) continue;
+        if (overflowHere && overflowLayer == static_cast<size_t>(-1)) overflowLayer = wanted.size();
+        wanted.push_back(layer);
+    }
+    if (overflow && overflowLayer < wanted.size()) wanted[overflowLayer].more = L"+" + Int(static_cast<long long>(overflow));
+    for (size_t i = 0; i < wanted.size(); ++i) LayoutTags(wanted[i]);
+
+    // drop layers whose owner no longer needs one
+    std::vector<HWND> stale;
+    for (std::map<HWND, LabelLayer>::const_iterator it = g_labelLayers.begin(); it != g_labelLayers.end(); ++it)
+    {
+        bool keep = IsWindow(it->first) != FALSE;
+        if (keep)
+        {
+            keep = false;
+            for (size_t i = 0; i < wanted.size() && !keep; ++i) keep = wanted[i].owner == it->second.owner;
+        }
+        if (!keep) stale.push_back(it->first);
+    }
+    for (size_t i = 0; i < stale.size(); ++i)
+    {
+        if (IsWindow(stale[i])) DestroyWindow(stale[i]);
+        g_labelLayers.erase(stale[i]);
+    }
+
+    HINSTANCE hi = GetModuleHandleW(nullptr);
+    for (size_t i = 0; i < wanted.size(); ++i)
+    {
+        const LabelLayer& want = wanted[i];
+        HWND wnd = nullptr;
+        for (std::map<HWND, LabelLayer>::const_iterator it = g_labelLayers.begin(); it != g_labelLayers.end() && !wnd; ++it)
+            if (it->second.owner == want.owner) wnd = it->first;
+        bool changed = true;
+        if (!wnd)
+        {
+            wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kLabelClass, L"", WS_POPUP,
+                                  want.frame.left, want.frame.top, want.frame.right - want.frame.left, want.frame.bottom - want.frame.top,
+                                  want.owner, nullptr, hi, nullptr); // owned: stays just above its window, hides with it
+            if (!wnd) continue;
+            SetLayeredWindowAttributes(wnd, kColorKey, 0, LWA_COLORKEY);
+            g_labelLayers[wnd] = want;
+        }
+        else
+        {
+            changed = !SameLayer(g_labelLayers[wnd], want);
+            if (changed) g_labelLayers[wnd] = want;
+        }
+        // keep the layer directly above its owner (not above other apps' windows)
+        HWND prev = GetWindow(want.owner, GW_HWNDPREV);
+        UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        HWND after = HWND_TOP;
+        if (prev == wnd) flags |= SWP_NOZORDER;
+        else if (prev && !((GetWindowLongW(prev, GWL_EXSTYLE) & WS_EX_TOPMOST) && !(GetWindowLongW(want.owner, GWL_EXSTYLE) & WS_EX_TOPMOST)))
+            after = prev;
+        RECT cur;
+        GetWindowRect(wnd, &cur);
+        if (!(flags & SWP_NOZORDER) || !EqualRect(&cur, &want.frame) || !IsWindowVisible(wnd))
+            SetWindowPos(wnd, after, want.frame.left, want.frame.top, want.frame.right - want.frame.left, want.frame.bottom - want.frame.top, flags);
+        if (changed) InvalidateRect(wnd, nullptr, FALSE);
+    }
+}
+
+VOID CALLBACK LabelTimerProc(HWND, UINT, UINT_PTR, DWORD)
+{
+    RefreshLabels();
+}
+
+void RegisterClasses();
+
+void ShowLabels()
+{
+    if (g_labelsOn) return;
+    EnsureFont();
+    RegisterClasses();
+    g_labelsOn = true;
+    RefreshLabels();
+    g_labelTimer = SetTimer(nullptr, 0, kLabelRefreshMs, LabelTimerProc);
+}
+
+// Off: timer, every layer window and the label fonts are released.
+void HideLabels()
+{
+    g_labelsOn = false;
+    if (g_labelTimer) KillTimer(nullptr, g_labelTimer);
+    g_labelTimer = 0;
+    std::map<HWND, LabelLayer> layers;
+    layers.swap(g_labelLayers);
+    for (std::map<HWND, LabelLayer>::const_iterator it = layers.begin(); it != layers.end(); ++it)
+        if (IsWindow(it->first)) DestroyWindow(it->first);
+    for (std::map<UINT, HFONT>::const_iterator it = g_labelFonts.begin(); it != g_labelFonts.end(); ++it) DeleteObject(it->second);
+    g_labelFonts.clear();
+}
+
 void RegisterClasses()
 {
     HINSTANCE hi = GetModuleHandleW(nullptr);
@@ -1410,6 +1855,9 @@ void RegisterClasses()
     wc.lpfnWndProc = ToastProc;
     wc.lpszClassName = kToastClass;
     RegisterClassExW(&wc);
+    wc.lpfnWndProc = LabelProc;
+    wc.lpszClassName = kLabelClass;
+    RegisterClassExW(&wc);
     wc.lpfnWndProc = CommentProc;
     wc.lpszClassName = kCommentClass;
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
@@ -1417,15 +1865,32 @@ void RegisterClasses()
 }
 
 // ---------- review mode ----------
+HWND g_hoverHwnd = nullptr;
+UINT_PTR g_watchTimer = 0;
+
+// Hide the border when the hovered control or its window is hidden, closed or navigated away.
+void CALLBACK WatchTimerProc(HWND, UINT, UINT_PTR, DWORD)
+{
+    if (g_suspended || !g_highlight || !IsWindowVisible(g_highlight)) return;
+    if (g_hoverHwnd && IsWindow(g_hoverHwnd) && IsWindowVisible(g_hoverHwnd)) return;
+    HideHighlight();
+    g_hoverHwnd = nullptr;
+}
+
 void Enable()
 {
+    if (!g_idsLoaded) LoadResourceIds(nullptr);
+    LoadSpecMap(); // hover labels show "ID \u00B7 label"
     g_active = true;
+    if (!g_watchTimer) g_watchTimer = SetTimer(nullptr, 0, 200, WatchTimerProc);
     Toast(GetActiveWindow(), kModeOn);
 }
 
 void Disable()
 {
     g_active = false;
+    if (g_watchTimer) { KillTimer(nullptr, g_watchTimer); g_watchTimer = 0; }
+    g_hoverHwnd = nullptr;
     HideHighlight();
 }
 
@@ -1438,6 +1903,7 @@ void Hover(HWND hwnd, POINT pt)
     swprintf_s(key, L"%p|%d|%ld,%ld,%ld,%ld", static_cast<void*>(t.hwnd), t.index, t.screen.left, t.screen.top, t.screen.right, t.screen.bottom);
     if (g_hoverKey == key) return;
     g_hoverKey = key;
+    g_hoverHwnd = t.hwnd;
     ShowHighlight(t.screen, LabelOf(t));
 }
 
@@ -1452,6 +1918,15 @@ void Pick(HWND hwndMsg, POINT pt)
     ShowHighlight(t.screen, LabelOf(t));
     std::wstring title = kTitlePrefix + (p.specId.empty() ? p.componentHint : p.specId);
     std::wstring details = (p.specId.empty() ? std::wstring(kNoSpec) : p.specId) + L"  \u00B7  " + p.componentHint;
+    if (const SpecInfo* si = p.hasSpecInfo ? FindSpec(p.specId) : nullptr)
+    {
+        // design spec row: "label  \u00B7  screen" then the behavior
+        std::wstring head = Clip(si->label, 60);
+        std::wstring screen = Clip(si->screen, 40);
+        if (!screen.empty()) head += (head.empty() ? L"" : L"  \u00B7  ") + screen;
+        if (!head.empty()) details += L"\n" + head;
+        if (!si->behavior.empty()) details += L"\n" + Clip(si->behavior, 120);
+    }
     if (!p.source.empty()) details += L"\n" + p.source;
     if (!p.textSnippet.empty()) details += L"\n\"" + p.textSnippet + L"\"";
     std::wstring comment = Trim(AskComment(root, title, details));
@@ -1512,6 +1987,11 @@ LRESULT CALLBACK KeyboardProc(int code, WPARAM wParam, LPARAM lParam)
             if ((lParam & 0x40000000) == 0) { if (g_active) Disable(); else Enable(); } // ignore auto-repeat
             return 1;
         }
+        if (wParam == 'T' && ctrl && alt && shift) // spec labels, independent of review mode
+        {
+            if ((lParam & 0x40000000) == 0) { if (g_labelsOn) HideLabels(); else ShowLabels(); }
+            return 1;
+        }
         if (g_active && wParam == VK_ESCAPE)
         {
             Disable();
@@ -1537,8 +2017,9 @@ void Install(const wchar_t* resourceHeader)
     g_mouseHook = SetWindowsHookExW(WH_MOUSE, MouseProc, nullptr, tid);
     g_keyHook = SetWindowsHookExW(WH_KEYBOARD, KeyboardProc, nullptr, tid);
     std::wstring msg = std::wstring(L"[") + kSentinel + L"] DevReviewOverlay v" + kVersion +
-                       L" installed. Ctrl+Alt+Shift+R toggles review mode. Pins: " + ProjectRoot() + L"\\.review; resource.h: " +
-                       (g_headers.empty() ? std::wstring(L"(not found)") : g_headers[0]) + L"\n";
+                       L" installed. Ctrl+Alt+Shift+R toggles review mode, Ctrl+Alt+Shift+T spec labels. Pins: " + ProjectRoot() +
+                       L"\\.review; resource.h: " + (g_headers.empty() ? std::wstring(L"(not found)") : g_headers[0]) +
+                       L"; spec-map: " + SpecMapPath() + L"\n";
     OutputDebugStringW(msg.c_str());
 }
 
@@ -1548,7 +2029,8 @@ void Uninstall()
     if (g_keyHook) UnhookWindowsHookEx(g_keyHook);
     g_mouseHook = nullptr;
     g_keyHook = nullptr;
-    g_active = false;
+    Disable(); // also stops the hover watch timer
+    HideLabels();
     if (g_highlight) DestroyWindow(g_highlight);
     g_highlight = nullptr;
 }
@@ -1566,6 +2048,16 @@ void Toggle()
 void SetCustomHitTest(CustomHitTestFn fn)
 {
     g_customHitTest = fn;
+}
+
+void ToggleLabels()
+{
+    if (g_labelsOn) HideLabels(); else ShowLabels();
+}
+
+bool LabelsVisible()
+{
+    return g_labelsOn;
 }
 } // namespace DevReview
 

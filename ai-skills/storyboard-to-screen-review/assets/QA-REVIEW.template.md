@@ -36,6 +36,19 @@
 - 핀 찾는 순서: `specId` grep(데스크톱 표기 포함, contract §2) → `source` → `selector` → `textSnippet`. 그래도 못 찾으면 `needs-info`.
 - 상태 돌려주기: 웹은 `.review/status.json`(`{"pins":[{"pinId":"R-001","status":"resolved"}]}`)을 만들어 오버레이 툴바 **불러오기**, 데스크톱은 `.review/pins.md` 섹션 제목의 상태를 고친다.
 
+### ➕ v3 추가: `@핀` 지목 오더 기록 (PR 본문과 같은 표)
+
+오더: "<사용자 오더 원문, 예: @R-003 @R-005 고쳐줘>"
+
+| 핀 | 요소 | 요청 | 고친 곳 | 확인 방법 | 상태 |
+|---|---|---|---|---|---|
+| R-003 | `SCR01-BTN-SUBMIT` (주문하기) | 버튼 더 크게 | `src/OrderForm.tsx:42` | `/order`에서 버튼 높이 48px | resolved |
+| R-007 | `SCR01-INP-MEMO` | 색 바꾸기 | — | 어떤 색인지 질문 남김 | needs-info |
+
+- 요소 칸: `specId` + spec-map 라벨(`specLabel`). 반복 항목은 `[인덱스]`.
+- 상태는 `python <skill>/scripts/pin-status.py --root . --status resolved R-003`으로 바꾼다(`.review/pins.jsonl`·`pins.md` 갱신, 웹 오버레이는 수신기로 자동 반영). 수동 `status.json` 불러오기는 필요 없다.
+- 오더에 없는 핀은 이 표에 넣지 않는다(건드리지 않음). 오더에 있었는데 없는 번호는 "없는 핀"으로 한 줄.
+
 ## 4. 화면·상태 검수
 
 | Screen | 상태 | 명세대로? | 메모 |

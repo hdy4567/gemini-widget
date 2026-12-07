@@ -1,4 +1,4 @@
-# VisualReviewOverlay — 웹 (v2.0.0)
+# VisualReviewOverlay — 웹 (v3.1.0)
 
 클래스 원본은 `assets/dev-review-overlay.js` 한 파일이다(TypeScript 타입: `assets/dev-review-overlay.d.ts`). **다시 타이핑하지 말고 복사한다** — 프로젝트의 `dev/` 같은 개발 전용 폴더에 둔다. 공통 규칙(ID 문법·핀 형식·제거·핸드오프)은 `review-contract.md`.
 
@@ -37,6 +37,11 @@
 | `autoEnable` | `false` | 초기화하자마자 리뷰 모드 켜기 |
 | `textLimit` | `80` | `textSnippet` 최대 글자 수 |
 | `onPin` | `null` | 핀 저장 직후 호출되는 함수 `(pin) => {}` |
+| ➕ v3 `specMap` | `null` | 설계서 정보 객체 `{ "SCR01-BTN-SUBMIT": { label, behavior, kind, screen } }`. 있으면 아래 URL보다 우선 |
+| ➕ v3 `specMapUrl` | `null` | `build-spec-map.py`가 만든 TSV 주소. 없고 `endpoint`가 `…/pins`로 끝나면 같은 서버의 `…/spec-map`을 읽는다 |
+| ➕ v3 `labelHotkey` | `{ctrl:true, alt:true, shift:true, meta:false, code:'KeyT'}` | 설계서 라벨 보기 토글 키 |
+| ➕ v3 `showLabels` | `false` | 초기화하자마자 라벨 보기 켜기 |
+| ➕ v3 `statusPollMs` | `5000` | `endpoint`가 `…/pins`로 끝나면 이 간격으로 `…/pins/status`를 읽어 `pin-status.py`가 바꾼 상태를 반영(더 새로운 `updatedAt`만). `0`이면 끔 |
 
 ## 메서드와 이벤트
 
@@ -52,6 +57,9 @@
 | `copyMarkdown()` | 열린 핀을 클립보드로(실패하면 직접 복사할 창을 띄움). `Promise<boolean>` |
 | `getState()` · `setState(name)` | `?state=` 읽기·바꾸기 |
 | `destroy()` | 모든 리스너와 DOM 제거(싱글톤 해제) |
+| ➕ v3 `showLabels(on)` · `toggleLabels()` · `labelsOn` | 설계서 라벨 보기 켜기·끄기·현재 상태 |
+| ➕ v3 `getSpec(id)` | spec-map 항목 `{label, behavior, kind, screen}` 또는 `null`(`scr01_btn_submit`처럼 다른 표기도 정규화해서 찾음) |
+| ➕ v3 `reloadSpecMap()` | spec-map 다시 읽기. `Promise<항목 수>` |
 
 이벤트: 상태를 바꾸면 `window`에 `visual-review:state`(`event.detail.state`)가 발생한다. 프로토타입은 이것만 들으면 새로고침 없이 상태 화면을 바꿀 수 있다:
 
@@ -73,6 +81,8 @@ useEffect(() => {
 5. **핀 클릭** → 코멘트 수정, 상태 변경, 삭제.
 6. 툴바: `열린 핀 수(이 화면/전체)` · 상태 선택(`states` 옵션) · **복사**(열린 핀 → AI용 Markdown) · **JSON** 내보내기 · **불러오기**(AI가 만든 상태 JSON 반영) · **비우기** · 접기.
 7. `Esc`로 리뷰 모드를 끈다. 핀은 브라우저(`localStorage`)에 남는다.
+8. ➕ v3 **라벨 보기**: 툴바 `라벨` 버튼 또는 `Ctrl+Alt+Shift+T`. spec ID를 가진 요소마다 파란 점선과 `SCR01-BTN-SUBMIT · 주문하기` 라벨이 뜬다(명세에 없는 ID는 회색 `ID ?`). 라벨이 켜져 있어도 앱은 평소처럼 클릭·입력된다. 리뷰 모드와 따로 켜고 끈다.
+9. ➕ v3 AI가 `@R-003`을 고치고 `pin-status.py`로 resolved 처리하면, 수신기가 켜져 있는 동안 5초 안에 핀 색이 바뀐다(새로고침 불필요).
 
 ## ID 붙이기
 
@@ -177,6 +187,62 @@ function visualReview(): Plugin {
 export default defineConfig({ plugins: [visualReview()] });
 ```
 핀이 바뀔 때마다 `.review/pins.md`(열린 핀)와 `pins.jsonl`(전체)이 갱신된다 → AI에게 "리뷰 반영해"라고만 하면 된다. 서버를 `--host`로 LAN에 열어도 파일 저장은 localhost 요청만 받는다.
+
+### ➕ v3 추가: Vite — C. B + 설계서 라벨 · 핀 상태 동기화
+B 플러그인의 `configureServer` 안을 아래로 바꾼다(`overlay.js` 미들웨어와 `transformIndexHtml`은 B 그대로). 오버레이는 `endpoint: '/__review/pins'`에서 `/__review/spec-map`과 `/__review/pins/status`를 알아서 찾는다.
+```ts
+type Pin = { pinId: string; status?: string; updatedAt?: string; createdAt?: string; note?: string };
+const readPins = (): Pin[] => {
+  try { return fs.readFileSync(reviewDir + 'pins.jsonl', 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); }
+  catch { return []; }
+};
+// connect는 경로 앞부분으로 고른다 → '/__review/pins/status'를 '/__review/pins'보다 먼저 등록
+server.middlewares.use('/__review/spec-map', (req, res) => {
+  const file = process.env.DEV_REVIEW_SPEC_MAP || reviewDir + 'spec-map.tsv';
+  if (!local(req.headers.host)) { res.statusCode = 403; res.end(); return; }
+  if (!fs.existsSync(file)) { res.statusCode = 404; res.end('run build-spec-map.py'); return; }
+  res.setHeader('Content-Type', 'text/tab-separated-values; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(fs.readFileSync(file, 'utf8'));
+});
+server.middlewares.use('/__review/pins/status', (req, res) => {
+  if (!local(req.headers.host)) { res.statusCode = 403; res.end(); return; }
+  const out: Record<string, { status: string; updatedAt?: string }> = {};
+  for (const p of readPins()) out[p.pinId] = { status: p.status ?? 'open', updatedAt: p.updatedAt ?? p.createdAt };
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(out));
+});
+server.middlewares.use('/__review/pins', (req, res) => {
+  if (req.method !== 'POST' || !local(req.headers.host)) { res.statusCode = 403; res.end(); return; }
+  let body = '';
+  req.setEncoding('utf8');
+  req.on('data', (chunk) => { body += chunk; if (body.length > 2_000_000) req.destroy(); });
+  req.on('end', () => {
+    try {
+      const data = JSON.parse(body);
+      // pin-status.py가 디스크에 쓴 상태가 더 새로우면 유지(브라우저의 예전 사본이 덮어쓰지 않게)
+      const disk = new Map(readPins().map((p) => [p.pinId, p] as const));
+      const pins: Pin[] = (data.pins ?? []).map((p: Pin) => {
+        const d = disk.get(p.pinId);
+        return d?.updatedAt && d.updatedAt > (p.updatedAt ?? p.createdAt ?? '')
+          ? { ...p, status: d.status, updatedAt: d.updatedAt, ...(d.note ? { note: d.note } : {}) } : p;
+      });
+      const closed = new Set(pins.filter((p) => (p.status ?? 'open') !== 'open').map((p) => p.pinId));
+      const md = String(data.markdown ?? '').split(/^(?=## )/m).filter((s) => !closed.has(s.slice(3).split(' ')[0])).join('');
+      fs.mkdirSync(reviewDir, { recursive: true });
+      if (!fs.existsSync(reviewDir + '.gitignore')) fs.writeFileSync(reviewDir + '.gitignore', '*\n');
+      fs.writeFileSync(reviewDir + 'pins.md', md);
+      fs.writeFileSync(reviewDir + 'pins.jsonl', pins.map((p) => JSON.stringify(p) + '\n').join(''));
+      res.statusCode = 204;
+    } catch {
+      res.statusCode = 400;
+    }
+    res.end();
+  });
+});
+```
+Vite를 안 쓰면 `python <skill>/scripts/review-receiver.py --root .`(같은 세 경로를 내줌) + `endpoint: 'http://127.0.0.1:5179/pins'`.
 
 ### Webpack (CRA 포함)
 ```js
@@ -296,6 +362,8 @@ function attachReviewOverlay(win) {
 - **오버레이 안의 키·포커스 이벤트**는 캡처 단계에서 전파를 끊어 페이지 단축키·포커스 트랩이 가로채지 못하게 한다.
 - **핀 위치**: 요소 + 요소 안 비율로 저장 → 스크롤·리사이즈·리렌더 뒤에 같은 요소(같은 spec ID·인덱스·선택자)를 다시 찾아 그린다.
 - **저장**: `localStorage`(출처별). `endpoint`가 있으면 250ms 묶음으로 POST.
+- ➕ v3 **라벨 레이어**: Shadow DOM 안 `.labels`(`pointer-events: none`). 켜져 있을 때만 자기 spec ID가 있고 화면에 보이는 요소를 최대 300개(+N) 그리고, 스크롤·리사이즈·0.8초 타이머 때 최대 초당 2회 다시 그린다. 라벨 div는 재사용(풀)한다.
+- ➕ v3 **spec-map 읽기**: TSV 줄 중 ID가 spec ID 문법에 맞는 줄만 받는다 → 개발 서버가 모르는 주소에 index.html을 200으로 돌려줘도 "지도"로 오해하지 않는다.
 
 ## 함정
 
@@ -306,3 +374,5 @@ function attachReviewOverlay(win) {
 - **HMR·두 번 로드**: 이미 로드됐으면 다시 정의하지 않고, `initVisualReview()`는 싱글톤이다.
 - **보안 컨텍스트가 아닌 주소**(`http://192.168.x.x`): `navigator.clipboard`가 없어 `execCommand('copy')` → 그래도 안 되면 직접 복사할 창을 띄운다.
 - **입력값**: input·textarea·select·비밀번호의 값은 저장하지 않는다(라벨·placeholder만).
+- ➕ v3 **CSP `connect-src`**: 수신기가 다른 포트면(`http://127.0.0.1:5179`) 개발용 CSP에 그 주소를 넣어야 spec-map·상태 읽기가 된다. 막히면 라벨은 ID만, 핀 상태는 수동 **불러오기**로 돌아간다(오류 없음).
+- ➕ v3 **page CSS가 `[hidden]`을 덮는 경우**: `button { display: block }` 같은 규칙은 `hidden` 속성을 이긴다 → 실제로 보이는 요소라 라벨이 붙는다(정상 동작).

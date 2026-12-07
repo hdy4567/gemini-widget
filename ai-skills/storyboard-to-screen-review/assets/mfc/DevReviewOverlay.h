@@ -1,5 +1,5 @@
 // DevReviewOverlay.h - Figma-style click-to-review for MFC / Win32 apps. DEBUG ONLY.
-// Skill: storyboard-to-screen-review v2.0.0. Copy DevReviewOverlay.h/.cpp verbatim (ASCII only).
+// Skill: storyboard-to-screen-review v3.1.0. Copy DevReviewOverlay.h/.cpp verbatim (ASCII only).
 //
 // Install once on the UI thread after the main window exists, e.g. at the end of
 // CWinApp::InitInstance (MFC) or before the message loop (Win32):
@@ -13,6 +13,7 @@
 //     #endif
 //
 // Use: Ctrl+Alt+Shift+R toggles review mode -> click a control -> comment (Ctrl+Enter saves) -> Esc leaves.
+// Ctrl+Alt+Shift+T toggles spec labels (ID + label from <project>/.review/spec-map.tsv) on the app's controls.
 // Pins: clipboard (Markdown) + <project>/.review/pins.md and pins.jsonl.
 // Spec ID slot: resource.h symbol IDC_SCR01_BTN_SUBMIT (dialogs IDD_SCR01_...).
 // Build: DevReviewOverlay.cpp uses "Not Using Precompiled Headers" and is excluded from Release
@@ -36,5 +37,11 @@ namespace DevReview
     // into id, set rcItem (client coordinates) and return true. Return false to use the window itself.
     typedef bool (*CustomHitTestFn)(HWND hwnd, POINT ptClient, wchar_t* id, int idChars, RECT* rcItem);
     void SetCustomHitTest(CustomHitTestFn fn);
+
+    // Spec label view (Ctrl+Alt+Shift+T, independent of review mode): every visible control whose own
+    // resource.h name is a spec ID gets an "ID . label" tag from <project>/.review/spec-map.tsv
+    // (or the DEV_REVIEW_SPEC_MAP file). Click-through; refreshed at most twice per second while on.
+    void ToggleLabels();
+    bool LabelsVisible();
 }
 #endif
