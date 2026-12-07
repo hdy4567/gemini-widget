@@ -1,6 +1,6 @@
-# ⑤ Modbus RTU/TCP (PLC 통신)
+# ④-1 Modbus RTU/TCP (PLC 통신) — ④ 실습은 여기서 시작
 
-> Ch 10. 장비 SW 실무 · 실습 언어: C# (10-4만 C++/CLI 포함) · 훈련: `/train-grill-me-v2` (기본 모드 D 백지 설계 → 마지막에 F 코드 디펜스)
+> ④ 산업용 필드버스·워크플로우 · 실습 언어: C# · 훈련: `/train-grill-me-v2` (기본 모드 D 백지 설계 → 마지막에 F 코드 디펜스)
 
 ## 목표
 PLC 없이 Modbus 마스터를 만들고 3단계로 검증한다.

@@ -1,6 +1,6 @@
 # PC 기반 제어 커리큘럼
 
-3단 구조: **1단 기반**(Ch 1~7: 하드웨어·커널) → **2단 계층**(①~⑧: 응용·인프라) → **3단 응용 트랙**(Ch 8 머신 비전 → Ch 9 로봇 제어, Ch 10 장비 SW 실무).
+3단 구조: **1단 기반**(Ch 1~7: 하드웨어·커널) → **2단 계층**(①~⑨: 응용·인프라) → **3단 응용 트랙**(Ch 8 머신 비전 → Ch 9 로봇 제어, Ch 10 장비 SW 실무).
 앞 단을 전부 끝낼 필요는 없다. 각 소단위의 '다시 쓰는 앞 챕터'만 끝나 있으면 들어간다.
 
 - 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**, Ch 9-⑦(ROS 2·강화학습)만 **C++/Python**. Spring Boot는 쓰지 않는다(클라우드 CI/CD가 필요해지면 그때 추가).
@@ -22,6 +22,7 @@
 | Ch 3. OS (커널 경계) | ① 프로세스 & OS 핸들 수명 관리 | [`ch3-os/3-1-process-handles`](ch3-os/3-1-process-handles/TASK.md) | ☐ |
 | Ch 3. OS (커널 경계) | ② 커널 동기화 객체 & IPC | [`ch3-os/3-2-sync-ipc`](ch3-os/3-2-sync-ipc/TASK.md) | ☐ |
 | Ch 3. OS (커널 경계) | ③ 네이티브 시스템 콜 & COM 경계 | [`ch3-os/3-3-syscall-com`](ch3-os/3-3-syscall-com/TASK.md) | ☐ |
+| Ch 3. OS (커널 경계) | ④ 제조사 DLL 연동 (C++/CLI 래퍼, 콜백 마샬링) | [`ch3-os/3-4-vendor-dll-cppcli`](ch3-os/3-4-vendor-dll-cppcli/TASK.md) | ☐ |
 | Ch 4. 디스크 (스토리지) | ① OS 페이지 캐시 우회 & 블록 I/O | [`ch4-disk/4-1-pagecache-blockio`](ch4-disk/4-1-pagecache-blockio/TASK.md) | ☐ |
 | Ch 4. 디스크 (스토리지) | ② 바이트 직렬화 & 엔디언 | [`ch4-disk/4-2-serialization-endian`](ch4-disk/4-2-serialization-endian/TASK.md) | ☐ |
 | Ch 4. 디스크 (스토리지) | ③ 구조체 메모리 레이아웃 매핑 | [`ch4-disk/4-3-struct-layout`](ch4-disk/4-3-struct-layout/TASK.md) | ☐ |
@@ -47,10 +48,14 @@
 | ② 서버·API 프레임워크 | Ch 2, 5 | 웹·API 서버(ASP.NET Core, FastAPI, Nginx), RPC·게이트웨이(gRPC, Envoy, 리버스 프록시, 로드밸런서) | [`layers/L2-server-api`](layers/L2-server-api/TASK.md) | ☐ |
 | ③ 메시징·이벤트 브로커 | Ch 1, 4, 5 | IoT/설비 브로커(Mosquitto MQTT, Sparkplug B), 분산 스트리밍·큐(Kafka, RabbitMQ) | [`layers/L3-messaging-broker`](layers/L3-messaging-broker/TASK.md) | ☐ |
 | ④ 산업용 필드버스·워크플로우 | Ch 2, 5, 7 | 설비 프로토콜 스택(OPC UA, EtherCAT, PROFINET, CC-Link), SoftPLC 런타임, 분산 워크플로우 엔진(Temporal, Airflow) | [`layers/L4-fieldbus-workflow`](layers/L4-fieldbus-workflow/TASK.md) | ☐ |
+| └ ④-1 Modbus RTU/TCP (PLC 통신) — ④ 실습은 여기서 시작 | Ch5-1, Ch5-2, Ch7-4 | (소단위) | [`layers/L4-fieldbus-workflow/4-1-modbus-rtu-tcp`](layers/L4-fieldbus-workflow/4-1-modbus-rtu-tcp/TASK.md) | ☐ |
 | ⑤ AI 추론·그래픽·HMI 엔진 | Ch 2, 6 | AI 런타임(ONNX Runtime, TensorRT, CUDA, DirectML), 2D/UI 렌더러(Skia, Direct2D, WPF/Avalonia 렌더링 엔진) | [`layers/L5-ai-graphics-hmi`](layers/L5-ai-graphics-hmi/TASK.md) | ☐ |
+| └ ⑤-1 실시간 차트 | Ch1-2, Ch6-4 | (소단위) | [`layers/L5-ai-graphics-hmi/5-1-realtime-chart`](layers/L5-ai-graphics-hmi/5-1-realtime-chart/TASK.md) | ☐ |
 | ⑥ 보안·직렬화 미들웨어 | Ch 1, 2, 5 | 암호화 터널(TLS/SSL), 인증·인가(OAuth 2.0, JWT), 바이너리·텍스트 직렬화기(Protobuf, FlatBuffers, System.Text.Json) | [`layers/L6-security-serialization`](layers/L6-security-serialization/TASK.md) | ☐ |
+| └ ⑥-1 엑셀 리포트 출력 | Ch4-2, 상부 ① | (소단위) | [`layers/L6-security-serialization/6-1-excel-report`](layers/L6-security-serialization/6-1-excel-report/TASK.md) | ☐ |
 | ⑦ OS 가상화·컨테이너 인프라 | Ch 3 | 컨테이너·오케스트레이션(Docker, Kubernetes, etcd), 커널 격리(Linux namespaces/cgroups, Windows Job Objects, eBPF), 하이퍼바이저(Hyper-V, KVM) | [`layers/L7-virtualization-container`](layers/L7-virtualization-container/TASK.md) | ☐ |
 | ⑧ 런타임·컴파일러·관측성 | 언어↔하드웨어 번역·계측기 | .NET CLR, RyuJIT, NativeAOT, Wasm / OpenTelemetry, Prometheus, Wireshark, PerfView | [`layers/L8-runtime-observability`](layers/L8-runtime-observability/TASK.md) | ☐ |
+| ⑨ 앱 아키텍처·HMI 프레임워크 | Ch 3, 6 | WPF MVVM(CommunityToolkit.Mvvm), DI·Generic Host(Microsoft.Extensions.*), 로그(Serilog, NLog), 설정(appsettings.json·Options) | [`layers/L9-app-architecture-hmi`](layers/L9-app-architecture-hmi/TASK.md) | ☐ |
 
 ## 표 3. 응용 트랙 (Ch 8 → Ch 9, Ch 10)
 
@@ -68,11 +73,7 @@
 | Ch 9. 로봇 제어 | ⑤ 비전 + 로봇 | Ch8 | [`ch9-robot-control/9-5-vision-robot`](ch9-robot-control/9-5-vision-robot/TASK.md) | ☐ |
 | Ch 9. 로봇 제어 | ⑥ 안전 | Ch2-3, Ch3-2 | [`ch9-robot-control/9-6-safety`](ch9-robot-control/9-6-safety/TASK.md) | ☐ |
 | Ch 9. 로봇 제어 | ⑦ (선택) 이동 로봇·AMR·휴머노이드 & 강화학습 | 상부 ⑤ | [`ch9-robot-control/9-7-ros2-mobile-rl`](ch9-robot-control/9-7-ros2-mobile-rl/TASK.md) | ☐ |
-| Ch 10. 장비 SW 실무 | ① 장비 SW 기본 틀 | Ch6-4, Ch3-1 | [`ch10-equipment-sw/10-1-app-framework`](ch10-equipment-sw/10-1-app-framework/TASK.md) | ☐ |
-| Ch 10. 장비 SW 실무 | ② 레시피·알람·이력·사용자 권한 | 상부 ①, Ch4-2 | [`ch10-equipment-sw/10-2-recipe-alarm-auth`](ch10-equipment-sw/10-2-recipe-alarm-auth/TASK.md) | ☐ |
-| Ch 10. 장비 SW 실무 | ③ 리포트·차트 | Ch1-2, Ch6-4 | [`ch10-equipment-sw/10-3-report-chart`](ch10-equipment-sw/10-3-report-chart/TASK.md) | ☐ |
-| Ch 10. 장비 SW 실무 | ④ 제조사 DLL 연동 (C++/CLI 래퍼, 콜백 마샬링) | Ch3-3, Ch4-3 | [`ch10-equipment-sw/10-4-vendor-dll-cppcli`](ch10-equipment-sw/10-4-vendor-dll-cppcli/TASK.md) | ☐ |
-| Ch 10. 장비 SW 실무 | ⑤ Modbus RTU/TCP (PLC 통신) | Ch5-1, Ch5-2, Ch7-4 | [`ch10-equipment-sw/10-5-modbus-rtu-tcp`](ch10-equipment-sw/10-5-modbus-rtu-tcp/TASK.md) | ☐ |
+| Ch 10. 장비 SW 실무 | ① 레시피·알람·이력·사용자 권한 | 상부 ①·⑨, Ch4-2 | [`ch10-equipment-sw/10-1-recipe-alarm-auth`](ch10-equipment-sw/10-1-recipe-alarm-auth/TASK.md) | ☐ |
 
 ## 미확인 사항
 - 원본 이미지 2장과의 대조는 아직 직접 하지 않았다.
