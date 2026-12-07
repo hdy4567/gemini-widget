@@ -100,6 +100,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = -1
         if length <= 0 or length > MAX_BODY:
+            self.close_connection = True
+            if 0 < length <= 16 * MAX_BODY:  # drain it, or Windows resets the socket before the 413 arrives
+                left = length
+                while left > 0:
+                    chunk = self.rfile.read(min(65536, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
             return self._reply(413, "body missing or larger than 2 MB")
         try:
             data = json.loads(self.rfile.read(length).decode("utf-8"))

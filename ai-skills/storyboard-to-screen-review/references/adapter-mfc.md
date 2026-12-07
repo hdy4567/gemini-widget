@@ -5,6 +5,7 @@
 
 ## ID 슬롯
 - resource.h 심볼: `#define IDC_SCR01_BTN_SUBMIT 1012` → `SCR01-BTN-SUBMIT`. 대화상자는 `IDD_SCR01_ORDER`.
+  - 단, `IDD_` 이름은 **화면(창) 이름**이다: SCREEN-SPEC의 Route/Entry 칸에 적고, 핀에서는 `window`(제목)·`className`(`COrderDlg`)으로 식별된다. 런타임에는 대화상자 템플릿 ID를 알 수 없어 `specId`로 잡히지 않으며, `IDD_SCR01_ORDER`는 조각이 2개라 spec ID 문법(`SCR01-<종류>-<이름>`)에도 맞지 않는다. 이름 없는 컨트롤을 눌렀을 때 `specId`가 비는 것은 정상이다 → 리뷰할 컨트롤에 `IDC_SCR..` 이름을 준다.
 - 리소스 편집기에서 컨트롤 ID를 바꾸면 resource.h·.rc가 같이 바뀐다. 기존 `IDC_BUTTON1`은 의미가 없으니 리뷰할 화면은 SCREEN-SPEC ID로 바꿔 둔다.
 - 반복 항목: ListBox(`LB_ITEMFROMPOINT`)·ListView(`LVM_HITTEST`) 항목은 어댑터가 `specIndex`(0부터)를 채운다.
 - 직접 그리는 영역(`CView::OnDraw`, 차트, 오너드로 목록)은 아래 **사용자 히트 테스트**로 항목별 ID를 줄 수 있다.
