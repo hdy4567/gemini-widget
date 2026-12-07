@@ -3,7 +3,7 @@
 3단 구조: **1단 기반**(Ch 1~7: 하드웨어·커널) → **2단 계층**(①~⑨: 응용·인프라) → **3단 응용 트랙**(Ch 8 머신 비전 → Ch 9 로봇 제어, Ch 10 장비 SW 실무).
 앞 단을 전부 끝낼 필요는 없다. 각 소단위의 '다시 쓰는 앞 챕터'만 끝나 있으면 들어간다.
 
-- 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**, Ch 9-⑦(ROS 2·강화학습)만 **C++/Python**. Spring Boot는 쓰지 않는다(클라우드 CI/CD가 필요해지면 그때 추가).
+- 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**, Ch 9-⑦(ROS 2·강화학습)만 **C++/Python**. Spring Boot·AWS 등 클라우드는 다루지 않는다(과투자). DevOps는 Docker(⑦-1)·GitHub Actions(⑧-1)까지만.
 - 실습 방법: 각 소단위 폴더의 `TASK.md`를 읽고 `/train-grill-me-v2`를 부른다. 예: `curriculum/ch1-memory/1-1-stack-value-copy 를 D 모드로 훈련`
 - 코드는 각 폴더의 `practice/`에 직접 작성한다. 훈련 기록은 train-grill-me-v2 규칙대로 `.solo-build/`(git 제외)에 남는다.
 - 소단위 하나 = 졸업 단위 하나. F 모드 졸업 질문을 스스로 설명하면 체크한다.
@@ -54,7 +54,9 @@
 | ⑥ 보안·직렬화 미들웨어 | Ch 1, 2, 5 | 암호화 터널(TLS/SSL), 인증·인가(OAuth 2.0, JWT), 바이너리·텍스트 직렬화기(Protobuf, FlatBuffers, System.Text.Json) | [`layers/L6-security-serialization`](layers/L6-security-serialization/TASK.md) | ☐ |
 | └ ⑥-1 엑셀 리포트 출력 | Ch4-2, 상부 ① | (소단위) | [`layers/L6-security-serialization/6-1-excel-report`](layers/L6-security-serialization/6-1-excel-report/TASK.md) | ☐ |
 | ⑦ OS 가상화·컨테이너 인프라 | Ch 3 | 컨테이너·오케스트레이션(Docker, Kubernetes, etcd), 커널 격리(Linux namespaces/cgroups, Windows Job Objects, eBPF), 하이퍼바이저(Hyper-V, KVM) | [`layers/L7-virtualization-container`](layers/L7-virtualization-container/TASK.md) | ☐ |
+| └ ⑦-1 Docker (장비 옆 서버 띄우기) | 상부 ①·②·③, Ch3-1 | (소단위) | [`layers/L7-virtualization-container/7-1-docker-compose`](layers/L7-virtualization-container/7-1-docker-compose/TASK.md) | ☐ |
 | ⑧ 런타임·컴파일러·관측성 | 언어↔하드웨어 번역·계측기 | .NET CLR, RyuJIT, NativeAOT, Wasm / OpenTelemetry, Prometheus, Wireshark, PerfView | [`layers/L8-runtime-observability`](layers/L8-runtime-observability/TASK.md) | ☐ |
+| └ ⑧-1 GitHub Actions (빌드·테스트·릴리스 자동화) | 상부 ⑧, 상부 ⑨ | (소단위) | [`layers/L8-runtime-observability/8-1-github-actions-ci`](layers/L8-runtime-observability/8-1-github-actions-ci/TASK.md) | ☐ |
 | ⑨ 앱 아키텍처·HMI 프레임워크 | Ch 3, 6 | WPF MVVM(CommunityToolkit.Mvvm), DI·Generic Host(Microsoft.Extensions.*), 로그(Serilog, NLog), 설정(appsettings.json·Options) | [`layers/L9-app-architecture-hmi`](layers/L9-app-architecture-hmi/TASK.md) | ☐ |
 
 ## 표 3. 응용 트랙 (Ch 8 → Ch 9, Ch 10)

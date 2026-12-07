@@ -6,7 +6,7 @@
 컨테이너·오케스트레이션(Docker, Kubernetes, etcd), 커널 격리(Linux namespaces/cgroups, Windows Job Objects, eBPF), 하이퍼바이저(Hyper-V, KVM)
 
 ## 실습 과제
-Windows Job Object(P/Invoke)로 자식 프로세스의 메모리를 제한하고, 같은 개념이 컨테이너 cgroups와 어떻게 대응되는지 정리한다. (클라우드 CI/CD는 필요할 때)
+Windows Job Object(P/Invoke)로 자식 프로세스의 메모리를 제한하고, 같은 개념이 컨테이너 cgroups와 어떻게 대응되는지 정리한다. (Docker 실습은 ⑦-1)
 
 ## 하부 원리 연결
 이 계층의 완제품이 위 기반 챕터의 어떤 소단위 원리를 쓰는지 표로 정리한다 (완제품 | 쓰는 원리 | 소단위 폴더).
