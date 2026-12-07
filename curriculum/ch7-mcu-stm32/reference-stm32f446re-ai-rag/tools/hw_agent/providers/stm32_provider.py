@@ -26,9 +26,11 @@ class Stm32Provider(IHardwareProvider):
     Parses SVD for exact registers and contains reference clock/pinout knowledge.
     """
 
-    DEFAULT_SVD_PATH = Path(
+    _LOCAL_SVD_PATH = Path(__file__).resolve().parent / "STM32F446.svd"
+    _CUBE_SVD_PATH = Path(
         r"C:\ST\STM32CubeIDE_2.2.0\STM32CubeIDE\plugins\com.st.stm32cube.ide.mcu.productdb.debug_2.2.500.202605201745\resources\cmsis\STMicroelectronics_CMSIS_SVD\STM32F446.svd"
     )
+    DEFAULT_SVD_PATH = _LOCAL_SVD_PATH if _LOCAL_SVD_PATH.exists() else _CUBE_SVD_PATH
 
     # Bus mapping for STM32F446
     APB1_PERIPHERALS = {
