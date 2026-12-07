@@ -1,0 +1,3 @@
+# 실습 빌드 결과물 (dotnet build)
+bin/
+obj/
