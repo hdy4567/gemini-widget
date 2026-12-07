@@ -10,10 +10,7 @@
 // Requires .NET Framework 4.6.2+ or .NET Core 3.1+/.NET 5+ (UseWPF). C# 7.3 compatible.
 // Release-scan marker: VISUAL_REVIEW_OVERLAY_SENTINEL
 #if DEBUG
-#if NETCOREAPP3_0_OR_GREATER
-#nullable disable
-#endif
-#pragma warning disable
+#pragma warning disable // also silences nullable warnings; no #nullable here so C# 7.3 on .NET Core/5+ compiles
 
 namespace DevTools.Review
 {

@@ -44,7 +44,7 @@
 | 웹 (React·Vue·Svelte·Angular·HTML) | `data-spec-id` 속성 (없으면 `data-testid`·`data-test`·`data-cy`도 읽음) | `data-spec-id="SCR01-BTN-SUBMIT"` |
 | WPF | `AutomationProperties.AutomationId` (권장) · 대체로 `x:Name` | `AutomationProperties.AutomationId="SCR01-BTN-SUBMIT"` · `x:Name="SCR01_BTN_SUBMIT"` |
 | WinForms | 컨트롤 `Name`(디자이너 필드 이름) · ToolStrip 항목 `Name` | `SCR01_BTN_SUBMIT` |
-| MFC / Win32 | resource.h 심볼 | `IDC_SCR01_BTN_SUBMIT` (대화상자 `IDD_SCR01_ORDER`) |
+| MFC / Win32 | resource.h 심볼 | `IDC_SCR01_BTN_SUBMIT` (대화상자 `IDD_SCR01_ORDER` — 이건 화면(창) 이름이라 SCREEN-SPEC Route/Entry에 적는다. spec ID가 아니고 런타임에 템플릿 ID를 알 수 없어 핀에서는 `window`·`className`으로 식별) |
 | Tkinter | 위젯 `name=` (Tk 이름은 대문자로 시작할 수 없어 소문자) | `name="scr01_btn_submit"` |
 | 외부 피커 (UIA) | 앱이 내보내는 AutomationId (WPF·WinForms는 위와 같음, Win32는 컨트롤 ID 숫자 → resource.h로 이름 복원) | — |
 | 참고: Flutter · Qt · Android · iOS | `Key`/`Semantics(identifier:)` · `objectName` · `@+id/scr01_btn_submit` · `accessibilityIdentifier` | 이 스킬에 어댑터 없음. 같은 ID 규칙만 따른다 |
