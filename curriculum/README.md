@@ -1,6 +1,6 @@
 # PC 기반 제어 Software 커리큘럼
 
-직무 키워드 : C# (.NET / WPF / WinForms) 또는 C++ / MFC 옆에 SECS/GEM, Modbus, RS-232/485, TCP/IP, EtherCAT, 모션보드, PLC 연동, 카메라 SDK / OpenCV, 비동기/멀티스레드, 시퀀스 제어, 인터록(Interlock), 상태머신(State Machine), 알람 처리, 레시피 (Recipe)
+직무 키워드 : C# (.NET / WPF / WinForms) 또는 C++ / MFC 옆에 SECS/GEM, Modbus, RS-232/485, TCP/IP, EtherCAT, 모션보드, PLC 연동, 카메라 SDK / OpenCV, 비동기/멀티스레드, 시퀀스 제어, 인터록(Interlock),다축 동기 및 클럭, 상태머신(State Machine), 알람 처리, 제어 장비 레시피 (Recipe)
 
 
 3단 구조: **1단 기반**(Ch 1~7: 하드웨어·커널) → **2단 계층**(①~⑨: 응용·인프라) → **3단 응용 트랙**(Ch 8 머신 비전 → Ch 9 로봇 제어, Ch 10 장비 SW 실무).
