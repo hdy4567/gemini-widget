@@ -1,7 +1,11 @@
 # PC 기반 제어 Software 커리큘럼
 
+직무 키워드 : C# (.NET / WPF / WinForms) 또는 C++ / MFC 옆에 SECS/GEM, Modbus, RS-232/485, TCP/IP, EtherCAT, 모션보드, PLC 연동, 카메라 SDK / OpenCV, 비동기/멀티스레드, 시퀀스 제어, 인터록(Interlock), 상태머신(State Machine), 알람 처리, 레시피 (Recipe)
+
+
 3단 구조: **1단 기반**(Ch 1~7: 하드웨어·커널) → **2단 계층**(①~⑨: 응용·인프라) → **3단 응용 트랙**(Ch 8 머신 비전 → Ch 9 로봇 제어, Ch 10 장비 SW 실무).
 앞 단을 전부 끝낼 필요는 없다. 각 소단위의 '다시 쓰는 앞 챕터'만 끝나 있으면 들어간다.
+
 
 - 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**, Ch 9-⑦(ROS 2·강화학습)만 **C++/Python**. Spring Boot·AWS 등 클라우드는 다루지 않는다(과투자). DevOps는 Docker(⑦-1)·GitHub Actions(⑧-1)까지만.
 - 실습 방법: 각 소단위 폴더의 `TASK.md`를 읽고 `/train-grill-me-v2`를 부른다. 예: `curriculum/ch1-memory/1-1-stack-value-copy 를 D 모드로 훈련`
