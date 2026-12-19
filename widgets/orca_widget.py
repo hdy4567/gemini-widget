@@ -2,6 +2,7 @@
 Orca Bridge widget (run_orca.bat)
 - Drop a folder, shortcut or browser link on it. The original stays where it was; its address becomes a card
   in the 할 일 column of Orca's workspace board. Drops made while Orca is closed are added once it runs.
+- A browser tab or window can be dropped too: its page is added and the tab or window goes back (page_drag.py).
 - Below the waterline is the board, one section per column: click a row to open it in Orca, its circle when it is
   done, a heading to fold its section. The right-click menu moves a card to any column.
 - The sky follows the clock: every hour has its own (orca_sky.py).
@@ -35,6 +36,7 @@ import single_instance
 import win_shell
 from drop_target import Dragged, DropEvent, DropTarget
 from orca_sky import next_scene
+from page_drag import PageDrag
 
 SETTINGS_FILE = app_paths.data_file("orca_settings.json", migrate=False)
 PID_FILE = app_paths.data_file("orca_widget.pid", migrate=False)
@@ -46,6 +48,7 @@ LIVE_MS = 2_000             # how often the board is read while that is cheap (O
 REFRESH_SEC = 60            # otherwise it is read again with the CLI after this long,
 STALE_SEC = 20              # or after this long when the pointer enters the widget
 MAX_PICTURES = 5            # icons that fly home when many items are dropped together
+IN_FRONT_MS = 3_000         # how long the widget stays in front after a browser window was dropped on it
 
 PROGRESS = {ob.TODO: 0.0, "in-progress": 0.5, "in-review": 0.75, ob.DONE: 1.0}         # how full the circles are
 TO = {ob.TODO: "할 일로", "in-progress": "진행 중으로", "in-review": "검토 중으로", ob.DONE: "완료로"}
@@ -130,6 +133,9 @@ class OrcaWidget:
         self.photo: Optional[ImageTk.PhotoImage] = None
 
         self.drop_target: Optional[DropTarget] = None
+        self.page_drag: Optional[PageDrag] = None
+        self._lower: Optional[Callable[[], None]] = None  # set while the widget is in front of a held window
+        self._lower_job: Optional[str] = None
         self.dragged: Optional[Dragged] = None            # what is held over the widget right now
         self.reading: Optional[Dragged] = None            # what was just dropped, until its address is known
         self.notice: Optional[Notice] = None
@@ -235,6 +241,11 @@ class OrcaWidget:
             self.drop_target.revoke()
         self.drop_target = DropTarget(hwnd, self._events.put, "Orca 할 일", "%1에 추가")
         self.drop_target.register()
+        if self.page_drag:
+            self.page_drag.hwnd = hwnd
+        else:
+            self.page_drag = PageDrag(hwnd, self._events.put)
+            self.page_drag.start()
 
     def _relay(self):
         """Windows reports a drag in the middle of Tk's event handling, where no Tk call is allowed. This
@@ -243,6 +254,8 @@ class OrcaWidget:
             call_on_tk(self.root, self.on_drag, self._events.get())
 
     def on_drag(self, event: DropEvent):
+        if event.window:
+            self._step_forward(event.kind)
         if event.kind == "enter":
             self.dragged, self.entered_at = event.dragged, event.point
             self.splash_at = time.perf_counter()
@@ -253,6 +266,26 @@ class OrcaWidget:
             if event.kind == "drop":
                 self._take(event)
         self._wake()
+
+    def _step_forward(self, kind: str):
+        """A browser window covers the widget while it is held over it, and often again once it is back. So the
+        widget comes to the front meanwhile, and stays a moment to show what happened."""
+        if self._lower_job:
+            self.root.after_cancel(self._lower_job)
+            self._lower_job = None
+        if kind != "leave" and not self._lower:
+            self._lower = win_shell.lift(self.drop_target.hwnd)
+        if kind != "enter":
+            self._lower_job = self.root.after(IN_FRONT_MS if kind == "drop" else 0, self._step_back)
+
+    def _step_back(self):
+        busy = self.reading or self._deliveries           # what happened isn't known yet
+        if busy or self.view.controls and self.notice:    # or the pointer is here, maybe on its way to "undo"
+            self._lower_job = self.root.after(IN_FRONT_MS if busy else 500, self._step_back)
+            return
+        lower, self._lower, self._lower_job = self._lower, None, None
+        if lower and not self.always_on_top:              # it may have been switched on in the meantime
+            lower()
 
     def _pack(self, paths):
         """Looks up, while the item is still held, what its flight home will need."""
@@ -282,6 +315,8 @@ class OrcaWidget:
     @staticmethod
     def _read(dragged: Dragged):
         items, refused = [], []
+        if not dragged:                                   # a browser tab that was let go very quickly
+            return items, [ob.Unsupported("페이지 주소를 못 읽었어요", "한 번 더 놓아 주세요")]
         readers = [lambda p=p: ob.read_drop(p) for p in dragged.paths] or [lambda: ob.read_link(dragged.url, dragged.title)]
         for read in readers:
             try:
@@ -872,6 +907,7 @@ class OrcaWidget:
 
     def quit_app(self):
         self.save_settings()
+        self.page_drag.stop()
         self.drop_target.revoke()
         self.root.destroy()
         sys.exit(0)
