@@ -52,6 +52,7 @@ WIDGET_SPECS: List[WidgetSpec] = [
     WidgetSpec(widgetKey="earth", scriptName="earth_widget.py"),
     WidgetSpec(widgetKey="dev", scriptName="dev_widget.py"),
     WidgetSpec(widgetKey="photo", scriptName="photo_widget.py"),
+    WidgetSpec(widgetKey="orca", scriptName="orca_widget.py"),
 ]
 
 

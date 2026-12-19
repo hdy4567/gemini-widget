@@ -1,0 +1,428 @@
+"""Runs the real widget in a hidden window, with a fake Orca and without pictures flying over the screen."""
+import contextlib
+import json
+import os
+import threading
+import time
+import tkinter as tk
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import _test_env  # noqa: F401  (isolated data dir, must come first)
+import layout
+import orca_bridge as ob
+import orca_render as art
+import orca_widget as ow
+from drop_target import Dragged, DropEvent
+from test_orca_bridge import FakeCli, TempCase, make_shortcut
+
+
+class WidgetCase(TempCase):
+    def setUp(self):
+        super().setUp()
+        for path in (ow.SETTINGS_FILE, layout.LAYOUT_FILE):
+            if os.path.exists(path):
+                os.remove(path)
+        self.homes = {}
+        for target, name, value in ((ob, "is_running", lambda: not self.cli.closed), (ob, "show_app", mock.Mock()),
+                                    (ow.fly_home, "fly", mock.Mock()), (ow.desktop_pin, "set_desktop_pin", mock.Mock()),
+                                    (ow.logger, "error", mock.Mock()),
+                                    (ow.win_shell, "borrowed_focus", contextlib.nullcontext),
+                                    (ow.win_shell, "desktop_icon_centers", lambda paths: self.homes)):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.cli = FakeCli()
+        self.start()
+
+    def start(self):
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.widget = ow.OrcaWidget(self.root, ob.Bridge(ob.Orca(self.cli)))
+        self.addCleanup(self.stop, self.root, self.widget)
+        self.pump(lambda: self.widget.refreshed_at > 0 or self.cli.closed)
+
+    @staticmethod
+    def stop(root, widget):
+        widget.drop_target.revoke()
+        root.destroy()
+
+    def pump(self, until, timeout=4.0):
+        """Runs the real main loop (worker threads can only reach Tk while it runs) until something is true."""
+        end = time.time() + timeout
+
+        def check():
+            if until() or time.time() > end:
+                self.root.quit()
+            else:
+                self.root.after(4, check)
+
+        self.root.after(0, check)
+        self.root.mainloop()
+        if not until():
+            self.fail(f"nothing happened; the widget says {self.said()}")
+        self.widget.draw()
+
+    def said(self):
+        message = self.widget._message()
+        return message.title, message.detail, message.action
+
+    def rows(self):
+        return [(row.name, row.note) for row in self.widget.view.rows]
+
+    def drop(self, *paths, wait=True, **link):
+        dragged = Dragged(paths=paths, **link)
+        self.widget.on_drag(DropEvent("enter", dragged, (10, 20)))
+        self.widget.on_drag(DropEvent("drop", dragged, (30, 40)))
+        if wait:
+            self.pump(lambda: self.widget.notice or (self.cli.closed and self.widget.bridge.pending
+                                                     and not self.widget.online))
+
+
+class TestDropping(WidgetCase):
+    def test_folder_becomes_a_todo_and_stays_where_it_was(self):
+        path = self.folder("자격증 시험")
+        self.homes = {path: (900, 50)}
+        self.drop(path)
+        self.assertEqual(self.said(), ("할 일에 넣었어요", "자격증 시험", "되돌리기"))
+        self.assertEqual(self.rows(), [("자격증 시험", "")])
+        self.assertEqual([r["workspaceStatus"] for r in self.cli.rows.values()], ["todo"])
+        self.assertTrue(os.path.isdir(path))
+        passenger, = ow.fly_home.fly.call_args.args[0]
+        self.assertEqual((passenger.start, passenger.home), ((30, 40), (900, 50)))
+
+    def test_message_follows_the_item_held_above(self):
+        for dragged, title, detail in (
+                (Dragged(paths=(self.path("a - 바로 가기.lnk"), self.path("b"), self.path("c"))), "놓으면 할 일에 추가", "a 외 2개"),
+                (Dragged(url="https://x.example/", title="제목"), "놓으면 할 일에 추가", "제목"),
+                (Dragged(), "주소가 없는 항목이에요", "폴더, 바로가기, 링크를 놓으세요")):
+            self.widget.on_drag(DropEvent("enter", dragged, (0, 0)))
+            self.assertEqual(self.said()[:2], (title, detail))
+            self.widget.on_drag(DropEvent("leave"))
+            self.assertEqual(self.said()[0], "폴더나 바로가기를 놓으세요")
+
+    def test_row_appears_before_orca_answered(self):
+        real = self.cli.repo_add
+        self.cli.repo_add = lambda *a: (time.sleep(0.3), real(*a))[1]
+        self.drop(self.folder("과제"), wait=False)
+        self.pump(lambda: self.widget.bridge.pending)
+        self.assertEqual(self.rows(), [("과제", "넣는 중이에요")])
+        self.assertEqual(self.said()[:2], ("할 일에 넣는 중이에요", "과제"))
+        self.pump(lambda: self.widget.notice)
+        self.assertEqual(self.rows(), [("과제", "")])
+
+    def test_undo_button_takes_the_card_away_again(self):
+        path = self.folder("과제")
+        self.drop(path)
+        self.widget._click("action")
+        self.pump(lambda: self.said()[0] == "되돌렸어요")
+        self.assertEqual((self.rows(), self.cli.rows), ([], {}))
+        self.assertTrue(os.path.isdir(path))
+
+    def test_link_from_a_browser(self):
+        self.drop(url="https://example.com/a", title="예제")
+        self.assertEqual(self.said()[:2], ("할 일에 넣었어요", "예제"))
+        self.assertEqual(self.widget.view.rows[0].address, "https://example.com/a")
+        ow.fly_home.fly.assert_not_called()
+
+    def test_item_without_a_known_place_flies_back_out(self):
+        self.drop(self.folder("과제"))
+        self.assertIsNotNone(ow.fly_home.fly.call_args.args[0][0].home)
+
+    def test_broken_shortcut_is_refused(self):
+        self.drop(make_shortcut(self.path("옛날.lnk"), self.path("지워짐")))
+        self.assertEqual(self.said(), ("원본을 찾을 수 없어요", self.path("지워짐"), ""))
+        self.assertTrue(self.widget.notice.alert)
+        self.assertEqual((self.widget.bridge.pending, self.cli.rows), ((), {}))
+
+    def test_several_at_once_give_one_message(self):
+        broken = make_shortcut(self.path("옛날.lnk"), self.path("지워짐"))
+        self.drop(self.folder("하나"), self.folder("둘"), broken)
+        self.assertEqual(self.said(), ("2개를 할 일에 넣었어요", "1개는 못 넣었어요", "되돌리기"))
+        self.widget._click("action")
+        self.pump(lambda: self.said()[0] == "되돌렸어요")
+        self.assertEqual(self.cli.rows, {})
+
+    def test_orca_watches_until_the_item_is_in_the_list(self):
+        self.widget.on_drag(DropEvent("enter", Dragged(paths=(self.folder("과제"),)), (0, 0)))
+        self.pump(lambda: self.widget.view.spy == 1.0)
+        answer = threading.Event()
+        real = self.cli.repo_add
+        self.cli.repo_add = lambda *a: (answer.wait(3), real(*a))[1]
+        self.widget.on_drag(DropEvent("drop", Dragged(paths=(self.path("과제"),)), (0, 0)))
+        self.widget.dropped_at -= 2
+        self.pump(lambda: self.widget.bridge.pending)
+        self.assertEqual(self.widget.view.spy, 1.0)
+        answer.set()
+        self.pump(lambda: self.widget.view.spy == 0.0)
+        self.assertEqual(self.said()[0], "할 일에 넣었어요")
+
+    def test_same_folder_again(self):
+        path = self.folder("과제")
+        self.drop(path)
+        self.drop(path)
+        self.assertEqual(self.said(), ("이미 할 일에 있어요", "과제", ""))
+        self.assertEqual(len(self.cli.rows), 1)
+
+    def test_card_in_progress_can_be_moved_to_todo(self):
+        path = self.folder("과제")
+        row = self.cli.seed(path, "in-progress")
+        self.drop(path)
+        self.assertEqual(self.said(), ("이미 진행 중이에요", "과제", "할 일로 옮기기"))
+        self.widget._click("action")
+        self.pump(lambda: self.said()[0] == "할 일로 옮겼어요")
+        self.assertEqual(row["workspaceStatus"], "todo")
+
+    def test_refused_by_orca_offers_another_try(self):
+        self.cli.repo_add = mock.Mock(side_effect=ob.OrcaError("boom"))
+        self.drop(self.folder("과제"))
+        self.assertEqual(self.said(), ("할 일에 넣지 못했어요", "과제", "다시 시도"))
+        del self.cli.repo_add
+        self.widget._click("action")
+        self.pump(lambda: self.said()[0] == "할 일에 넣었어요")
+
+
+class TestClosedOrca(WidgetCase):
+    def test_items_wait_and_go_in_once_orca_runs(self):
+        self.cli.closed = True
+        self.widget._watch()
+        self.assertEqual(self.said(), ("폴더나 바로가기를 놓으세요", "Orca가 꺼져 있어도 담아 둘게요", "Orca 켜기"))
+        self.drop(self.folder("과제"))
+        self.assertEqual(self.said(), ("Orca가 꺼져 있어요", "켜지면 자동으로 넣을게요", "Orca 켜기"))
+        self.assertEqual(self.rows(), [("과제", "Orca가 켜지면 넣을게요")])
+        self.assertFalse(self.widget.view.online)
+        self.widget._click("action")
+        self.pump(lambda: ob.show_app.called)
+        self.cli.closed = False
+        self.widget._watch()
+        self.pump(lambda: self.said()[0] == "할 일에 넣었어요")
+        self.assertEqual(self.rows(), [("과제", "")])
+
+    def test_nothing_is_sent_to_a_closed_orca(self):
+        self.cli.closed = True
+        calls = len(self.cli.calls)
+        self.drop(self.folder("과제"))
+        self.widget.sync_board()
+        self.widget._watch()
+        self.root.after(300, self.root.quit)
+        self.root.mainloop()
+        self.assertEqual(len(self.cli.calls), calls)
+        self.assertEqual(len(self.widget.bridge.pending), 1)
+
+    def test_orca_that_is_still_starting_keeps_the_items(self):
+        self.cli.closed = True
+        with mock.patch.object(ob, "is_running", return_value=True):
+            self.drop(self.folder("과제"))
+            self.assertEqual(self.rows(), [("과제", "Orca가 켜지면 넣을게요")])
+            self.cli.closed = False
+            self.widget._watch()
+            self.pump(lambda: self.rows() == [("과제", "")])
+
+    def test_last_board_is_still_shown_but_cannot_be_changed(self):
+        self.cli.seed(self.folder("과제"), "todo")
+        self.widget.sync_board()
+        self.pump(lambda: self.rows())
+        self.cli.closed = True
+        self.start()
+        self.widget.draw()
+        self.assertEqual(self.rows(), [("과제", "")])
+        self.widget._click("done:" + self.widget.view.rows[0].key)
+        self.assertEqual(self.said(), ("Orca가 꺼져 있어요", "켜진 뒤에 다시 눌러 주세요", "Orca 켜기"))
+        self.assertEqual(self.rows(), [("과제", "")])
+
+
+class TestRows(WidgetCase):
+    def seed(self, *names):
+        for name in names:
+            self.cli.seed(self.folder(name), "todo")
+        self.widget.sync_board()
+        self.pump(lambda: len(self.widget.view.rows) == len(names))
+        return [row.key for row in self.widget.view.rows]
+
+    def test_circle_finishes_a_card_and_undo_brings_it_back(self):
+        newest, oldest = self.seed("하나", "둘")
+        self.widget._click("done:" + newest)
+        self.pump(lambda: self.said()[0] == "완료로 옮겼어요")
+        self.assertEqual(self.rows(), [("하나", "")])
+        self.widget._click("action")
+        self.pump(lambda: self.said()[0] == "되돌렸어요")
+        self.assertEqual(self.rows(), [("둘", ""), ("하나", "")])
+
+    def test_row_returns_when_orca_refuses(self):
+        key, = self.seed("과제")
+        self.cli.fail_set = ob.OrcaError("boom")
+        self.widget._click("done:" + key)
+        self.pump(lambda: self.widget.notice)
+        self.assertEqual(self.said()[0], "완료로 옮기지 못했어요")
+        self.assertEqual(self.rows(), [("과제", "")])
+
+    def test_row_opens_the_workspace(self):
+        key, = self.seed("과제")
+        self.widget._click("row:" + key)
+        ob.show_app.assert_called_once()
+        self.pump(lambda: self.cli.opened)
+        self.assertEqual(self.cli.opened, [key])
+
+    def test_wheel_scrolls_within_the_list(self):
+        self.seed(*"123456")
+        wheel = lambda delta: self.widget._on_wheel(SimpleNamespace(delta=delta, x=0, y=0))
+        for _ in range(9):
+            wheel(-120)
+        self.assertEqual(self.widget.view.scroll, 2)
+        self.widget.draw()
+        self.assertEqual(self.widget.view.label, "Orca 할 일  6")
+        for _ in range(9):
+            wheel(120)
+        self.assertEqual(self.widget.view.scroll, 0)
+
+    def test_dropping_a_known_card_scrolls_to_it(self):
+        self.seed(*"123456")
+        self.drop(self.path("1"))
+        self.assertEqual(self.widget.view.scroll, 2)
+
+    def menu(self, hit):
+        """Entries of the menu after a right click on `hit`."""
+        menu = self.widget.menu
+        with mock.patch.object(menu, "tk_popup"), mock.patch.object(self.widget, "_hit", return_value=hit):
+            self.widget._on_right_click(SimpleNamespace(x_root=0, y_root=0))
+        return [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) == "command"]
+
+    def test_menu_matches_the_row(self):
+        key, = self.seed("과제")
+        self.assertEqual(self.menu("row:" + key)[0], "Orca에서 열기")
+        self.assertEqual(self.menu("")[0], "Orca 앞으로 가져오기")
+
+    def test_menu_offers_to_remove_only_what_the_widget_made(self):
+        key, = self.seed("남의 카드")
+        self.assertNotIn("Orca에서 빼기", self.menu("row:" + key))
+        self.drop(self.folder("내 카드"))
+        self.pump(lambda: self.said()[0] == "할 일에 넣었어요")
+        made, = (row.key for row in self.widget.view.rows if row.name == "내 카드")
+        self.assertIn("Orca에서 빼기", self.menu("row:" + made))
+
+    def test_copy_address(self):
+        key, = self.seed("과제")
+        with mock.patch.object(self.root, "clipboard_append") as put, mock.patch.object(self.root, "clipboard_clear"):
+            self.widget.copy_address(self.widget._card(key))
+        put.assert_called_once_with(self.path("과제"))
+
+    def test_open_address_prefers_the_shortcut(self):
+        link = make_shortcut(self.path("게임.lnk"), self.file("launcher.exe"), "--game=1")
+        self.drop(link)
+        card = self.widget.bridge.todo()[0]
+        with mock.patch.object(ow.win_shell, "start") as start:
+            self.widget.open_address(card)
+            start.assert_called_once_with(link)
+
+
+class TestWindow(WidgetCase):
+    def event(self, x, y, dx=0, dy=0):
+        """Mouse event at logical (x, y) on the card, pulled by (dx, dy)."""
+        s = self.widget.scale
+        return SimpleNamespace(x=round(x * s), y=round(y * s), x_root=round((500 + x + dx) * s), y_root=round((300 + y + dy) * s))
+
+    def pull(self, start, dx, dy):
+        self.widget._on_enter()
+        self.widget.draw()
+        self.widget._on_press(self.event(*start))
+        self.widget._on_pull(self.event(*start, dx, dy))
+        self.widget._on_release(self.event(*start, dx, dy))
+
+    def saved(self):
+        with open(ow.SETTINGS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_moving_saves_the_position(self):
+        x, y = self.widget.x, self.widget.y
+        self.pull((60, 20), -30, 12)
+        self.assertEqual((self.saved()["x"], self.saved()["y"]), (x - 30, y + 12))
+        self.assertEqual(layout.load()["widgets"]["orca"]["x"], x - 30)
+        self.assertEqual(layout.load()["screen"], list(self.widget.screen))
+
+    def test_pinned_widget_keeps_its_place_and_size(self):
+        self.widget.toggle_desktop_pin()
+        x = self.widget.x
+        self.pull((60, 20), -30, 12)
+        self.assertEqual(self.widget.x, x)
+        self.assertEqual(self.said()[0], "바탕화면에 고정돼 있어요")
+        self.pull((art.WIDTH - 3, art.HEIGHT - 3), 40, 84)
+        self.assertEqual((self.widget.view.width, self.widget.view.height), (art.WIDTH, art.HEIGHT))
+
+    def test_only_a_pinned_widget_leaves_the_keyboard_alone(self):
+        passive = lambda: bool(ow.win_shell.user32.GetWindowLongW(self.widget.drop_target.hwnd, -20) & 0x8000000)
+        with mock.patch.object(ow.win_shell, "yield_focus") as give:
+            self.widget._on_focus()
+            self.assertEqual((passive(), give.called), (False, False))
+            self.widget.toggle_desktop_pin()
+            self.assertEqual((passive(), give.call_count), (True, 1))
+            self.widget._on_focus()
+            self.assertEqual(give.call_count, 2)
+            self.widget.toggle_always_on_top()
+            self.assertFalse(passive())
+
+    def test_larger_card_shows_more_rows(self):
+        self.pull((art.WIDTH - 3, art.HEIGHT - 3), 40, 84)
+        self.assertEqual((self.saved()["width"], self.saved()["height"]), (art.WIDTH + 40, art.HEIGHT + 84))
+        self.assertEqual(art.visible_rows(self.widget.view.height), 6)
+
+    def test_size_has_limits(self):
+        self.pull((art.WIDTH - 3, art.HEIGHT - 3), -900, -900)
+        self.assertEqual((self.widget.view.width, self.widget.view.height), (art.MIN_W, art.MIN_H))
+
+    def test_pin_and_on_top_exclude_each_other(self):
+        self.widget.toggle_desktop_pin()
+        self.widget.toggle_always_on_top()
+        self.assertEqual((self.widget.desktop_pinned, self.widget.always_on_top), (False, True))
+        self.widget.toggle_desktop_pin()
+        self.assertEqual((self.widget.desktop_pinned, self.widget.always_on_top), (True, False))
+
+    def test_saved_place_outside_the_screen_is_pulled_back(self):
+        with open(ow.SETTINGS_FILE, "w") as f:
+            json.dump({"x": 99999, "y": -50, "width": 5, "height": 400}, f)
+        self.start()
+        self.assertEqual((self.widget.view.width, self.widget.view.height), (art.MIN_W, 400))
+        self.assertEqual((self.widget.x, self.widget.y), (self.widget.screen[0] - art.MIN_W, 0))
+
+    def test_click_needs_press_and_release_on_the_same_spot(self):
+        self.cli.seed(self.folder("과제"), "todo")
+        self.widget.sync_board()
+        self.pump(lambda: self.rows())
+        row = (60, art.LIST_TOP + 10)
+        self.widget._on_press(self.event(*row))
+        self.widget._on_release(self.event(60, 20))
+        self.assertFalse(self.cli.opened)
+        self.widget._on_press(self.event(*row))
+        self.widget._on_release(self.event(*row))
+        self.pump(lambda: self.cli.opened)
+
+    def test_drawing_stops_when_nothing_moves(self):
+        self.drop(self.folder("과제"))
+        self.widget.dropped_at = self.widget.splash_at = self.widget.nod_at = 0
+        self.pump(lambda: not self.widget._ticking, timeout=6)
+        self.assertEqual((self.widget.view.spy, self.widget.view.splash), (0.0, -1.0))
+
+    def test_without_windows_animations_it_only_switches_pictures(self):
+        self.widget.motion_allowed = False
+        self.widget.on_drag(DropEvent("enter", Dragged(paths=(self.folder("과제"),)), (0, 0)))
+        self.root.update()
+        self.assertEqual(self.widget.view.spy, 1.0)
+        self.widget.on_drag(DropEvent("drop", Dragged(paths=(self.path("과제"),)), (0, 0)))
+        self.pump(lambda: self.widget.notice)
+        ow.fly_home.fly.assert_not_called()
+
+    def test_message_with_a_button_waits_for_the_pointer_to_leave(self):
+        notice = ow.Notice("할 일에 넣었어요", "과제", "되돌리기")
+        self.widget.show(notice)
+        self.widget.view.controls = True
+        self.widget._expire(notice)
+        self.assertIs(self.widget.notice, notice)
+        self.widget.view.controls = False
+        self.widget._expire(notice)
+        self.assertIsNone(self.widget.notice)
+
+
+del TempCase  # imported for its helpers only; its own tests run in test_orca_bridge
+
+if __name__ == "__main__":
+    unittest.main()
