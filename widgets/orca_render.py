@@ -1,7 +1,7 @@
 """
 Drawing for the Orca Bridge widget: a winter fjord seen in cross-section.
 
-Above the waterline is the drop zone with one message; below it is the Orca to-do column.
+Above the waterline is the drop zone with one message; below it is Orca's board, one section per column.
 The orca shows what is going on:
   Orca app closed  no orca, flat water
   idle             only the back and dorsal fin cruise by
@@ -9,7 +9,7 @@ The orca shows what is going on:
 
 render(view, scale) is pure (no Tk, no I/O) and returns (image, hits). Layout units are logical
 pixels; `scale` draws them at the monitor's real resolution. A larger card shows more rows and
-longer addresses, the text keeps its size.
+longer addresses, the text keeps its size. When the list doesn't fit, its rows first lose their address.
 
 The scene follows the clock: view.hour picks one of 24 looks (orca_sky.py), with the sun or the moon above the orca.
 """
@@ -20,7 +20,7 @@ import random
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Union
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -28,10 +28,13 @@ from orca_sky import Look, look, mix
 
 WIDTH, HEIGHT = 320, 284            # default card size
 MIN_W, MAX_W = 300, 800
-MIN_H, MAX_H = 202, 1000            # two rows at least
+MIN_H, MAX_H = 202, 1000
 WATER_Y = 98
-LIST_TOP = 112
-ROW_H = 41
+LIST_TOP = 103
+LIST_END = 8                        # room for the resize grip below the last row
+HEAD_H = 18                         # heading of a section
+ROW_H = 41                          # row with name and address
+SLIM_H = 23, 28                     # limits of a row with only the name
 RADIUS = 20
 TEXT_X = 16                         # message column, it ends TEXT_MARGIN before the right edge
 TEXT_MARGIN = 120
@@ -42,7 +45,7 @@ FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 PANEL = (14, 34, 48)                # behind the window buttons
 ROW_GLOW = (243, 208, 189)          # light on a row that was just added
 ROW_TEXT = (240, 244, 245)
-ROW_SOFT = (180, 202, 213)
+ROW_SOFT = (188, 209, 220)
 BLACK = (17, 24, 30)
 WHITE = (247, 245, 241)
 SADDLE = (134, 147, 158)
@@ -58,21 +61,30 @@ class Row:
     icon: Optional[Image.Image] = None
     note: str = ""                  # not on the board yet: says why, instead of the address
     glow: float = 0.0               # 1 right after it was added, fades to 0
-    leaving: float = 0.0            # 0..1 while a finished row fades out
+    leaving: float = 0.0            # 0..1 while a row fades out
+    progress: float = 0.0           # fills its circle; 1 = done
+
+
+@dataclass
+class Section:
+    """A column of the board: a heading, and below it the rows unless it is folded."""
+    key: str
+    name: str
+    rows: List[Row] = field(default_factory=list)
+    folded: bool = False
 
 
 @dataclass
 class View:
     width: int = WIDTH
     height: int = HEIGHT
-    label: str = ""                 # widget name and number of to-dos
+    label: str = ""                 # widget name
     title: str = ""
     detail: str = ""
     action: str = ""                # label of the button beside the detail, if any
     alert: bool = False
-    rows: List[Row] = field(default_factory=list)
-    scroll: int = 0
-    empty: str = ""
+    sections: List[Section] = field(default_factory=list)
+    scroll: int = 0                 # first line of the list that is shown
     online: bool = True
     hour: int = 6                   # of the day, picks the colours
     phase: float = 0.0              # wave position
@@ -95,9 +107,52 @@ class View:
         """They are where the orca's head comes up, so they wait until it is down again."""
         return self.controls and self.spy < 0.5
 
+    @property
+    def lines(self) -> List[Union[Section, Row]]:
+        """The list from top to bottom: every heading, and the rows that aren't folded away."""
+        return [line for section in self.sections for line in (section, *([] if section.folded else section.rows))]
 
-def visible_rows(height: int) -> int:
-    return max(1, (height - LIST_TOP - 8) // ROW_H)        # 8: room for the resize grip below the last row
+    @property
+    def rows(self) -> List[Row]:
+        return [line for line in self.lines if isinstance(line, Row)]
+
+
+# ------------------------------------------------------------------ list layout
+def _room(view: View) -> int:
+    return view.height - LIST_TOP - LIST_END
+
+
+def row_height(view: View) -> int:
+    """Rows show name and address if all of them fit that way, otherwise only the name."""
+    count, room = len(view.rows), max(0, _room(view) - HEAD_H * len(view.sections))
+    if count * ROW_H <= room:
+        return ROW_H
+    return max(SLIM_H[0], min(SLIM_H[1], room // count))
+
+
+def _line_heights(view: View) -> List[int]:
+    row = row_height(view)
+    return [row if isinstance(line, Row) else HEAD_H for line in view.lines]
+
+
+def last_scroll(view: View) -> int:
+    """The scroll position that shows the end of the list; 0 if all of it fits."""
+    heights, start = _line_heights(view), 0
+    while sum(heights[start:]) > _room(view):
+        start += 1
+    return start
+
+
+def scroll_to(view: View, key: str) -> int:
+    """The scroll position closest to the current one that shows the row or heading `key`."""
+    heights = _line_heights(view)
+    index = next((i for i, line in enumerate(view.lines) if line.key == key), None)
+    if index is None:
+        return view.scroll
+    start = min(view.scroll, index)
+    while sum(heights[start:index + 1]) > _room(view):
+        start += 1
+    return start
 
 
 # ------------------------------------------------------------------ fonts & text
@@ -404,6 +459,9 @@ def _mark(kind: str, s: float) -> Image.Image:
     box = [(c - r) * k, (c - r) * k, (c + r) * k, (c + r) * k]
     if kind == "ring":
         d.ellipse(box, outline=255, width=round(1.2 * k))
+    elif kind.startswith("pie"):                         # "pie 0.5": half of the inside of the ring
+        box = [(c - r + 2.6) * k, (c - r + 2.6) * k, (c + r - 2.6) * k, (c + r - 2.6) * k]
+        d.pieslice(box, -90, -90 + 360 * float(kind[3:]), fill=255)
     elif kind == "disc":
         d.ellipse(box, fill=255)
     else:
@@ -434,51 +492,100 @@ def _draw_message(layer, d, view: View, s: float, hits):
         hits.append((box, "action"))
 
 
-def _draw_row(layer, d, row: Row, y: float, view: View, s: float, hits):
-    w = view.width
-    box = (10, y, w - 10, y + ROW_H - 4)
+def _draw_head(layer, d, section: Section, y: float, view: View, s: float, hits):
+    hot, middle, x = view.hot == f"head:{section.key}", (y + HEAD_H / 2) * s, TEXT_X * s
+    bold, plain = _Face(9.5, s, True), _Face(9.5, s)
+    bold.draw(d, x, middle, section.name, ROW_TEXT)
+    x += bold.width(section.name) + 6 * s
+    count = str(len(section.rows)) if section.rows or view.online else ""      # closed Orca: unknown, not 0
+    plain.draw(d, x, middle, count, ROW_TEXT)
+    if section.rows:
+        x += plain.width(count) + 10 * s
+        d.text((x, middle + 0.5 * s), CHEVRON[section.folded], font=_font("segmdl2.ttf", round(7.5 * s)),
+               fill=ROW_TEXT if hot else ROW_SOFT, anchor="mm")
+        hits.append(((10, y, view.width - 30, y + HEAD_H), f"head:{section.key}"))
+
+
+CHEVRON = "\uE70D", "\uE76C"        # down: the rows are below it; right: folded
+
+
+def _draw_name(d, name: str, x: float, y: float, room: float, s: float, size: float, alpha: int):
+    """A name like "project · workspace" has its second part in a quieter font; both stay recognisable."""
+    bold, plain = _Face(size, s, True), _Face(size, s)
+    main, dot, more = name.partition(" · ")
+    rest = plain.width(dot + more)
+    main = fit(main, bold.width, max(room - rest, room * 0.6) if more else room)
+    bold.draw(d, x, y, main, ROW_TEXT + (alpha,))
+    if more:
+        used = bold.width(main)
+        plain.draw(d, x + used, y, fit(dot + more, plain.width, room - used), ROW_SOFT + (alpha,))
+
+
+def _draw_row(layer, d, row: Row, y: float, height: int, view: View, s: float, hits):
+    w, slim = view.width, height < ROW_H
+    box = (10, y, w - 10, y + height - (3 if slim else 4))
+    middle = (box[1] + box[3]) / 2
     hot = view.hot in (f"row:{row.key}", f"done:{row.key}")
-    strength = 1.0 - row.leaving
-    _pill(layer, box, s, (255, 255, 255, round((20 + 18 * hot) * strength)), 10)
+    strength = (1.0 - row.leaving) * (0.7 if row.progress == 1 and not hot else 1.0)
+    _pill(layer, box, s, (255, 255, 255, round((20 + 18 * hot) * strength)), 8 if slim else 10)
     if row.glow > 0:                                     # caught some light
-        _pill(layer, box, s, ROW_GLOW + (round(64 * row.glow),), 10)
+        _pill(layer, box, s, ROW_GLOW + (round(64 * row.glow),), 8 if slim else 10)
+    edge = 16 if slim else 22
     if row.icon is not None:
-        size, icon = round(22 * s), row.icon
+        size, icon = round(edge * s), row.icon
         if icon.size != (size, size):
             icon = icon.resize((size, size), Image.Resampling.LANCZOS)
         if row.note or strength < 1:
             icon = icon.copy()
             icon.putalpha(icon.getchannel("A").point(lambda a: round(a * (0.45 if row.note else strength))))
-        layer.alpha_composite(icon, (round(19 * s), round((y + 7.5) * s)))
-    name_face, small = _Face(10.5, s, True), _Face(9, s)
-    alpha, room = round(255 * strength * (0.62 if row.note else 1)), (w - 98) * s
-    name_face.draw(d, 50 * s, (y + 12) * s, fit(row.name, name_face.width, room), ROW_TEXT + (alpha,))
-    small.draw(d, 50 * s, (y + 26.5) * s, fit_address(row.note or short_address(row.address), small.width, room),
-               ROW_SOFT + (alpha,))
+        layer.alpha_composite(icon, (round(19 * s), round((middle - edge / 2) * s)))
+    x, small = (19 + edge + (7 if slim else 9)) * s, _Face(9, s)
+    alpha, room = round(255 * strength * (0.62 if row.note else 1)), (w - 48) * s - x
+    if slim:
+        if row.note:
+            room -= small.width(row.note) + 8 * s
+            small.draw(d, (w - 20) * s - small.width(row.note), middle * s, row.note, ROW_SOFT + (alpha,))
+        _draw_name(d, row.name, x, middle * s, room, s, 10, alpha)
+    else:
+        _draw_name(d, row.name, x, (y + 12) * s, room, s, 10.5, alpha)
+        small.draw(d, x, (y + 26.5) * s, fit_address(row.note or short_address(row.address), small.width, room),
+                   ROW_SOFT + (alpha,))
     hits.append((box, f"row:{row.key}"))
-    if row.note:
-        return
-    cx, cy = w - 28, y + (ROW_H - 4) / 2
-    at = round((cx - MARK / 2) * s), round((cy - MARK / 2) * s)
-    if view.hot == f"done:{row.key}" or row.leaving > 0:
+    if not row.note:
+        _draw_circle(layer, row, w - 28, middle, hot, strength, view, s)
+        hits.append(((w - 42, y, w - 10, box[3]), f"done:{row.key}"))
+
+
+def _draw_circle(layer, row: Row, x: float, y: float, hot: bool, strength: float, view: View, s: float):
+    """Shows how far the card is, and under the pointer what a click makes of it: done, or to do again."""
+    at = round((x - MARK / 2) * s), round((y - MARK / 2) * s)
+    pointed = view.hot == f"done:{row.key}"
+    if pointed != (row.progress == 1):
         _stamp(layer, _mark("disc", s), *at, ROW_TEXT + (round(255 * strength),))
         _stamp(layer, _mark("check", s), *at, look(view.hour).sea[2][1] + (round(255 * strength),))
-    else:
-        _stamp(layer, _mark("ring", s), *at, ROW_SOFT + (230 if hot else 130,))
-    hits.append(((cx - 14, y, w - 10, y + ROW_H - 4), f"done:{row.key}"))
+        return
+    color = ROW_SOFT + (round((230 if hot else 130) * strength),)
+    _stamp(layer, _mark("ring", s), *at, color)
+    if 0 < row.progress < 1:
+        _stamp(layer, _mark(f"pie {row.progress:.2f}", s), *at, color)
 
 
-def _draw_rows(layer, d, view: View, s: float, hits):
-    total, shown = len(view.rows), visible_rows(view.height)
-    for i, row in enumerate(view.rows[view.scroll:view.scroll + shown]):
-        _draw_row(layer, d, row, LIST_TOP + i * ROW_H, view, s, hits)
-    if total > shown:                                    # thin scrollbar in the right margin
-        track = shown * ROW_H - 14                       # stops short of the resize grip
-        length = track * shown / total
-        start = LIST_TOP + (track - length) * view.scroll / (total - shown)
+def _draw_list(layer, d, view: View, s: float, hits):
+    heights, y = _line_heights(view), LIST_TOP
+    for line, height in list(zip(view.lines, heights))[view.scroll:]:
+        if y + height > LIST_TOP + _room(view):
+            break
+        if isinstance(line, Row):
+            _draw_row(layer, d, line, y, height, view, s, hits)
+        else:
+            _draw_head(layer, d, line, y, view, s, hits)
+        y += height
+    last = last_scroll(view)
+    if last:                                             # thin scrollbar in the right margin
+        track = _room(view) - 14                         # stops short of the resize grip
+        length = track * _room(view) / sum(heights)
+        start = LIST_TOP + (track - length) * min(1, view.scroll / last)
         _pill(layer, (view.width - 6.5, start, view.width - 4, start + length), s, ROW_SOFT + (150,), 1.2)
-    if not view.rows and view.empty:
-        _Face(10, s).draw(d, view.width / 2 * s, (LIST_TOP + view.height - 22) / 2 * s, view.empty, ROW_SOFT, "m")
 
 
 CONTROLS = [("pin", "\uE7F4"), ("next", "\uE893"), ("top", "\uE718"), ("close", "\uE711")]
@@ -516,7 +623,7 @@ def _interface(view: View, s: float):
     d = ImageDraw.Draw(layer)
     hits: List[Tuple[Box, str]] = []
     _draw_message(layer, d, view, s, hits)
-    _draw_rows(layer, d, view, s, hits)
+    _draw_list(layer, d, view, s, hits)
     if view.buttons:
         _draw_controls(layer, d, view, s, hits)
     return layer, hits
@@ -622,8 +729,9 @@ class Painter:
     def _refresh_text(self, view: View, s: float) -> bool:
         """Redraws text, rows and buttons if any of them changed."""
         key = (s, view.width, view.height, view.hour, view.label, view.title, view.detail, view.action, view.alert,
-               view.scroll, view.empty, view.buttons, view.pinned, view.on_top, view.hot,
-               tuple((r.key, r.name, r.address, r.note, round(r.glow, 2), round(r.leaving, 2), id(r.icon))
+               view.scroll, view.online, view.buttons, view.pinned, view.on_top, view.hot,
+               tuple((section.key, section.name, section.folded, len(section.rows)) for section in view.sections),
+               tuple((r.key, r.name, r.address, r.note, r.progress, round(r.glow, 2), round(r.leaving, 2), id(r.icon))
                      for r in view.rows))
         if key == self._key:
             return False

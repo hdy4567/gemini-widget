@@ -29,6 +29,7 @@ from orca_link import BoardLink, BoardReader
 
 TODO, DONE = "todo", "completed"            # column ids of the workspace board
 FIRST_COLUMN = "in-progress"                # where Orca puts a card it makes by itself
+COLUMNS = {TODO: "할 일", FIRST_COLUMN: "진행 중", "in-review": "검토 중", DONE: "완료"}
 IN_USE = "card is in use"                   # reason a card isn't removed
 
 
@@ -272,16 +273,39 @@ class Card:
     order: float = 0
     busy: bool = False          # an agent, terminal, linked issue or child workspace depends on it
 
+    @property
+    def column(self) -> str:
+        """The column it is shown in. Like Orca, a status that isn't one of them counts as in progress."""
+        return self.status if self.status in COLUMNS else FIRST_COLUMN
+
 
 def same_path(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
+def _card_name(row: dict, path: str) -> str:
+    """Orca names a workspace after its branch, so "master" needs the name of its project. A card made by the
+    bridge, which has its address as the comment, keeps the name of what was dropped."""
+    name, project = row.get("displayName") or os.path.basename(path), row.get("repo") or ""
+    if project in ("", name) or is_card_folder(path) or same_path(row.get("comment") or "", path):
+        return name
+    if row.get("defaultBranch") and (row.get("branch") or "").endswith("/" + name):
+        return project
+    return f"{project} · {name}"
+
+
+def _card_key(row: dict) -> str:
+    """Always made from the id: the address that the command suggests is missing in what orca_link reads, so the
+    same card would have two keys."""
+    worktree_id = row.get("worktreeId") or row["id"]
+    return worktree_id if worktree_id.startswith("folder:") else f"id:{worktree_id}"
+
+
 def _card(row: dict) -> Card:
     path = os.path.normpath(row["path"])
     return Card(
-        key=(row.get("address") or {}).get("worktree") or "id:" + (row.get("worktreeId") or row["id"]),
-        name=row.get("displayName") or os.path.basename(path), path=path,
+        key=_card_key(row),
+        name=_card_name(row, path), path=path,
         address=read_card_folder(path)[0] or path, status=row.get("workspaceStatus") or "",
         repo_id=row.get("repoId") or "", comment=row.get("comment") or "", order=row.get("sortOrder") or 0,
         busy=any(row.get(k) for k in ("agents", "liveTerminalCount", "hasAttachedPty", "linkedItems",
@@ -304,8 +328,9 @@ class Orca:
         return self._reader.live
 
     def board(self) -> List[Card]:
+        """The cards Orca lists under projects; those of a bot are only listed with the bot."""
         rows = self._reader.rows()
-        return [_card(row) for row in rows if row.get("path") and not row.get("isArchived")]
+        return [_card(row) for row in rows if row.get("path") and not row.get("isArchived") and not row.get("bot")]
 
     def register(self, folder: str) -> Tuple[str, bool]:
         """Makes `folder` known to Orca; (project id, whether it is new). Doing it twice changes nothing."""
@@ -417,7 +442,7 @@ class Bridge:
     def _save(self) -> None:
         with self._lock:
             text = json.dumps({"pending": [asdict(p) for p in self.pending], "created": sorted(self.created),
-                               "cards": [asdict(c) for c in self.todo()]}, ensure_ascii=False, indent=1)
+                               "cards": [asdict(c) for c in self.cards]}, ensure_ascii=False, indent=1)
             if text == self._saved:
                 return
             try:
@@ -447,9 +472,9 @@ class Bridge:
         return any(p.item == item for p in self.pending)
 
     # -------------------------------------------------------------- board
-    def todo(self) -> List[Card]:
-        """Cards of the to-do column, newest first."""
-        return sorted((c for c in self.cards if c.status == TODO), key=lambda c: -c.order)
+    def column(self, name: str) -> List[Card]:
+        """Cards of one column, newest first."""
+        return sorted((c for c in self.cards if c.column == name), key=lambda c: -c.order)
 
     def refresh(self) -> bool:
         """Reads the board; whether anything changed."""
@@ -531,5 +556,5 @@ class Bridge:
 
     def open(self, card: Card) -> None:
         """Switches Orca to the card's workspace."""
-        if card.key.startswith("id:"):                    # the CLI can't do it for Orca's own folder workspaces
+        if not card.key.startswith("folder:"):            # the CLI can't do it for Orca's own folder workspaces
             self.orca.activate(card)

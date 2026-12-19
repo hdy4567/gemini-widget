@@ -71,6 +71,11 @@ class WidgetCase(TempCase):
     def rows(self):
         return [(row.name, row.note) for row in self.widget.view.rows]
 
+    def board(self):
+        """What the list shows: {heading: names below it, or their number while it is folded}."""
+        return {section.name: len(section.rows) if section.folded else [row.name for row in section.rows]
+                for section in self.widget.view.sections}
+
     def drop(self, *paths, wait=True, **link):
         dragged = Dragged(paths=paths, **link)
         self.widget.on_drag(DropEvent("enter", dragged, (10, 20)))
@@ -170,9 +175,11 @@ class TestDropping(WidgetCase):
         row = self.cli.seed(path, "in-progress")
         self.drop(path)
         self.assertEqual(self.said(), ("이미 진행 중이에요", "과제", "할 일로 옮기기"))
+        self.assertGreater(self.widget.view.rows[0].glow, 0)            # shows where it is
         self.widget._click("action")
         self.pump(lambda: self.said()[0] == "할 일로 옮겼어요")
         self.assertEqual(row["workspaceStatus"], "todo")
+        self.assertEqual(self.board(), {"할 일": ["과제"], "진행 중": [], "완료": 0})
 
     def test_refused_by_orca_offers_another_try(self):
         self.cli.repo_add = mock.Mock(side_effect=ob.OrcaError("boom"))
@@ -331,21 +338,25 @@ class TestRows(WidgetCase):
         self.assertEqual(self.cli.opened, [key])
 
     def test_wheel_scrolls_within_the_list(self):
-        self.seed(*"123456")
+        self.seed(*"123456789")
         wheel = lambda delta: self.widget._on_wheel(SimpleNamespace(delta=delta, x=0, y=0))
         for _ in range(9):
             wheel(-120)
-        self.assertEqual(self.widget.view.scroll, 2)
-        self.widget.draw()
-        self.assertEqual(self.widget.view.label, "Orca 할 일  6")
+        self.assertEqual(self.widget.view.scroll, art.last_scroll(self.widget.view))
+        self.assertGreater(self.widget.view.scroll, 0)
         for _ in range(9):
             wheel(120)
         self.assertEqual(self.widget.view.scroll, 0)
 
+    def visible(self, key):
+        self.widget.draw()
+        return any(hit == key for _, hit in self.widget.hits)
+
     def test_dropping_a_known_card_scrolls_to_it(self):
-        self.seed(*"123456")
+        oldest = self.seed(*"123456789")[-1]
+        self.assertFalse(self.visible("row:" + oldest))
         self.drop(self.path("1"))
-        self.assertEqual(self.widget.view.scroll, 2)
+        self.assertTrue(self.visible("row:" + oldest))
 
     def menu(self, hit):
         """Entries of the menu after a right click on `hit`."""
@@ -358,6 +369,7 @@ class TestRows(WidgetCase):
         key, = self.seed("과제")
         self.assertEqual(self.menu("row:" + key)[0], "Orca에서 열기")
         self.assertEqual(self.menu("")[0], "Orca 앞으로 가져오기")
+        self.assertEqual(self.menu("head:todo"), self.menu(""))
 
     def test_menu_offers_to_remove_only_what_the_widget_made(self):
         key, = self.seed("남의 카드")
@@ -376,10 +388,111 @@ class TestRows(WidgetCase):
     def test_open_address_prefers_the_shortcut(self):
         link = make_shortcut(self.path("게임.lnk"), self.file("launcher.exe"), "--game=1")
         self.drop(link)
-        card = self.widget.bridge.todo()[0]
+        card = self.widget.bridge.column("todo")[0]
         with mock.patch.object(ow.win_shell, "start") as start:
             self.widget.open_address(card)
             start.assert_called_once_with(link)
+
+
+class TestColumns(WidgetCase):
+    def seed(self, **columns):
+        """seed(todo="ab", done="c"): cards named after the letters."""
+        ids = {"todo": "todo", "doing": "in-progress", "review": "in-review", "done": "completed"}
+        for column, names in columns.items():
+            for name in names:
+                self.cli.seed(self.folder(name), ids[column])
+        self.widget.sync_board()
+        self.pump(lambda: len(self.widget.bridge.cards) == len(self.cli.rows))
+
+    def key(self, name):
+        return next(card.key for card in self.widget.bridge.cards if card.name == name)
+
+    def status(self, name):
+        return self.cli.rows[os.path.normcase(self.path(name))]["workspaceStatus"]
+
+    def menu(self, name):
+        """Commands of the right-click menu of a card, by their label."""
+        menu = self.widget.menu
+        with mock.patch.object(menu, "tk_popup"), \
+                mock.patch.object(self.widget, "_hit", return_value="row:" + self.key(name)):
+            self.widget._on_right_click(SimpleNamespace(x_root=0, y_root=0))
+        return {menu.entrycget(i, "label"): i for i in range(menu.index("end") + 1) if menu.type(i) == "command"}
+
+    def test_every_card_is_listed_under_its_column(self):
+        self.seed(todo="a", doing="bc", done="de")
+        self.assertEqual(self.board(), {"할 일": ["a"], "진행 중": ["c", "b"], "완료": 2})
+        self.seed(review="f")
+        self.assertEqual(self.board(), {"할 일": ["a"], "진행 중": ["c", "b"], "검토 중": ["f"], "완료": 2})
+
+    def test_heading_folds_its_column_for_good(self):
+        self.seed(doing="ab", done="c")
+        self.widget._click("head:completed")
+        self.widget._click("head:in-progress")
+        self.widget.draw()
+        self.assertEqual(self.board(), {"할 일": [], "진행 중": 2, "완료": ["c"]})
+        self.start()
+        self.widget.draw()
+        self.assertEqual(self.board(), {"할 일": [], "진행 중": 2, "완료": ["c"]})
+
+    def test_unfolding_brings_the_rows_into_view(self):
+        self.seed(doing="abcdefgh", done="xyz")
+        self.widget.view.scroll = art.last_scroll(self.widget.view)
+        self.widget._click("head:completed")
+        self.widget.draw()
+        shown = {key for _, key in self.widget.hits}
+        self.assertLessEqual({"head:completed", *("row:" + self.key(name) for name in "xyz")}, shown)
+
+    def test_circle_of_a_finished_card_opens_it_again(self):
+        self.seed(done="a")
+        self.widget._click("head:completed")
+        self.widget._click("done:" + self.key("a"))
+        self.pump(lambda: self.said()[0] == "할 일로 옮겼어요")
+        self.assertEqual((self.status("a"), self.board()["할 일"]), ("todo", ["a"]))
+
+    def test_undo_returns_a_card_to_the_column_it_came_from(self):
+        self.seed(doing="ab")
+        self.widget._click("done:" + self.key("a"))
+        self.pump(lambda: self.said()[0] == "완료로 옮겼어요")
+        self.assertEqual(self.board(), {"할 일": [], "진행 중": ["b"], "완료": 1})
+        self.widget._click("action")
+        self.pump(lambda: self.said()[0] == "되돌렸어요")
+        self.assertEqual(self.status("a"), "in-progress")
+        self.assertEqual(self.board(), {"할 일": [], "진행 중": ["b", "a"], "완료": 0})
+
+    def test_menu_moves_a_card_to_every_other_column(self):
+        self.seed(todo="a")
+        for label, said, status in (("진행 중으로 옮기기", "진행 중으로 옮겼어요", "in-progress"),
+                                    ("검토 중으로 옮기기", "검토 중으로 옮겼어요", "in-review"),
+                                    ("완료로 옮기기", "완료로 옮겼어요", "completed"),
+                                    ("할 일로 옮기기", "할 일로 옮겼어요", "todo")):
+            entries = self.menu("a")
+            self.assertEqual(sum(entry.endswith("옮기기") for entry in entries), 3)
+            self.widget.menu.invoke(entries[label])
+            self.pump(lambda: self.said()[0] == said)
+            self.assertEqual(self.status("a"), status)
+            self.assertNotIn(label, self.menu("a"))
+
+    def test_list_stays_put_while_cards_are_ticked_off(self):
+        self.seed(doing="abcdefghijkl", done="z")
+        self.widget._click("head:completed")
+        self.widget.view.scroll = 2
+        self.widget._click("done:" + self.key("i"))
+        self.pump(lambda: self.said()[0] == "완료로 옮겼어요")
+        self.assertEqual(self.widget.view.scroll, 2)
+
+    def test_row_under_the_pointer_tells_its_full_name_and_address(self):
+        self.seed(doing="a", done="b")
+        self.widget.view.hot = "row:" + self.key("a")
+        self.assertEqual(self.said(), ("a", art.short_address(self.path("a")), ""))
+        self.widget.view.hot = "done:" + self.key("a")
+        self.assertEqual(self.said(), ("완료로 옮기기", "a", ""))
+        self.widget.show(ow.Notice("완료로 옮겼어요", "c", "되돌리기"))          # its button must stay reachable
+        self.assertEqual(self.said(), ("완료로 옮겼어요", "c", "되돌리기"))
+        self.widget.notice = None
+        self.widget.view.hot = "done:" + self.key("b")
+        self.assertEqual(self.said()[0], "폴더나 바로가기를 놓으세요")            # folded: nothing is there any more
+        self.widget.toggle_fold("completed")
+        self.assertEqual(self.said(), ("할 일로 옮기기", "b", ""))
 
 
 class TestWindow(WidgetCase):
@@ -427,10 +540,9 @@ class TestWindow(WidgetCase):
             self.widget.toggle_always_on_top()
             self.assertFalse(passive())
 
-    def test_larger_card_shows_more_rows(self):
+    def test_pulling_the_corner_makes_the_card_larger(self):
         self.pull((art.WIDTH - 3, art.HEIGHT - 3), 40, 84)
         self.assertEqual((self.saved()["width"], self.saved()["height"]), (art.WIDTH + 40, art.HEIGHT + 84))
-        self.assertEqual(art.visible_rows(self.widget.view.height), 6)
 
     def test_size_has_limits(self):
         self.pull((art.WIDTH - 3, art.HEIGHT - 3), -900, -900)
@@ -454,7 +566,7 @@ class TestWindow(WidgetCase):
         self.cli.seed(self.folder("과제"), "todo")
         self.widget.sync_board()
         self.pump(lambda: self.rows())
-        row = (60, art.LIST_TOP + 10)
+        row = (60, art.LIST_TOP + art.HEAD_H + 10)
         self.widget._on_press(self.event(*row))
         self.widget._on_release(self.event(60, 20))
         self.assertFalse(self.cli.opened)

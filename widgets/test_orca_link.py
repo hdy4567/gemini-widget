@@ -80,12 +80,8 @@ class TestBoardLink(LinkTest):
         link = self.connect(orca)
         for _ in range(20):
             rows = link.worktrees()
-        self.assertEqual([r["path"] for r in rows], [r["path"] for r in ROWS])
+        self.assertEqual(rows, ROWS)
         self.assertEqual((orca.connections, len(orca.requests)), (1, 20))
-
-    def test_cards_are_named_as_the_command_names_them(self):
-        rows = self.connect(FakeOrca()).worktrees()
-        self.assertEqual([r["address"]["worktree"] for r in rows], ["id:repo::C:\\work", "folder:1"])
 
     def test_only_reads(self):
         orca = FakeOrca()

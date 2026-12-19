@@ -23,6 +23,10 @@ class TestEarthWidget(unittest.TestCase):
              patch.object(earth_widget.EarthWidget, "_trigger_refill"), \
              patch.object(earth_widget.EarthWidget, "_load_world_map"):
             self.app = earth_widget.EarthWidget(self.root)
+        # nor a larger photo: its thread outlives the window and then ends the whole run (Tcl_AsyncDelete)
+        larger = patch.object(earth_widget.EarthWidget, "_load_larger_image")
+        larger.start()
+        self.addCleanup(larger.stop)
 
     def tearDown(self):
         for path in (earth_widget.SETTINGS_FILE, earth_widget.layout.LAYOUT_FILE):  # size is kept in both
