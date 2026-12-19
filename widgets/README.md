@@ -24,6 +24,11 @@
   python widget.py
   ```
 
+## 📐 초기 배치
+- 저장된 위치가 없는 새 컴퓨터에서는 `default_layout.json`의 배치로 뜹니다. 위젯 간 간격은 유지하고, 묶음 전체를 화면 크기에 비례한 위치에 놓습니다.
+- 위젯을 옮기거나 크기를 바꾸면 `default_layout.json`도 자동으로 갱신됩니다. 커밋·푸시하면 다른 컴퓨터에서 같은 배치로 시작합니다.
+- 이미 위치가 저장된 컴퓨터에서는 그 컴퓨터의 위치가 우선합니다.
+
 ## 🧪 테스트 실행
 ```bash
 python -m unittest -v test_widget.py test_api_client.py test_observer.py

@@ -18,6 +18,7 @@ import photos_client
 import logger
 import desktop_pin
 import app_paths
+import layout
 import stamp_frames
 import craft_frames
 import travel_frames
@@ -69,8 +70,9 @@ class PhotoWidget:
         self.interval_sec = self.settings.get("interval_sec", 10)
         self.folder_path = self.settings.get("folder_path", "")
         self.shape = self.settings.get("shape", "rounded")
-        self.widget_width = max(180, min(800, int(self.settings.get("width", WIDGET_WIDTH))))
-        self.widget_height = max(140, min(600, int(self.settings.get("height", WIDGET_HEIGHT))))
+        def_w, def_h = layout.default_size("photo", (WIDGET_WIDTH, WIDGET_HEIGHT))
+        self.widget_width = max(180, min(800, int(self.settings.get("width", def_w))))
+        self.widget_height = max(140, min(600, int(self.settings.get("height", def_h))))
         self.paused = False
         self.desktop_pinned = self.settings.get("desktop_pinned", True)
         if self.desktop_pinned and self.always_on_top:
@@ -125,6 +127,7 @@ class PhotoWidget:
                 self.settings["y"] = self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2, ensure_ascii=False)
+            layout.sync(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         except Exception:
             pass
 
@@ -147,8 +150,9 @@ class PhotoWidget:
             px = max(0, min(sx, screen_w - self.widget_width))
             py = max(0, min(sy, screen_h - self.widget_height))
         else:
-            px = screen_w - self.widget_width - 50
-            py = max(40, screen_h - self.widget_height - 360)
+            px, py = layout.default_position(
+                "photo", screen_w, screen_h,
+                (screen_w - self.widget_width - 50, max(40, screen_h - self.widget_height - 360)))
         self.root.geometry(f"+{px}+{py}")
 
     @staticmethod

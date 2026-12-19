@@ -22,6 +22,7 @@ from PIL import Image, ImageTk, ImageDraw
 import desktop_pin
 import logger
 import app_paths
+import layout
 import earth_render
 import earth_stubs
 from earth_render import EarthItem
@@ -284,6 +285,7 @@ class EarthWidget:
                 self.settings["y"] = self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2, ensure_ascii=False)
+            layout.sync(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         except Exception:
             pass
 
@@ -306,8 +308,9 @@ class EarthWidget:
             px = max(0, min(sx, screen_w - WIDGET_WIDTH))
             py = max(0, min(sy, screen_h - WIDGET_HEIGHT))
         else:
-            px = max(40, screen_w - WIDGET_WIDTH - 390)
-            py = max(40, screen_h - WIDGET_HEIGHT - 360)
+            px, py = layout.default_position(
+                "earth", screen_w, screen_h,
+                (max(40, screen_w - WIDGET_WIDTH - 390), max(40, screen_h - WIDGET_HEIGHT - 360)))
         self.root.geometry(f"+{px}+{py}")
 
     def _build_ui(self):
