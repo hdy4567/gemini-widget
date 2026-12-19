@@ -89,6 +89,7 @@ class View:
     alert: bool = False
     sections: List[Section] = field(default_factory=list)
     scroll: int = 0                 # first line of the list that is shown
+    held: Optional[float] = None    # 0 top .. 1 bottom: where the pointer holds the scrollbar
     online: bool = True
     hour: int = 6                   # of the day, picks the colours
     phase: float = 0.0              # wave position
@@ -145,6 +146,17 @@ def last_scroll(view: View) -> int:
     while sum(heights[start:]) > _room(view):
         start += 1
     return start
+
+
+def bar_span(view: View) -> Optional[Tuple[float, float, float]]:
+    """(top of the scrollbar's handle, its length, how far it can travel), or None if the whole list fits."""
+    last = last_scroll(view)
+    if not last:
+        return None
+    track = _room(view) - 20                             # stops above the resize grip
+    length = max(26.0, track * _room(view) / sum(_line_heights(view)))
+    at = min(1.0, view.scroll / last) if view.held is None else view.held
+    return LIST_TOP + (track - length) * at, length, track - length
 
 
 def scroll_to(view: View, key: str) -> int:
@@ -602,12 +614,28 @@ def _draw_list(layer, d, view: View, s: float, hits):
         else:
             _draw_head(layer, d, line, y, view, s, hits)
         y += height
-    last = last_scroll(view)
-    if last:                                             # thin scrollbar in the right margin
-        track = _room(view) - 14                         # stops short of the resize grip
-        length = track * _room(view) / sum(heights)
-        start = LIST_TOP + (track - length) * min(1, view.scroll / last)
-        _pill(layer, (view.width - 6.5, start, view.width - 4, start + length), s, ROW_SOFT + (150,), 1.2)
+    _draw_bar(layer, view, s, hits)
+
+
+BUBBLES = [(0.8, 1.0), (-1.2, 0.7), (0.2, 1.5), (-0.7, 0.8), (1.2, 1.2), (-0.3, 0.7)]       # (sideways, radius)
+
+
+def _draw_bar(layer, view: View, s: float, hits):
+    """Scrollbar in the right margin: a handle of foam on a trail of rising bubbles."""
+    span = bar_span(view)
+    if span is None:
+        return
+    (top, length, travel), foam = span, look(view.hour).foam
+    x, end, hot = view.width - 5.5, LIST_TOP + length + travel, view.hot == "bar"
+    y, i = end - 3, 0
+    while y > LIST_TOP:
+        side, r = BUBBLES[i % len(BUBBLES)]
+        if not top - 3 < y < top + length + 3:
+            _pill(layer, (x + side - r, y - r, x + side + r, y + r), s, foam + (220 if hot else 140,), r)
+        y, i = y - 8, i + 1
+    half = 2.6 if hot else 1.7
+    _pill(layer, (x - half, top, x + half, top + length), s, foam + (245 if hot else 175,), half)
+    hits.append(((view.width - 10, LIST_TOP, view.width, end), "bar"))
 
 
 CONTROLS = [("pin", "\uE7F4"), ("next", "\uE893"), ("top", "\uE718"), ("close", "\uE711")]
@@ -751,7 +779,7 @@ class Painter:
     def _refresh_text(self, view: View, s: float) -> bool:
         """Redraws text, rows and buttons if any of them changed."""
         key = (s, view.width, view.height, view.hour, view.label, view.title, view.detail, view.action, view.alert,
-               view.scroll, view.online, view.buttons, view.pinned, view.on_top, view.hot,
+               view.scroll, view.held, view.online, view.buttons, view.pinned, view.on_top, view.hot,
                tuple((section.key, section.name, section.folded, len(section.rows)) for section in view.sections),
                tuple((r.key, r.name, r.address, r.note, r.progress, round(r.glow, 2), round(r.leaving, 2), id(r.icon),
                       r.tag, r.tone) for r in view.rows))
