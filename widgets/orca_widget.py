@@ -5,6 +5,7 @@ Orca Bridge widget (run_orca.bat)
 - A browser tab or window can be dropped too: its page is added and the tab or window goes back (page_drag.py).
 - Below the waterline is the board, one section per column: click a row to open it in Orca, its circle when it is
   done, a heading to fold its section. The right-click menu moves a card to any column.
+- A row also tells when an AI agent in its workspace is at work, waits for the user, failed or has a new answer.
 - The sky follows the clock: every hour has its own (orca_sky.py).
 - Same window behaviour as the other widgets: hover buttons, desktop pin, always-on-top, drag, resize.
 
@@ -21,7 +22,7 @@ import threading
 import time
 import tkinter as tk
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageTk
 
@@ -51,6 +52,9 @@ MAX_PICTURES = 5            # icons that fly home when many items are dropped to
 IN_FRONT_MS = 3_000         # how long the widget stays in front after a browser window was dropped on it
 
 PROGRESS = {ob.TODO: 0.0, "in-progress": 0.5, "in-review": 0.75, ob.DONE: 1.0}         # how full the circles are
+# what a row says about the AI agents of its workspace: label, look of the label, and the whole sentence
+AI = {ob.ASKING: ("답 기다림", "call", "AI가 답이나 허락을 기다려요"), ob.FAILED: ("멈춤", "bad", "AI가 오류로 멈췄어요"),
+      ob.WORKING: ("작업 중", "busy", "AI가 일하고 있어요"), ob.ANSWERED: ("새 답", "new", "아직 안 본 AI 답이 있어요")}
 TO = {ob.TODO: "할 일로", "in-progress": "진행 중으로", "in-review": "검토 중으로", ob.DONE: "완료로"}
 MENU_STYLE = {"tearoff": 0, "font": ("Malgun Gothic", 9),      # without a font Windows draws the menu in a jagged one
               "bg": "#0e2230", "fg": "#f0f4f5", "activebackground": "#264c63", "activeforeground": "#ffffff"}
@@ -609,7 +613,7 @@ class OrcaWidget:
         card = self._card(key) if kind in ("row", "done") else None
         if card and card.column not in self.folded:
             if kind == "row":                             # the list may have no room for the address
-                return Notice(card.name, art.short_address(card.address))
+                return Notice(card.name, self._ai(card)[2] or art.short_address(card.address))
             return Notice(f"{TO[ob.TODO if card.column == ob.DONE else ob.DONE]} 옮기기", card.name)
         return Notice("폴더나 바로가기를 놓으세요", "원본은 그대로, 주소만 할 일로 가요")
 
@@ -626,6 +630,15 @@ class OrcaWidget:
             self.shell.submit(lambda: load_icon(path, round(22 * self.scale)), done)
         return self.icons.get(path)
 
+    def _ai(self, card: ob.Card) -> Tuple[str, str, str]:
+        """Label, look and sentence for the card's agents; empty when there is nothing to tell, or Orca is closed."""
+        if not self.online or not card.ai:
+            return "", "", ""
+        label, tone, sentence = AI[card.ai]
+        if card.ai == ob.WORKING and card.working > 1:
+            return f"{label} {card.working}", tone, f"AI {card.working}개가 일하고 있어요"
+        return label, tone, sentence
+
     def _waiting(self) -> List[art.Row]:
         note = "넣는 중이에요" if self.online else "Orca가 켜지면 넣을게요"
         return [art.Row("wait:" + p.item.address, p.item.name, p.item.address, self._icon(p.item.source), note)
@@ -641,7 +654,8 @@ class OrcaWidget:
                 if fading < 1:
                     icon = None if section.folded else self._icon(card.path)
                     glow = max(0.0, 1 - (now - self.glow.get(card.key, -9)) / 2.5)
-                    section.rows.append(art.Row(card.key, card.name, card.address, icon, "", glow, fading, PROGRESS[column]))
+                    section.rows.append(art.Row(card.key, card.name, card.address, icon, "", glow, fading,
+                                                PROGRESS[column], *self._ai(card)[:2]))
             if section.rows or column != "in-review":
                 sections.append(section)
         return sections
