@@ -6,7 +6,8 @@ Windows shell helpers over raw COM (ctypes only, no pywin32/comtypes needed).
 - desktop_icon_centers(paths)  where those items sit on the desktop, in screen pixels
 - animations_enabled()         the user's "show animations in Windows" setting
 - screen_scale()
-- app_window, top_window, raise_window, set_passive, yield_focus, borrowed_focus
+- app_window, top_window, owner_of_all, raise_window, set_passive, yield_focus, borrowed_focus
+- process_id, process_name, window_class, window_title, covers, lift
 - start(path)                  opens it like a double click does
 
 The first three use COM: call com_init() once on every thread that uses them.
@@ -18,7 +19,7 @@ import os
 from ctypes import POINTER, byref, c_int, c_long, c_longlong, c_ubyte, c_uint, c_ulong, c_ushort, c_void_p, c_wchar_p
 from ctypes import wintypes
 from dataclasses import dataclass
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Callable, Dict, Iterable, Optional, Tuple
 
 from PIL import Image
 
@@ -27,6 +28,7 @@ shell32 = ctypes.WinDLL("shell32")
 user32 = ctypes.WinDLL("user32")
 gdi32 = ctypes.WinDLL("gdi32")
 kernel32 = ctypes.WinDLL("kernel32")
+dwmapi = ctypes.WinDLL("dwmapi")
 
 
 class GUID(ctypes.Structure):
@@ -281,10 +283,14 @@ def screen_scale() -> float:
 
 
 # ------------------------------------------------------------------ windows
-def _process_name(hwnd: int) -> str:
+def process_id(hwnd: int) -> int:
     pid = c_ulong()
     user32.GetWindowThreadProcessId(hwnd, byref(pid))
-    process = kernel32.OpenProcess(0x1000, False, pid.value)      # PROCESS_QUERY_LIMITED_INFORMATION
+    return pid.value
+
+
+def process_name(hwnd: int) -> str:
+    process = kernel32.OpenProcess(0x1000, False, process_id(hwnd))       # PROCESS_QUERY_LIMITED_INFORMATION
     if not process:
         return ""
     try:
@@ -299,15 +305,65 @@ def app_window(exe_name: str, visible: bool = False) -> int:
     """Main window of an Electron app by its program name ("orca.exe"), or 0."""
     hwnd = user32.FindWindowExW(None, None, "Chrome_WidgetWin_1", None)
     while hwnd:
-        if (not visible or user32.IsWindowVisible(hwnd)) and _process_name(hwnd) == exe_name:
+        if (not visible or user32.IsWindowVisible(hwnd)) and process_name(hwnd) == exe_name:
             return hwnd
         hwnd = user32.FindWindowExW(None, hwnd, "Chrome_WidgetWin_1", None)
     return 0
 
 
+def window_class(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, len(buf))
+    return buf.value
+
+
+def window_title(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(1024)
+    user32.GetWindowTextW(hwnd, buf, len(buf))
+    return buf.value
+
+
+def covers(hwnd: int) -> bool:
+    """Whether a window hides what is behind it: not when it is hidden, minimized, on another virtual desktop or
+    only a picture that lets clicks through."""
+    if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or user32.GetWindowLongW(hwnd, -20) & 0x20:
+        return False                                              # GWL_EXSTYLE, WS_EX_TRANSPARENT
+    cloaked = c_int()
+    dwmapi.DwmGetWindowAttribute(hwnd, 14, byref(cloaked), 4)     # DWMWA_CLOAKED
+    return not cloaked.value
+
+
+def lift(hwnd: int) -> Callable[[], None]:
+    """Shows a window above all others without making it the active one. The returned function puts it back."""
+    def put(where):
+        user32.SetWindowPos(hwnd, where, 0, 0, 0, 0, 0x213)       # SWP_NOOWNERZORDER: a pinned widget would bring the
+                                                                  # desktop along, in front of all windows
+
+    def topmost(window):
+        return bool(user32.GetWindowLongW(window, -20) & 0x8)             # WS_EX_TOPMOST
+
+    if topmost(hwnd):
+        return lambda: None
+    above = user32.GetWindow(hwnd, 3)                             # GW_HWNDPREV: the window just in front of it
+    put(-1)                                                       # HWND_TOPMOST
+
+    def lower():
+        put(-2)                                                   # HWND_NOTOPMOST: in front of the ordinary windows
+        owner = user32.GetWindow(hwnd, 4)                         # GW_OWNER: the desktop, when pinned to it. Then the
+        behind = user32.GetWindow(owner, 3) if owner else above   # place is right in front of that, whatever has moved
+        if behind and behind != hwnd and user32.IsWindow(behind) and not topmost(behind):
+            put(behind)
+    return lower
+
+
 def top_window(hwnd: int) -> int:
     """Outermost window that contains `hwnd`."""
     return user32.GetAncestor(hwnd, 2)                            # GA_ROOT
+
+
+def owner_of_all(hwnd: int) -> int:
+    """The window a popup belongs to, also through other popups; an ordinary window is its own."""
+    return user32.GetAncestor(hwnd, 3)                            # GA_ROOTOWNER
 
 
 def raise_window(hwnd: int) -> None:
@@ -374,6 +430,10 @@ gdi32.GetDIBits.argtypes = [c_void_p, c_void_p, c_uint, c_uint, c_void_p, c_void
 gdi32.DeleteObject.argtypes = [c_void_p]
 user32.GetWindowThreadProcessId.argtypes = [c_void_p, c_void_p]
 user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = user32.SetForegroundWindow.argtypes = [c_void_p]
+user32.IsWindow.argtypes = [c_void_p]
+user32.GetClassNameW.argtypes = user32.GetWindowTextW.argtypes = [c_void_p, c_wchar_p, c_int]
+user32.SetWindowPos.argtypes = [c_void_p, c_void_p, c_int, c_int, c_int, c_int, c_uint]
+dwmapi.DwmGetWindowAttribute.argtypes = [c_void_p, c_ulong, c_void_p, c_ulong]
 user32.ShowWindow.argtypes = [c_void_p, c_int]
 user32.GetForegroundWindow.restype = c_void_p
 user32.GetWindow.argtypes = [c_void_p, c_uint]

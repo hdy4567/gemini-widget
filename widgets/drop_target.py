@@ -69,6 +69,7 @@ class DropEvent:
     kind: str                           # "enter", "leave" or "drop"
     dragged: Dragged = Dragged()
     point: Tuple[int, int] = (0, 0)     # screen pixels
+    window: bool = False                # a whole browser window is held, not an icon (see page_drag.py)
 
 
 # ------------------------------------------------------------------ reading the dragged data

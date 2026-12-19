@@ -26,6 +26,7 @@ class WidgetCase(TempCase):
                 os.remove(path)
         self.homes = {}
         for target, name, value in ((ob, "is_running", lambda: not self.cli.closed), (ob, "show_app", mock.Mock()),
+                                    (ow, "PageDrag", mock.Mock()),
                                     (ow.fly_home, "fly", mock.Mock()), (ow.desktop_pin, "set_desktop_pin", mock.Mock()),
                                     (ow.logger, "error", mock.Mock()),
                                     (ow.win_shell, "borrowed_focus", contextlib.nullcontext),
@@ -130,6 +131,47 @@ class TestDropping(WidgetCase):
         self.assertEqual(self.said()[:2], ("할 일에 넣었어요", "예제"))
         self.assertEqual(self.widget.view.rows[0].address, "https://example.com/a")
         ow.fly_home.fly.assert_not_called()
+
+    def test_browser_window_held_above_lets_the_widget_come_forward(self):
+        page, lower = Dragged(url="https://example.com/a", title="예제"), mock.Mock()
+        with mock.patch.object(ow.win_shell, "lift", return_value=lower) as lift, mock.patch.object(ow, "IN_FRONT_MS", 60):
+            self.widget.on_drag(DropEvent("enter", page, (0, 0), window=True))
+            self.assertEqual(self.said()[:2], ("놓으면 할 일에 추가", "예제"))
+            self.widget.on_drag(DropEvent("leave", window=True))
+            self.pump(lambda: lower.called)
+            lower.reset_mock()
+            self.widget.on_drag(DropEvent("enter", page, (0, 0), window=True))
+            self.widget.on_drag(DropEvent("drop", page, (0, 0), window=True))
+            self.assertEqual((lift.call_count, lower.called), (2, False))
+            self.pump(lambda: self.widget.notice)
+            self.assertEqual(self.said(), ("할 일에 넣었어요", "예제", "되돌리기"))
+            self.pump(lambda: lower.called)
+        self.assertEqual([row.address for row in self.widget.view.rows], ["https://example.com/a"])
+
+    def test_widget_stays_in_front_while_the_pointer_may_want_undo(self):
+        lower = mock.Mock()
+        with mock.patch.object(ow.win_shell, "lift", return_value=lower), mock.patch.object(ow, "IN_FRONT_MS", 60):
+            real = self.cli.repo_add
+            self.cli.repo_add = lambda *a: (time.sleep(0.3), real(*a))[1]      # Orca takes its time
+            self.widget.on_drag(DropEvent("drop", Dragged(url="https://example.com/a"), (0, 0), window=True))
+            self.widget.view.controls = True
+            self.pump(lambda: self.widget.notice)
+            self.widget._step_back()
+            lower.assert_not_called()
+            self.widget.view.controls = False
+            self.pump(lambda: lower.called)
+
+    def test_page_whose_address_could_not_be_read(self):
+        with mock.patch.object(ow.win_shell, "lift"):
+            self.widget.on_drag(DropEvent("drop", Dragged(), (0, 0), window=True))
+            self.pump(lambda: self.widget.notice)
+        self.assertEqual(self.said(), ("페이지 주소를 못 읽었어요", "한 번 더 놓아 주세요", ""))
+        self.assertEqual(self.cli.rows, {})
+
+    def test_file_dropped_from_a_folder_leaves_the_widget_where_it_is(self):
+        with mock.patch.object(ow.win_shell, "lift") as lift:
+            self.drop(self.folder("과제"))
+        lift.assert_not_called()
 
     def test_item_without_a_known_place_flies_back_out(self):
         self.drop(self.folder("과제"))
