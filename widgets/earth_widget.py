@@ -365,7 +365,7 @@ class EarthWidget(ResizeGripMixin):
     def _on_hover_enter(self, event=None):
         self.header.place(relx=1.0, x=-10, y=10, anchor="ne")
         self.header.lift()
-        self.resize_grip.place(relx=1.0, rely=1.0, x=-8, y=-8, anchor="se")
+        self._place_resize_grip()
         self.resize_grip.lift()
 
     def _on_hover_leave(self, event=None):
@@ -377,6 +377,11 @@ class EarthWidget(ResizeGripMixin):
             return
         self.header.place_forget()
         self.resize_grip.place_forget()
+
+    def _place_resize_grip(self):
+        """Bottom-right corner of the satellite photo, clear of the flight button below it."""
+        stub = earth_render.stub_height(self.widget_width, self.widget_height)
+        self.resize_grip.place(relx=1.0, rely=1.0, x=-8, y=-stub - 8, anchor="se")
 
     def _show_menu(self, event):
         try:
@@ -391,6 +396,8 @@ class EarthWidget(ResizeGripMixin):
     def set_size(self, w: int, h: int, final: bool = True):
         self.widget_width, self.widget_height = self._clamp_size(w, h)
         self.root.geometry(f"{self.widget_width}x{self.widget_height}")
+        if self.resize_grip.winfo_manager():  # shown: keep it on the photo corner while resizing
+            self._place_resize_grip()
         if not self._render_pending:  # coalesce rapid drag events into one render per idle cycle
             self._render_pending = True
             self.root.after_idle(self._flush_render)

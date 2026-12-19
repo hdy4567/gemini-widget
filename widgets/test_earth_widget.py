@@ -95,6 +95,17 @@ class TestEarthWidget(unittest.TestCase):
         self.app.set_size(9999, 9999)
         self.assertEqual((self.app.widget_width, self.app.widget_height), (earth_widget.MAX_W, earth_widget.MAX_H))
 
+    def test_grip_stays_on_photo_corner(self):
+        self.root.deiconify()
+        self.app._on_hover_enter()
+        for w, h in ((240, 200), (320, 284), (520, 462)):
+            self.app.set_size(w, h)
+            self.root.update()
+            grip = self.app.resize_grip
+            photo_h = h - earth_widget.earth_render.stub_height(w, h)
+            self.assertEqual(grip.winfo_x() + grip.winfo_width(), w - 8)
+            self.assertEqual(grip.winfo_y() + grip.winfo_height(), photo_h - 8)
+
     def test_flight_stub_follows_size(self):
         for w, h in ((240, 213), (520, 462)):
             self.app.set_size(w, h)
