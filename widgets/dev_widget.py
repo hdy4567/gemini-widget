@@ -15,6 +15,7 @@ from PIL import ImageTk
 
 import app_paths
 import layout
+import single_instance
 import desktop_pin
 import logger
 import dev_panels
@@ -32,23 +33,6 @@ COLOR_TRANSPARENT_KEY = "#010101"
 COLOR_BG_SURFACE = "#131722"
 COLOR_PRIMARY = "#38bdf8"
 COLOR_TEXT_MUTED = "#94a3b8"
-
-
-def ensure_single_instance():
-    current_pid = os.getpid()
-    if os.path.exists(PID_FILE):
-        try:
-            with open(PID_FILE, "r", encoding="utf-8") as f:
-                old_pid = int(f.read().strip())
-            if old_pid and old_pid != current_pid:
-                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
-        except Exception:
-            pass
-    try:
-        with open(PID_FILE, "w", encoding="utf-8") as f:
-            f.write(str(current_pid))
-    except Exception:
-        pass
 
 
 class DevWidget:
@@ -380,7 +364,7 @@ class DevWidget:
 
 
 def main():
-    ensure_single_instance()
+    single_instance.ensure(PID_FILE)
     root = tk.Tk()
     DevWidget(root)
     root.mainloop()

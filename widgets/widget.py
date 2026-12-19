@@ -20,6 +20,7 @@ import api_client
 import desktop_pin
 import app_paths
 import layout
+import single_instance
 
 try:
     import pyperclip
@@ -1081,26 +1082,8 @@ class GeminiWidget:
 PID_FILE = app_paths.data_file("widget.pid", migrate=False)
 
 
-def ensure_single_instance():
-    """Terminates any previous widget instance so only 1 task stays alive."""
-    current_pid = os.getpid()
-    if os.path.exists(PID_FILE):
-        try:
-            with open(PID_FILE, "r", encoding="utf-8") as f:
-                old_pid = int(f.read().strip())
-            if old_pid and old_pid != current_pid:
-                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
-        except Exception:
-            pass
-    try:
-        with open(PID_FILE, "w", encoding="utf-8") as f:
-            f.write(str(current_pid))
-    except Exception:
-        pass
-
-
 def main():
-    ensure_single_instance()
+    single_instance.ensure(PID_FILE)
     root = tk.Tk()
     app = GeminiWidget(root)
     root.protocol("WM_DELETE_WINDOW", app.hide_to_tray)

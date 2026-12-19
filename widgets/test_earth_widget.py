@@ -3,7 +3,9 @@ Automated unit tests for EarthWidget.
 """
 
 import _test_env  # noqa: F401  -- must come first: isolates settings in a temp dir
+import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 import tkinter as tk
 
@@ -24,6 +26,8 @@ class TestEarthWidget(unittest.TestCase):
             self.app = earth_widget.EarthWidget(self.root)
 
     def tearDown(self):
+        if os.path.exists(earth_widget.SETTINGS_FILE):
+            os.remove(earth_widget.SETTINGS_FILE)
         for timer in (self.app.slide_timer, self.app.clock_timer):
             if timer:
                 try:
@@ -59,6 +63,37 @@ class TestEarthWidget(unittest.TestCase):
         self.assertEqual(self.app.current_photo_ref.width(), earth_widget.WIDGET_WIDTH)
         self.assertEqual(self.app.current_photo_ref.height(), earth_widget.WIDGET_HEIGHT)
         self.assertIsNotNone(self.app.clock_timer)  # clock refresh scheduled
+
+    def test_resize_grip_drag(self):
+        self.app.desktop_pinned = False
+        self.app._show_item(EarthItem("후지산", 35.3606, 138.7274, 12, country="일본", country_code="JP",
+                                      image=Image.new("RGB", (900, 800))))
+        at = lambda x, y: SimpleNamespace(x_root=x, y_root=y)
+        self.app._start_resize(at(100, 100))
+        self.app._do_resize(at(200, 150))
+        self.app._end_resize(at(200, 150))
+        self.root.update_idletasks()
+        size = (earth_widget.WIDGET_WIDTH + 100, earth_widget.WIDGET_HEIGHT + 50)
+        photo = self.app.current_photo_ref
+        self.assertEqual((photo.width(), photo.height()), size)
+        saved = self.app.load_settings()
+        self.assertEqual((saved["width"], saved["height"]), size)
+
+    def test_size_limits_and_pinned(self):
+        self.app.set_size(1, 1)
+        self.assertEqual((self.app.widget_width, self.app.widget_height), (earth_widget.MIN_W, earth_widget.MIN_H))
+        self.app.set_size(9999, 9999)
+        self.assertEqual((self.app.widget_width, self.app.widget_height), (earth_widget.MAX_W, earth_widget.MAX_H))
+        self.app.desktop_pinned = True
+        self.app._start_resize(SimpleNamespace(x_root=0, y_root=0))
+        self.assertFalse(self.app._resizing)
+
+    def test_flight_stub_follows_size(self):
+        for w, h in ((240, 213), (520, 462)):
+            self.app.set_size(w, h)
+            stub = earth_widget.earth_render.stub_height(w, h)
+            self.assertTrue(self.app._in_flight_stub(h - stub))
+            self.assertFalse(self.app._in_flight_stub(h - stub - 1))
 
     @patch("webbrowser.open_new_tab")
     def test_open_flights_includes_current_location(self, mock_open):

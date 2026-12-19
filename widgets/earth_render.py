@@ -249,6 +249,11 @@ def _px(v, k, lo=1):
     return max(lo, round(v * k))
 
 
+def stub_height(w: int, h: int) -> int:
+    """Height of the boarding-pass stub (flight button) at the bottom of a w x h card."""
+    return _px(44, _k(w, h), 34)
+
+
 def _protect(img: Image.Image) -> Image.Image:
     return img.convert("RGB").point(lambda v: 2 if v == 1 else v).convert("RGBA")
 
@@ -329,7 +334,7 @@ def render_card(item: EarthItem, w: int, h: int, home: Tuple[float, float], home
                 flight_hover: bool = False, stub_style: str = "default") -> Image.Image:
     k = _k(w, h)
     pad = _px(14, k, 10)
-    stub_h = _px(44, k, 34)
+    stub_h = stub_height(w, h)
     photo_h = h - stub_h
 
     base = Image.new("RGBA", (w, h), (214, 210, 200, 255))
