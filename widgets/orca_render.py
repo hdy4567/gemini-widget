@@ -481,7 +481,7 @@ def _draw_rows(layer, d, view: View, s: float, hits):
         _Face(10, s).draw(d, view.width / 2 * s, (LIST_TOP + view.height - 22) / 2 * s, view.empty, ROW_SOFT, "m")
 
 
-CONTROLS = [("pin", "\uE7F4"), ("top", "\uE718"), ("close", "\uE711")]
+CONTROLS = [("pin", "\uE7F4"), ("next", "\uE893"), ("top", "\uE718"), ("close", "\uE711")]
 
 
 def _draw_controls(layer, d, view: View, s: float, hits):

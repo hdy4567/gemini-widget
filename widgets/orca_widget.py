@@ -113,6 +113,7 @@ class OrcaWidget:
         self.settings = self.load_settings()
         self.desktop_pinned = bool(self.settings["desktop_pinned"])
         self.always_on_top = bool(self.settings["always_on_top"]) and not self.desktop_pinned
+        self.sky_ahead = self.settings["sky_ahead"]       # pictures ahead of the clock, 0..23
         self.x, self.y = 0, 0
         self.motion_allowed = win_shell.animations_enabled()
 
@@ -159,7 +160,7 @@ class OrcaWidget:
     def load_settings(self) -> dict:
         width, height = layout.default_size("orca", (art.WIDTH, art.HEIGHT))
         settings = {"x": None, "y": None, "width": width, "height": height, "always_on_top": False,
-                    "desktop_pinned": False}
+                    "desktop_pinned": False, "sky_ahead": 0}
         try:
             with open(SETTINGS_FILE, encoding="utf-8") as f:
                 settings.update(json.load(f))
@@ -169,7 +170,8 @@ class OrcaWidget:
 
     def save_settings(self):
         self.settings.update(x=self.x, y=self.y, width=self.view.width, height=self.view.height,
-                             always_on_top=self.always_on_top, desktop_pinned=self.desktop_pinned)
+                             always_on_top=self.always_on_top, desktop_pinned=self.desktop_pinned,
+                             sky_ahead=self.sky_ahead)
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2)
@@ -391,9 +393,9 @@ class OrcaWidget:
             self._wake()
         self.root.after(WATCH_MS, self._watch)
 
-    @staticmethod
-    def _hour() -> int:
-        return time.localtime().tm_hour
+    def _hour(self) -> int:
+        """The hour whose sky is shown: that of the clock, plus the pictures skipped with the "next" button."""
+        return (time.localtime().tm_hour + self.sky_ahead) % 24
 
     def _follow(self):
         """Shows changes made in Orca within seconds. Without the open connection _watch does it, less often."""
@@ -758,6 +760,8 @@ class OrcaWidget:
             self._wake()
         elif key == "pin":
             self.toggle_desktop_pin()
+        elif key == "next":
+            self.show_sky(self.sky_ahead + 1)
         elif key == "top":
             self.toggle_always_on_top()
         elif key == "close":
@@ -795,6 +799,8 @@ class OrcaWidget:
             menu.add_command(label="Orca 앞으로 가져오기", command=ob.show_app)
         else:
             menu.add_command(label="Orca 켜기", command=self.start_orca)
+        if self.sky_ahead:
+            menu.add_command(label="지금 시각 하늘로", command=lambda: self.show_sky(0))
         menu.add_command(label="새로 고침", command=self.sync_board)
         menu.add_command(label="위젯 종료", command=self.quit_app)
         with win_shell.borrowed_focus():
@@ -823,6 +829,12 @@ class OrcaWidget:
             self._pin()
         self.root.attributes("-topmost", self.always_on_top)
         self._accept_drops()
+        self.save_settings()
+        self._wake()
+
+    def show_sky(self, ahead: int):
+        """Shows the picture `ahead` hours after the clock's; it still moves on with every hour."""
+        self.sky_ahead = ahead % 24
         self.save_settings()
         self._wake()
 

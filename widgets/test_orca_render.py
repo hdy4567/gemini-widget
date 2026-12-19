@@ -101,9 +101,10 @@ class TestHits(unittest.TestCase):
 
     def test_controls_and_action(self):
         _, hits = art.render(view(controls=True, action="되돌리기"), 1.5)
-        self.assertEqual({k for _, k in hits}, {"action", "pin", "top", "close", "grip"})
+        self.assertEqual({k for _, k in hits}, {"action", "pin", "next", "top", "close", "grip"})
         _, hits = art.render(view(controls=True, pinned=True), 1.5)
-        self.assertEqual({k for _, k in hits}, {"pin", "top", "close"})
+        self.assertEqual({k for _, k in hits}, {"pin", "next", "top", "close"})
+        self.assertEqual([k for _, k in hits][:2], ["pin", "next"])
         _, hits = art.render(view(controls=True, action="되돌리기", spy=1.0), 1.5)      # the orca's head is there
         self.assertEqual({k for _, k in hits}, {"action"})
 
