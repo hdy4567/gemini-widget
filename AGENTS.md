@@ -10,8 +10,8 @@ ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skil
 ```
 
 ### widgets/
-- `widget.py`(Gemini 위젯), `photo_widget.py`(사진 액자), `earth_widget.py`(Earth)
-- 실행: `widgets\run.bat`, `widgets\run_photo.bat`, `widgets\run_earth.bat`
+- `widget.py`(Gemini 위젯), `photo_widget.py`(사진 액자), `earth_widget.py`(Earth), `orca_widget.py`(Orca 브릿지: 놓은 폴더·바로가기의 주소를 Orca 보드의 할 일에 추가)
+- 실행: `widgets\run.bat`, `widgets\run_photo.bat`, `widgets\run_earth.bat`, `widgets\run_orca.bat`
 - 부팅 자동 실행 등록: `python widgets\setup_autostart.py`
 - 테스트: `cd widgets; python -m unittest` (`test_*.py`)
 - 설정·PID는 `%APPDATA%\GeminiWidget`. 구글 포토 로그인(`credentials.json`, `photo_token.json`), `photo_cache/`, `cdp_profile/`은 스크립트 옆, 즉 `widgets/` 안에 있어야 한다.

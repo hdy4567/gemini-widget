@@ -24,6 +24,7 @@ WIDGETS = {
     "earth": ("earth_settings.json", (320, 284)),
     "dev": ("dev_settings.json", (320, 284)),
     "photo": ("photo_settings.json", (320, 240)),
+    "orca": ("orca_settings.json", (320, 284)),
 }
 
 
