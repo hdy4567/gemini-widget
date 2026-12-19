@@ -41,11 +41,6 @@ class LinkUnusable(LinkError):
     """Orca answers differently than expected, so trying again is pointless."""
 
 
-def _selector(worktree_id: str) -> str:
-    """The name the `orca` command uses for a card."""
-    return worktree_id if worktree_id.startswith("folder:") else f"id:{worktree_id}"
-
-
 class BoardLink:
     def __init__(self, runtime_file: str = RUNTIME_FILE, timeout: float = TIMEOUT_SEC):
         self._runtime_file, self._timeout = runtime_file, timeout
@@ -84,8 +79,7 @@ class BoardLink:
         rows = result.get("worktrees") if isinstance(result, dict) else None
         if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("worktreeId") for r in rows):
             raise LinkUnusable("unexpected board format")
-        # The command adds each card's address itself; without it the same card would get two different keys.
-        return [{**row, "address": {"worktree": _selector(row["worktreeId"])}} for row in rows]
+        return rows
 
     def _connect(self) -> None:
         try:

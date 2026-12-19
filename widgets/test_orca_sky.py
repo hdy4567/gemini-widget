@@ -30,12 +30,14 @@ class TestLooks(unittest.TestCase):
                         for color in colors:
                             self.assertGreaterEqual(contrast(color, behind), 4.5, (hour, width, y, color, behind))
 
-    def test_rows_can_be_read_at_every_hour(self):
+    def test_list_can_be_read_at_every_hour(self):
+        row = art.LIST_TOP + art.HEAD_H
         for hour in range(24):
             for height in (202, 284, 1000):
                 sea = art._sea(320, height, 1.0, hour)
-                for y, color in ((12, art.ROW_TEXT), (26, art.ROW_SOFT)):
-                    behind = art.mix(sea.getpixel((60, art.LIST_TOP + y)), (255, 255, 255), 20 / 255)
+                for y, color, light in ((art.LIST_TOP + 5, art.ROW_TEXT, 0), (row + 8, art.ROW_TEXT, 20),
+                                        (row + 8, art.ROW_SOFT, 20), (row + 22, art.ROW_SOFT, 20)):
+                    behind = art.mix(sea.getpixel((60, y)), (255, 255, 255), light / 255)
                     self.assertGreaterEqual(contrast(color, behind), 4.5, (hour, height, y))
 
     def test_hours_without_their_own_colours_lie_between_their_neighbours(self):

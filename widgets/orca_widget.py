@@ -2,7 +2,8 @@
 Orca Bridge widget (run_orca.bat)
 - Drop a folder, shortcut or browser link on it. The original stays where it was; its address becomes a card
   in the 할 일 column of Orca's workspace board. Drops made while Orca is closed are added once it runs.
-- Below the waterline is that column: click a row to open it in Orca, click its circle when it is done.
+- Below the waterline is the board, one section per column: click a row to open it in Orca, its circle when it is
+  done, a heading to fold its section. The right-click menu moves a card to any column.
 - The sky follows the clock: every hour has its own (orca_sky.py).
 - Same window behaviour as the other widgets: hover buttons, desktop pin, always-on-top, drag, resize.
 
@@ -45,7 +46,8 @@ REFRESH_SEC = 60            # otherwise it is read again with the CLI after this
 STALE_SEC = 20              # or after this long when the pointer enters the widget
 MAX_PICTURES = 5            # icons that fly home when many items are dropped together
 
-COLUMN_NAMES = {"in-progress": "이미 진행 중이에요", "in-review": "이미 검토 중이에요"}
+PROGRESS = {ob.TODO: 0.0, "in-progress": 0.5, "in-review": 0.75, ob.DONE: 1.0}         # how full the circles are
+TO = {ob.TODO: "할 일로", "in-progress": "진행 중으로", "in-review": "검토 중으로", ob.DONE: "완료로"}
 MENU_STYLE = {"tearoff": 0, "font": ("Malgun Gothic", 9),      # without a font Windows draws the menu in a jagged one
               "bg": "#0e2230", "fg": "#f0f4f5", "activebackground": "#264c63", "activeforeground": "#ffffff"}
 
@@ -114,12 +116,13 @@ class OrcaWidget:
         self.desktop_pinned = bool(self.settings["desktop_pinned"])
         self.always_on_top = bool(self.settings["always_on_top"]) and not self.desktop_pinned
         self.sky_ahead = self.settings["sky_ahead"]       # pictures ahead of the clock, 0..23
+        self.folded = set(self.settings["folded"])        # columns of which only the heading is shown
         self.x, self.y = 0, 0
         self.motion_allowed = win_shell.animations_enabled()
 
         self.bridge = bridge or ob.Bridge()
         self.online = ob.is_running()
-        self.view = art.View(empty="할 일이 비어 있어요")
+        self.view = art.View(label="Orca 브릿지")
         self.view.width, self.view.height = self._clamp(self.settings["width"], self.settings["height"])
         self.painter = art.Painter()
         self.hits: list = []
@@ -160,7 +163,7 @@ class OrcaWidget:
     def load_settings(self) -> dict:
         width, height = layout.default_size("orca", (art.WIDTH, art.HEIGHT))
         settings = {"x": None, "y": None, "width": width, "height": height, "always_on_top": False,
-                    "desktop_pinned": False, "sky_ahead": 0}
+                    "desktop_pinned": False, "sky_ahead": 0, "folded": [ob.DONE]}
         try:
             with open(SETTINGS_FILE, encoding="utf-8") as f:
                 settings.update(json.load(f))
@@ -171,7 +174,7 @@ class OrcaWidget:
     def save_settings(self):
         self.settings.update(x=self.x, y=self.y, width=self.view.width, height=self.view.height,
                              always_on_top=self.always_on_top, desktop_pinned=self.desktop_pinned,
-                             sky_ahead=self.sky_ahead)
+                             sky_ahead=self.sky_ahead, folded=sorted(self.folded))
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2)
@@ -436,28 +439,24 @@ class OrcaWidget:
         self.orca.submit(job, finish)
         self._wake()
 
-    def complete(self, card: ob.Card):
-        self._change(lambda: self.bridge.move(card, ob.DONE),
-                     lambda change: self.show(Notice("완료로 옮겼어요", card.name, "되돌리기",
-                                                     lambda: self.undo([change]))),
-                     "완료로 옮기지 못했어요", card.key)
+    def move(self, card: ob.Card, column: str):
+        def done(change):
+            self._light_up(change.card)
+            self.show(Notice(f"{TO[column]} 옮겼어요", card.name, "되돌리기", lambda: self.undo([change])))
+        self._change(lambda: self.bridge.move(card, column), done, f"{TO[column]} 옮기지 못했어요", card.key)
 
     def remove(self, card: ob.Card):
         self._change(lambda: self.bridge.remove(card),
                      lambda _: self.show(Notice("Orca에서 뺐어요", "원본은 그대로 있어요")),
                      "Orca에서 빼지 못했어요", card.key)
 
-    def move_to_todo(self, card: ob.Card):
-        def done(change):
-            self.glow[change.card.key] = time.perf_counter()
-            self._show_first_row()
-            self.show(Notice("할 일로 옮겼어요", card.name, "되돌리기", lambda: self.undo([change])))
-        self._change(lambda: self.bridge.move(card, ob.TODO), done, "할 일로 옮기지 못했어요")
-
     def undo(self, changes: List[ob.Change]):
-        self._change(lambda: [self.bridge.undo(change) for change in changes],
-                     lambda _: self.show(Notice("되돌렸어요", self._names([c.card.name for c in changes]))),
-                     "되돌리지 못했어요", *(c.card.key for c in changes if c.card.status == ob.TODO))
+        def done(_):
+            for card in filter(None, (self._card(c.card.key) for c in changes)):      # new ones are gone again
+                self._light_up(card)
+            self.show(Notice("되돌렸어요", self._names([c.card.name for c in changes])))
+        self._change(lambda: [self.bridge.undo(change) for change in changes], done, "되돌리지 못했어요",
+                     *(c.card.key for c in changes))
 
     def open_card(self, card: ob.Card):
         if self.online:
@@ -537,15 +536,16 @@ class OrcaWidget:
             extra += [f"{refused}개는 못 넣었어요"] if refused else []
             title = "할 일에 넣었어요" if len(added) == 1 else f"{len(added)}개를 할 일에 넣었어요"
             self.show(Notice(title, " · ".join(extra) or names, "되돌리기", lambda: self.undo(added)))
-        elif len(known) == 1 and known[0].card.status != ob.TODO:
-            card = known[0].card
-            self.show(Notice(COLUMN_NAMES.get(card.status, "이미 보드에 있어요"), card.name, "할 일로 옮기기",
-                             lambda: self.move_to_todo(card)))
         else:
-            self._reveal(known[0].card.key)
-            self.glow.update((c.card.key, time.perf_counter()) for c in known)
-            title = "이미 할 일에 있어요" if all(c.before == ob.TODO for c in known) else "이미 보드에 있어요"
-            self.show(Notice(title, self._names([c.card.name for c in known])))
+            for change in reversed(known):                # the first one last, so it is certainly in view
+                self._light_up(change.card)
+            card = known[0].card
+            if len(known) == 1 and card.column != ob.TODO:
+                self.show(Notice(f"이미 {ob.COLUMNS[card.column]}이에요", card.name, "할 일로 옮기기",
+                                 lambda: self.move(card, ob.TODO)))
+            else:
+                title = "이미 할 일에 있어요" if all(c.before == ob.TODO for c in known) else "이미 Orca에 있어요"
+                self.show(Notice(title, self._names([c.card.name for c in known])))
 
     def _message(self) -> Notice:
         """What the top of the card says right now."""
@@ -569,6 +569,12 @@ class OrcaWidget:
             return Notice("Orca가 꺼져 있어요", "켜지면 자동으로 넣을게요", "Orca 켜기", self.start_orca)
         if not self.online:
             return Notice("폴더나 바로가기를 놓으세요", "Orca가 꺼져 있어도 담아 둘게요", "Orca 켜기", self.start_orca)
+        kind, _, key = self.view.hot.partition(":")
+        card = self._card(key) if kind in ("row", "done") else None
+        if card and card.column not in self.folded:
+            if kind == "row":                             # the list may have no room for the address
+                return Notice(card.name, art.short_address(card.address))
+            return Notice(f"{TO[ob.TODO if card.column == ob.DONE else ob.DONE]} 옮기기", card.name)
         return Notice("폴더나 바로가기를 놓으세요", "원본은 그대로, 주소만 할 일로 가요")
 
     # ------------------------------------------------------------------ rows
@@ -584,34 +590,53 @@ class OrcaWidget:
             self.shell.submit(lambda: load_icon(path, round(22 * self.scale)), done)
         return self.icons.get(path)
 
-    def _rows(self, now: float) -> List[art.Row]:
+    def _waiting(self) -> List[art.Row]:
         note = "넣는 중이에요" if self.online else "Orca가 켜지면 넣을게요"
-        rows = [art.Row("wait:" + p.item.address, p.item.name, p.item.address, self._icon(p.item.source), note)
+        return [art.Row("wait:" + p.item.address, p.item.name, p.item.address, self._icon(p.item.source), note)
                 for p in reversed(self.bridge.pending)]
-        for card in self.bridge.todo():
-            fading = (now - self.leaving[card.key]) / 0.3 if card.key in self.leaving else 0.0
-            if fading < 1:
-                glow = max(0.0, 1 - (now - self.glow.get(card.key, -9)) / 2.5)
-                rows.append(art.Row(card.key, card.name, card.address, self._icon(card.path), "", glow, fading))
-        return rows
+
+    def _sections(self, now: float) -> List[art.Section]:
+        """The board from top to bottom. Little ever is in review, so that heading is only there when needed."""
+        sections = []
+        for column, name in ob.COLUMNS.items():
+            section = art.Section(column, name, self._waiting() if column == ob.TODO else [], column in self.folded)
+            for card in self.bridge.column(column):
+                fading = (now - self.leaving[card.key]) / 0.3 if card.key in self.leaving else 0.0
+                if fading < 1:
+                    icon = None if section.folded else self._icon(card.path)
+                    glow = max(0.0, 1 - (now - self.glow.get(card.key, -9)) / 2.5)
+                    section.rows.append(art.Row(card.key, card.name, card.address, icon, "", glow, fading, PROGRESS[column]))
+            if section.rows or column != "in-review":
+                sections.append(section)
+        return sections
 
     def _card(self, key: str) -> Optional[ob.Card]:
         return next((c for c in self.bridge.cards if c.key == key), None)
 
     def _scroll_to(self, start: int):
-        last = len(self.view.rows) - art.visible_rows(self.view.height)
-        self.view.scroll = max(0, min(start, last))
+        self.view.scroll = max(0, min(start, art.last_scroll(self.view)))
 
     def _show_first_row(self):
         self.view.scroll = 0
 
-    def _reveal(self, key: str):
-        """Scrolls so that the row `key` is visible."""
-        keys = [card.key for card in self.bridge.todo()]
-        if key in keys:
-            index, shown = keys.index(key), art.visible_rows(self.view.height)
-            if not self.view.scroll <= index < self.view.scroll + shown:
-                self._scroll_to(index - shown + 1)
+    def _reveal(self, *keys: str):
+        """Scrolls until these rows or headings are visible; the last one wins if there isn't room for all."""
+        self.view.sections = self._sections(time.perf_counter())
+        for key in keys:
+            self.view.scroll = art.scroll_to(self.view, key)
+
+    def _light_up(self, card: ob.Card):
+        """Shows where a card is now. After ticking one off the list stays where it is, ready for the next."""
+        self.glow[card.key] = time.perf_counter()
+        if card.column != ob.DONE:
+            self._reveal(card.key)
+
+    def toggle_fold(self, column: str):
+        self.folded ^= {column}
+        self.save_settings()
+        cards = self.bridge.column(column)
+        self._reveal(*([cards[-1].key] if cards else []), column)
+        self._wake()
 
     # ------------------------------------------------------------------ drawing
     def _wake(self):
@@ -667,9 +692,8 @@ class OrcaWidget:
 
     def draw(self, now: Optional[float] = None):
         v, message = self.view, self._message()
-        v.rows = self._rows(time.perf_counter() if now is None else now)
+        v.sections = self._sections(time.perf_counter() if now is None else now)
         self._scroll_to(v.scroll)
-        v.label = f"Orca 할 일  {len(v.rows)}" if v.rows else "Orca 할 일"
         v.title, v.detail, v.action, v.alert = message.title, message.detail, message.action, message.alert
         v.online, v.pinned, v.on_top = self.online, self.desktop_pinned, self.always_on_top
         v.hour = self._hour()
@@ -770,10 +794,15 @@ class OrcaWidget:
             kind, key = key.split(":", 1)
             card = self._card(key)
             if card and card.key not in self.leaving:
-                (self.open_card if kind == "row" else self.complete)(card)
+                if kind == "row":
+                    self.open_card(card)
+                else:
+                    self.move(card, ob.TODO if card.column == ob.DONE else ob.DONE)
+        elif key.startswith("head:"):
+            self.toggle_fold(key[5:])
 
     def _on_wheel(self, event):
-        self._scroll_to(self.view.scroll + (-1 if event.delta > 0 else 1))
+        self._scroll_to(self.view.scroll + (-2 if event.delta > 0 else 2))
         self._wake()
         self.root.after_idle(lambda: self._set_hot(self._hit(event)))
 
@@ -788,7 +817,9 @@ class OrcaWidget:
             menu.add_command(label="주소 열기", command=lambda: self.open_address(card))
             menu.add_command(label="주소 복사", command=lambda: self.copy_address(card))
             menu.add_separator()
-            menu.add_command(label="완료로 옮기기", command=lambda: self.complete(card))
+            for column in ob.COLUMNS:
+                if column != card.column:
+                    menu.add_command(label=f"{TO[column]} 옮기기", command=lambda c=column: self.move(card, c))
             if self.bridge.can_remove(card):
                 menu.add_command(label="Orca에서 빼기", command=lambda: self.remove(card))
             menu.add_separator()

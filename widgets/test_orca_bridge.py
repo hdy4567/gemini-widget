@@ -163,7 +163,7 @@ class FakeCli:
             "worktreeId": f"{repo}::{path}", "repoId": repo, "path": path, "displayName": os.path.basename(path),
             "workspaceStatus": status, "comment": "", "sortOrder": len(self.rows) + 1, "agents": [], "liveTerminalCount": 0,
             "linkedItems": [], "childWorktreeIds": [], "isArchived": False,
-            "address": {"worktree": f"id:{repo}::{path}"}, **more}
+            "address": {"worktree": f"identity:wt2:local:{repo}"}, **more}
         return self.rows[os.path.normcase(path)]
 
     def __call__(self, *args):
@@ -227,7 +227,7 @@ class TestBridge(TempCase):
         row, = self.cli.rows.values()
         self.assertEqual((row["workspaceStatus"], row["comment"], row["displayName"]), ("todo", path, "과제"))
         self.assertEqual((change.before, change.card.address, change.card.path), (None, path, path))
-        self.assertEqual([c.name for c in self.bridge.todo()], ["과제"])
+        self.assertEqual([c.name for c in self.bridge.column("todo")], ["과제"])
         self.assertEqual(self.bridge.pending, ())
         self.assertTrue(os.path.isdir(path))
 
@@ -243,7 +243,7 @@ class TestBridge(TempCase):
         self.assertEqual((change.card.name, change.card.address), ("예제", "https://example.com/a"))
         self.assertTrue(ob.is_card_folder(change.card.path))
         self.bridge.refresh()
-        self.assertEqual(self.bridge.todo()[0].address, "https://example.com/a")
+        self.assertEqual(self.bridge.column("todo")[0].address, "https://example.com/a")
 
     def test_same_thing_twice_changes_nothing(self):
         path = self.folder("과제")
@@ -288,7 +288,7 @@ class TestBridge(TempCase):
     def test_cards_of_the_user_are_never_removable(self):
         self.cli.seed(self.folder("원래 있던 것"), "todo")
         self.bridge.refresh()
-        self.assertFalse(self.bridge.can_remove(self.bridge.todo()[0]))
+        self.assertFalse(self.bridge.can_remove(self.bridge.column("todo")[0]))
 
     def test_folder_already_known_but_not_on_the_board_is_not_ours(self):
         path = self.folder("보관함")
@@ -345,13 +345,61 @@ class TestBridge(TempCase):
         self.assertEqual(self.deliver(), [])
         self.assertEqual(self.cli.rows, {})
 
-    def test_newest_card_comes_first_and_is_remembered_for_the_next_start(self):
+    def test_newest_card_comes_first_and_every_column_is_remembered_for_the_next_start(self):
         for i, name in enumerate(("하나", "둘", "셋")):
             self.cli.seed(self.folder(name), "todo" if name != "둘" else "in-progress", sortOrder=i)
         self.bridge.refresh()
-        self.assertEqual([c.name for c in self.bridge.todo()], ["셋", "하나"])
         self.cli.closed = True
-        self.assertEqual([c.name for c in self.restart().todo()], ["셋", "하나"])
+        for bridge in (self.bridge, self.restart()):
+            self.assertEqual([[c.name for c in bridge.column(name)] for name in ob.COLUMNS], [["셋", "하나"], ["둘"], [], []])
+
+    def test_the_version_before_this_one_can_still_read_the_state(self):
+        """It builds its Card from exactly these fields and forgets what the widget made if there are others."""
+        self.deliver(ob.read_drop(self.folder("과제")))
+        with open(self.bridge._file, encoding="utf-8") as f:
+            state = ob.json.load(f)
+        self.assertEqual(set(state), {"pending", "created", "cards"})
+        self.assertEqual(set(state["cards"][0]), {"key", "name", "path", "address", "status", "repo_id", "comment",
+                                                  "order", "busy"})
+
+    def test_status_that_orca_does_not_know_counts_as_in_progress(self):
+        self.cli.seed(self.folder("과제"), "blocked")
+        self.cli.seed(self.folder("숙제"), "")
+        self.bridge.refresh()
+        self.assertEqual([c.name for c in self.bridge.column("in-progress")], ["숙제", "과제"])
+
+    def test_workspaces_of_a_bot_are_left_out_as_in_orcas_own_list(self):
+        self.cli.seed(self.folder("비서"), "in-progress", bot="비서", botHome=True)
+        self.bridge.refresh()
+        self.assertEqual(self.bridge.cards, ())
+
+    def test_card_has_the_same_key_however_the_board_was_read(self):
+        path = self.folder("과제")
+        row = self.cli.seed(path, "todo")
+        for rows in ([row], [{k: v for k, v in row.items() if k != "address"}]):      # command, open connection
+            self.assertEqual(ob.Orca(lambda *_: {"worktrees": rows}).board()[0].key, f"id:repo0::{path}")
+        row["worktreeId"] = "folder:1"
+        self.bridge.refresh()
+        self.assertEqual(self.bridge.cards[0].key, "folder:1")
+
+    def test_card_is_named_so_that_its_project_can_be_recognised(self):
+        branch = "refs/heads/me/"
+        for name, more in (("앱", {"displayName": "master", "branch": "refs/heads/master", "defaultBranch": True}),
+                           ("앱 · 로그인", {"displayName": "로그인", "branch": branch + "로그인"}),
+                           ("앱 · 새 이름", {"displayName": "새 이름", "branch": "refs/heads/master", "defaultBranch": True}),
+                           ("앱", {"displayName": "앱"})):
+            self.cli.rows.clear()
+            self.cli.seed(self.folder("앱"), "in-progress", repo="앱", **more)
+            self.bridge.refresh()
+            self.assertEqual(self.bridge.cards[0].name, name)
+
+    def test_dropped_things_keep_their_own_name(self):
+        link = make_shortcut(self.path("계절학기 - 바로 가기.lnk"), self.folder("2026-겨울"))
+        self.deliver(ob.read_drop(link), ob.read_link("https://example.com/", "나: 예제"))
+        for row in self.cli.rows.values():                # Orca names the project after the folder
+            row["repo"] = os.path.basename(row["path"])
+        self.bridge.refresh()
+        self.assertEqual([c.name for c in self.bridge.column("todo")], ["나: 예제", "계절학기"])
 
     def test_state_is_saved_although_another_program_is_reading_it(self):
         self.bridge.enqueue([ob.read_drop(self.folder("하나"))])
@@ -368,10 +416,10 @@ class TestBridge(TempCase):
             self.assertEqual(self.restart().pending, ())
 
     def test_open_activates_the_workspace(self):
-        self.cli.seed(self.folder("과제"), "todo")
+        row = self.cli.seed(self.folder("과제"), "todo")
         self.bridge.refresh()
         self.bridge.open(self.bridge.cards[0])
-        self.assertEqual(self.cli.opened, [self.bridge.cards[0].key])
+        self.assertEqual(self.cli.opened, ["id:" + row["worktreeId"]])
         self.bridge.open(ob.replace(self.bridge.cards[0], key="folder:1"))
         self.assertEqual(len(self.cli.opened), 1)
 

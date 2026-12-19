@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest import mock
 
 import _test_env  # noqa: F401  (isolated data dir, must come first)
 from PIL import Image, ImageChops
@@ -10,8 +11,19 @@ ICON = Image.new("RGBA", (33, 33), (255, 200, 0, 255))
 ROWS = [art.Row(str(i), f"할 일 {i}", rf"C:\폴더\{i}", ICON) for i in range(7)]
 
 
-def view(**more):
-    return art.View(label="Orca 할 일  7", title="폴더나 바로가기를 놓으세요", detail="원본은 그대로, 주소만 할 일로 가요", **more)
+def view(rows=(), sections=None, **more):
+    """A card with these sections, or with one section that holds `rows`."""
+    sections = [art.Section("todo", "할 일", list(rows))] if sections is None else sections
+    return art.View(label="Orca 브릿지", title="폴더나 바로가기를 놓으세요", detail="원본은 그대로, 주소만 할 일로 가요",
+                    sections=sections, **more)
+
+
+def board(todo=0, doing=0, done=0, **more):
+    """A card with that many rows in each column; the finished ones are folded away."""
+    rows = [art.Row(f"{i}", f"카드 {i}", rf"C:\폴더\{i}", ICON) for i in range(todo + doing + done)]
+    return view(sections=[art.Section("todo", "할 일", rows[:todo]),
+                          art.Section("in-progress", "진행 중", rows[todo:todo + doing]),
+                          art.Section("completed", "완료", rows[todo + doing:], folded=True)], **more)
 
 
 class TestPicture(unittest.TestCase):
@@ -28,11 +40,22 @@ class TestPicture(unittest.TestCase):
         self.assertNotIn(art.KEY, [color for _, color in inside.getcolors(inside.size[0] * inside.size[1])])
 
     def test_every_state_draws(self):
+        long = art.Row("a", "x" * 300 + " · " + "z" * 300, "https://" + "y" * 300, ICON, leaving=0.5)
+        waiting = art.Row("b", "", "", None, "넣는 중이에요", 1.0)
         for more in ({"online": False}, {"spy": 0.4, "lean": -1.0, "nod": 5}, {"spy": 1.0, "lean": 1.0, "splash": 0.99},
-                     {"rows": [art.Row("a", "", "", None, "넣는 중이에요", 1.0)]}, {"empty": "할 일이 비어 있어요"},
-                     {"rows": [art.Row("a", "x" * 300, "https://" + "y" * 300, ICON, leaving=0.5)], "hot": "done:a"},
-                     {"alert": True, "action": "Orca 켜기", "hot": "action"}):
+                     {"sections": []}, {"rows": [waiting]}, {"rows": [waiting, long, *ROWS]},
+                     {"rows": [long], "hot": "done:a"}, {"alert": True, "action": "Orca 켜기", "hot": "action"}):
             art.render(view(**more), 1.5)
+
+    def test_circle_shows_how_far_a_card_is_and_what_a_click_makes_of_it(self):
+        def circle(**more):
+            image, hits = art.render(view(rows=[art.Row("a", "", "", **more.pop("row", {}))], **more), 2.0)
+            return image.crop([round(v * 2) for v in next(box for box, key in hits if key == "done:a")]).tobytes()
+
+        steps = [circle(row={"progress": p}) for p in (0, 0.5, 0.75, 1)]
+        self.assertEqual(len(set(steps)), 4)
+        hovered = [circle(row={"progress": p}, hot="done:a") for p in (0, 0.5, 0.75, 1)]
+        self.assertEqual(len(set(hovered)), 2)              # ticked; a finished one becomes open again
 
     def test_orca_is_gone_when_the_app_is_closed(self):
         there, gone = (art.render(view(online=online), 1.0)[0].getpixel((art.WIDTH - art.ORCA_MARGIN, 90))
@@ -76,28 +99,83 @@ class TestPicture(unittest.TestCase):
             self.assertEqual(len(pictures), 24)
 
 
+class TestList(unittest.TestCase):
+    """Which lines of the list are shown, and how high the rows are."""
+
+    def shown(self, v):
+        return [key for _, key in art.render(v, 1.0)[1] if key.startswith(("row:", "head:"))]
+
+    def test_whole_board_fits_the_usual_card(self):
+        v = board(doing=5, done=1, width=358, height=312)
+        self.assertEqual(art.last_scroll(v), 0)
+        self.assertEqual(self.shown(v), ["head:in-progress", *(f"row:{i}" for i in range(5)), "head:completed"])
+
+    def test_rows_lose_their_address_before_the_list_has_to_scroll(self):
+        heights = [art.row_height(board(doing=n, height=312)) for n in range(12)]
+        self.assertEqual(heights[:4], [art.ROW_H] * 4)
+        self.assertEqual(heights[4], art.SLIM_H[1])
+        self.assertEqual(heights[4:], sorted(heights[4:], reverse=True))
+        self.assertEqual(heights[-1], art.SLIM_H[0])
+
+    def test_folded_rows_are_counted_but_not_listed(self):
+        v = board(todo=1, done=3)
+        self.assertEqual([row.key for row in v.rows], ["0"])
+        self.assertEqual(self.shown(v), ["head:todo", "row:0", "head:completed"])
+        v.sections[2].folded = False
+        self.assertEqual(len(v.rows), 4)
+
+    def test_last_scroll_position_shows_the_end_and_wastes_no_line(self):
+        for height in range(art.MIN_H, 500, 7):
+            for rows in (0, 1, 5, 9, 30):
+                v = board(todo=2, doing=rows, done=1, height=height)
+                v.scroll = art.last_scroll(v)
+                self.assertEqual(self.shown(v)[-1], "head:completed", (height, rows))
+                if v.scroll:
+                    v.scroll -= 1
+                    self.assertNotIn("head:completed", self.shown(v), (height, rows))
+
+    def test_scrolling_to_a_line_moves_no_further_than_needed(self):
+        v = board(todo=2, doing=9, done=1)
+        for key, start in (("4", 0), ("10", 0), ("1", 9), ("in-progress", 9), ("completed", 3), ("missing", 4)):
+            v.scroll = start
+            v.scroll = art.scroll_to(v, key)
+            kind = "head:" if key in ("in-progress", "completed") else "row:"
+            self.assertTrue(key == "missing" or kind + key in self.shown(v), key)
+            if key in ("4", "missing"):
+                self.assertEqual(v.scroll, start)          # was visible already, or is nowhere
+
+
 class TestHits(unittest.TestCase):
     def test_visible_rows_have_a_row_and_a_circle(self):
-        _, hits = art.render(view(rows=ROWS, scroll=2), 1.5)
-        self.assertEqual([k for _, k in hits], [f"{kind}:{i}" for i in range(2, 6) for kind in ("row", "done")])
+        _, hits = art.render(view(rows=ROWS, scroll=3, height=202), 1.5)
+        self.assertEqual([k for _, k in hits], [f"{kind}:{i}" for i in range(2, 5) for kind in ("row", "done")])
         self.assertEqual(art.hit(hits, 60, art.LIST_TOP + 5), "row:2")
-        self.assertEqual(art.hit(hits, art.WIDTH - 28, art.LIST_TOP + art.ROW_H + 5), "done:3")
+        self.assertEqual(art.hit(hits, art.WIDTH - 28, art.LIST_TOP + art.SLIM_H[0] + 5), "done:3")
         self.assertEqual(art.hit(hits, 60, 20), "")
 
-    def test_waiting_rows_cannot_be_ticked_off(self):
-        _, hits = art.render(view(rows=[art.Row("wait:x", "a", "b", note="넣는 중이에요")]), 1.0)
-        self.assertEqual([k for _, k in hits], ["row:wait:x"])
+    def test_heading_can_be_clicked_when_there_is_something_to_fold(self):
+        _, hits = art.render(board(doing=2, done=1), 1.5)
+        self.assertEqual([k for _, k in hits if k.startswith("head:")], ["head:in-progress", "head:completed"])
+        self.assertEqual(art.hit(hits, 200, art.LIST_TOP + art.HEAD_H + 5), "head:in-progress")
 
-    def test_resize_grip_never_covers_a_row(self):
+    def test_waiting_rows_cannot_be_ticked_off(self):
+        for others in ([], ROWS):
+            _, hits = art.render(view(rows=[art.Row("wait:x", "a", "b", note="넣는 중이에요"), *others]), 1.0)
+            self.assertIn("row:wait:x", [k for _, k in hits])
+            self.assertNotIn("done:wait:x", [k for _, k in hits])
+
+    def test_resize_grip_never_covers_the_list(self):
         for height in range(art.MIN_H, 500, 7):
-            v = view(rows=ROWS, controls=True, height=height)
-            _, hits = art.render(v, 1.0)
-            rows = [box for box, key in hits if key.startswith("row:")]
-            grips = [box for box, key in hits if key == "grip"]
-            self.assertEqual(len(rows), min(len(ROWS), art.visible_rows(height)))
-            for x0, y0, x1, y1 in rows:
-                for a0, b0, a1, b1 in grips:
-                    self.assertFalse(x0 < a1 and a0 < x1 and y0 < b1 and b0 < y1, height)
+            for doing in (1, 3, 5, 12):
+                v = board(todo=1, doing=doing, done=1, controls=True, height=height)
+                v.scroll = art.last_scroll(v)
+                _, hits = art.render(v, 1.0)
+                lines = [box for box, key in hits if key.startswith(("row:", "done:", "head:"))]
+                grips = [box for box, key in hits if key == "grip"]
+                self.assertTrue(lines and grips)
+                for x0, y0, x1, y1 in lines:
+                    for a0, b0, a1, b1 in grips:
+                        self.assertFalse(x0 < a1 and a0 < x1 and y0 < b1 and b0 < y1, (height, doing))
 
     def test_controls_and_action(self):
         _, hits = art.render(view(controls=True, action="되돌리기"), 1.5)
@@ -128,6 +206,18 @@ class TestText(unittest.TestCase):
         self.assertEqual(art.short_address("https://www.youtube.com/"), "youtube.com")
         self.assertEqual(art.short_address(os.path.join(os.path.expanduser("~"), "작업")), r"~\작업")
         self.assertEqual(art.short_address(r"D:\작업"), r"D:\작업")
+
+    def test_project_and_workspace_both_stay_recognisable(self):
+        def drawn(name, width):
+            with mock.patch.object(art._Face, "draw", autospec=True) as draw:
+                art.render(view(rows=[art.Row("a", name, "")], width=width), 1.0)
+            return [call.args[4] for call in draw.call_args_list]
+
+        self.assertIn("WarehouseDashboard", drawn("WarehouseDashboard · seedlings", 358))
+        self.assertIn(" · seedlings", drawn("WarehouseDashboard · seedlings", 358))
+        texts = drawn("아주아주 긴 프로젝트 이름이 들어가는 저장소 · seedlings", 300)
+        self.assertTrue(any(text.startswith("아주아주 긴") and text.endswith("…") for text in texts))
+        self.assertIn(" · seedlings", texts)
 
     def test_backslash_is_not_drawn_as_a_won_sign(self):
         face = art._Face(9, 1.5)
