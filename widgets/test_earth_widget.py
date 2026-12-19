@@ -3,6 +3,7 @@ Automated unit tests for EarthWidget.
 """
 
 import _test_env  # noqa: F401  -- must come first: isolates settings in a temp dir
+import os
 import unittest
 from unittest.mock import patch
 import tkinter as tk
@@ -24,6 +25,9 @@ class TestEarthWidget(unittest.TestCase):
             self.app = earth_widget.EarthWidget(self.root)
 
     def tearDown(self):
+        for path in (earth_widget.SETTINGS_FILE, earth_widget.layout.LAYOUT_FILE):  # size is kept in both
+            if os.path.exists(path):
+                os.remove(path)
         for timer in (self.app.slide_timer, self.app.clock_timer):
             if timer:
                 try:
@@ -59,6 +63,55 @@ class TestEarthWidget(unittest.TestCase):
         self.assertEqual(self.app.current_photo_ref.width(), earth_widget.WIDGET_WIDTH)
         self.assertEqual(self.app.current_photo_ref.height(), earth_widget.WIDGET_HEIGHT)
         self.assertIsNotNone(self.app.clock_timer)  # clock refresh scheduled
+
+    def test_mouse_drag_on_grip_resizes_unless_pinned(self):
+        for pinned in (False, True):
+            with self.subTest(pinned=pinned):
+                self.app.desktop_pinned = pinned
+                self.app.set_size(earth_widget.WIDGET_WIDTH, earth_widget.WIDGET_HEIGHT)
+                self.check_grip_drag(0 if pinned else 1)
+
+    def check_grip_drag(self, moved):
+        self.app._show_item(EarthItem("후지산", 35.3606, 138.7274, 12, country="일본", country_code="JP",
+                                      image=Image.new("RGB", (900, 800))))
+        self.root.deiconify()
+        self.app._on_hover_enter()
+        self.root.update()
+        grip = self.app.resize_grip
+        self.assertTrue(grip.winfo_ismapped())
+        grip.event_generate("<ButtonPress-1>", rootx=100, rooty=100)
+        grip.event_generate("<B1-Motion>", rootx=200, rooty=150)
+        grip.event_generate("<ButtonRelease-1>", rootx=200, rooty=150)
+        self.root.update()
+        size = (earth_widget.WIDGET_WIDTH + 100 * moved, earth_widget.WIDGET_HEIGHT + 50 * moved)
+        photo = self.app.current_photo_ref
+        self.assertEqual((photo.width(), photo.height()), size)
+        saved = self.app.load_settings()
+        self.assertEqual((saved["width"], saved["height"]), size)
+
+    def test_size_limits(self):
+        self.app.set_size(1, 1)
+        self.assertEqual((self.app.widget_width, self.app.widget_height), (earth_widget.MIN_W, earth_widget.MIN_H))
+        self.app.set_size(9999, 9999)
+        self.assertEqual((self.app.widget_width, self.app.widget_height), (earth_widget.MAX_W, earth_widget.MAX_H))
+
+    def test_grip_stays_on_photo_corner(self):
+        self.root.deiconify()
+        self.app._on_hover_enter()
+        for w, h in ((240, 200), (320, 284), (520, 462)):
+            self.app.set_size(w, h)
+            self.root.update()
+            grip = self.app.resize_grip
+            photo_h = h - earth_widget.earth_render.stub_height(w, h)
+            self.assertEqual(grip.winfo_x() + grip.winfo_width(), w - 8)
+            self.assertEqual(grip.winfo_y() + grip.winfo_height(), photo_h - 8)
+
+    def test_flight_stub_follows_size(self):
+        for w, h in ((240, 213), (520, 462)):
+            self.app.set_size(w, h)
+            stub = earth_widget.earth_render.stub_height(w, h)
+            self.assertTrue(self.app._in_flight_stub(h - stub))
+            self.assertFalse(self.app._in_flight_stub(h - stub - 1))
 
     @patch("webbrowser.open_new_tab")
     def test_open_flights_includes_current_location(self, mock_open):

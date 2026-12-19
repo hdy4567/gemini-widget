@@ -18,6 +18,9 @@ import photos_client
 import logger
 import desktop_pin
 import app_paths
+import layout
+import single_instance
+from resize_grip import ResizeGripMixin
 import stamp_frames
 import craft_frames
 import travel_frames
@@ -44,24 +47,7 @@ COLOR_TEXT_MAIN = "#eceff4"
 COLOR_TEXT_MUTED = "#9aa5b1"
 
 
-def ensure_single_instance():
-    current_pid = os.getpid()
-    if os.path.exists(PID_FILE):
-        try:
-            with open(PID_FILE, "r", encoding="utf-8") as f:
-                old_pid = int(f.read().strip())
-            if old_pid and old_pid != current_pid:
-                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
-        except Exception:
-            pass
-    try:
-        with open(PID_FILE, "w", encoding="utf-8") as f:
-            f.write(str(current_pid))
-    except Exception:
-        pass
-
-
-class PhotoWidget:
+class PhotoWidget(ResizeGripMixin):
     def __init__(self, root: tk.Tk):
         self.root = root
         self.settings = self.load_settings()
@@ -69,8 +55,9 @@ class PhotoWidget:
         self.interval_sec = self.settings.get("interval_sec", 10)
         self.folder_path = self.settings.get("folder_path", "")
         self.shape = self.settings.get("shape", "rounded")
-        self.widget_width = max(180, min(800, int(self.settings.get("width", WIDGET_WIDTH))))
-        self.widget_height = max(140, min(600, int(self.settings.get("height", WIDGET_HEIGHT))))
+        def_w, def_h = layout.default_size("photo", (WIDGET_WIDTH, WIDGET_HEIGHT))
+        self.widget_width = max(180, min(800, int(self.settings.get("width", def_w))))
+        self.widget_height = max(140, min(600, int(self.settings.get("height", def_h))))
         self.paused = False
         self.desktop_pinned = self.settings.get("desktop_pinned", True)
         if self.desktop_pinned and self.always_on_top:
@@ -125,6 +112,7 @@ class PhotoWidget:
                 self.settings["y"] = self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2, ensure_ascii=False)
+            layout.sync(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         except Exception:
             pass
 
@@ -147,8 +135,9 @@ class PhotoWidget:
             px = max(0, min(sx, screen_w - self.widget_width))
             py = max(0, min(sy, screen_h - self.widget_height))
         else:
-            px = screen_w - self.widget_width - 50
-            py = max(40, screen_h - self.widget_height - 360)
+            px, py = layout.default_position(
+                "photo", screen_w, screen_h,
+                (screen_w - self.widget_width - 50, max(40, screen_h - self.widget_height - 360)))
         self.root.geometry(f"+{px}+{py}")
 
     @staticmethod
@@ -265,13 +254,7 @@ class PhotoWidget:
         tk.Button(self.bottom, text="◀", command=self.prev_photo, **ctrl_cfg).pack(side="right", pady=2)
 
         # Hover Resize Grip (bottom-right)
-        self.resize_grip = tk.Label(
-            self.card, text="↘", bg=PILL_BG, fg="#9aa5b1",
-            font=("Segoe UI", 8, "bold"), cursor="size_nw_se", padx=3, pady=0
-        )
-        self.resize_grip.bind("<Button-1>", self._start_resize)
-        self.resize_grip.bind("<B1-Motion>", self._do_resize)
-        self.resize_grip.bind("<ButtonRelease-1>", self._end_resize)
+        self._build_resize_grip(self.card, PILL_BG)
 
         # Hover show/hide bindings
         self.root.bind("<Enter>", self._on_hover_enter)
@@ -300,6 +283,7 @@ class PhotoWidget:
         self.img_label.bind("<Button-3>", self._show_menu)
 
     def _show_menu(self, event):
+        self.menu.entryconfig(0, state="disabled" if self.desktop_pinned else "normal")  # 📐 size
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -322,28 +306,6 @@ class PhotoWidget:
         self.header.place_forget()
         self.bottom.place_forget()
         self.resize_grip.place_forget()
-
-    def _start_resize(self, event):
-        if self.desktop_pinned:
-            return
-        self._resize_start_x = event.x_root
-        self._resize_start_y = event.y_root
-        self._resize_orig_w = self.widget_width
-        self._resize_orig_h = self.widget_height
-
-    def _do_resize(self, event):
-        if self.desktop_pinned:
-            return
-        nw = max(180, min(800, self._resize_orig_w + (event.x_root - self._resize_start_x)))
-        nh = max(140, min(600, self._resize_orig_h + (event.y_root - self._resize_start_y)))
-        self.set_size(nw, nh, refresh_photo=False)
-
-    def _end_resize(self, event):
-        if self.desktop_pinned:
-            return
-        if self.image_paths:
-            self.show_current_photo(animate=False)
-        self.save_settings()
 
     def set_size(self, w: int, h: int, refresh_photo: bool = True):
         self.widget_width = max(180, min(800, int(w)))
@@ -711,7 +673,7 @@ class PhotoWidget:
 
 def main():
     try:
-        ensure_single_instance()
+        single_instance.ensure(PID_FILE)
         root = tk.Tk()
         PhotoWidget(root)
         root.mainloop()

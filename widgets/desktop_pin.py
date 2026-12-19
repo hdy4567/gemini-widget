@@ -2,12 +2,23 @@
 Windows Desktop Pinning Helper.
 Zero-load one-shot desktop pinning using tk_root.attributes("-topmost", False),
 WS_EX_TOOLWINDOW, and SetWindowPos(HWND_BOTTOM).
+
+"Show desktop" (Win+D) raises the desktop window (Progman) above all others, which
+covered windows that were merely at the bottom. Windows keeps an owned window above
+its owner, so a pinned widget is owned by Progman and comes up together with it.
+(Owner, not parent: SetParent into the desktop made the widgets disappear.)
 """
 
 import ctypes
+from ctypes import wintypes
 import logger
 
 user32 = ctypes.windll.user32
+user32.FindWindowW.restype = wintypes.HWND
+user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+
+GWLP_HWNDPARENT = -8  # for a top-level window this is its owner
 HWND_BOTTOM = 1
 HWND_NOTOPMOST = -2
 SWP_NOMOVE = 0x0002
@@ -23,12 +34,17 @@ WS_EX_APPWINDOW = 0x00040000
 def set_desktop_pin(tk_root, enable: bool) -> bool:
     """Pins or unpins a Tkinter window to the desktop bottom layer with zero polling load."""
     try:
-        hwnd = user32.GetParent(tk_root.winfo_id()) or tk_root.winfo_id()
         if enable:
             tk_root.attributes("-topmost", False)
+        # Tk may replace the native window when attributes change: apply pending
+        # changes first, or the pin lands on a window that no longer exists.
+        tk_root.update_idletasks()
+        hwnd = user32.GetParent(tk_root.winfo_id()) or tk_root.winfo_id()
+        if enable:
             ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+            user32.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, user32.FindWindowW("Progman", None))
             user32.SetWindowPos(
                 hwnd, HWND_BOTTOM, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED
@@ -36,6 +52,7 @@ def set_desktop_pin(tk_root, enable: bool) -> bool:
             logger.info(f"Pinned HWND {hwnd} to desktop (zero-load HWND_BOTTOM)")
             return True
         else:
+            user32.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, None)
             user32.SetWindowPos(
                 hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED

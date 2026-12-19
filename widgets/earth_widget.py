@@ -22,12 +22,18 @@ from PIL import Image, ImageTk, ImageDraw
 import desktop_pin
 import logger
 import app_paths
+import layout
+import single_instance
+from resize_grip import ResizeGripMixin
 import earth_render
 import earth_stubs
 from earth_render import EarthItem
 
-WIDGET_WIDTH = 320
+WIDGET_WIDTH = 320          # default size; resizable with the ↘ grip or the right-click menu
 WIDGET_HEIGHT = 284
+MIN_W, MAX_W = 240, 800
+MIN_H, MAX_H = 200, 710
+SIZE_PRESETS = [(240, 213, "소형"), (320, 284, "기본"), (420, 373, "중형"), (520, 462, "대형")]
 SETTINGS_FILE = app_paths.data_file("earth_settings.json")
 PID_FILE = app_paths.data_file("earth_widget.pid", migrate=False)
 
@@ -199,24 +205,7 @@ def fetch_satellite_tile(lat: float, lon: float, zoom: int = 12) -> Image.Image:
     return Image.open(io.BytesIO(resp.content)).convert("RGBA")
 
 
-def ensure_single_instance():
-    current_pid = os.getpid()
-    if os.path.exists(PID_FILE):
-        try:
-            with open(PID_FILE, "r", encoding="utf-8") as f:
-                old_pid = int(f.read().strip())
-            if old_pid and old_pid != current_pid:
-                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
-        except Exception:
-            pass
-    try:
-        with open(PID_FILE, "w", encoding="utf-8") as f:
-            f.write(str(current_pid))
-    except Exception:
-        pass
-
-
-class EarthWidget:
+class EarthWidget(ResizeGripMixin):
     def __init__(self, root: tk.Tk):
         self.root = root
         self.settings = self.load_settings()
@@ -225,6 +214,10 @@ class EarthWidget:
         if self.desktop_pinned and self.always_on_top:
             self.always_on_top = False
         self.interval_sec = self.settings.get("interval_sec", 30)
+        def_w, def_h = layout.default_size("earth", (WIDGET_WIDTH, WIDGET_HEIGHT))
+        self.widget_width, self.widget_height = self._clamp_size(
+            self.settings.get("width", def_w), self.settings.get("height", def_h))
+        self._render_pending = False
         self.current_index = 0
         self.current_coords = (37.5665, 126.9780)
         self.current_photo_ref = None
@@ -279,17 +272,20 @@ class EarthWidget:
             self.settings["desktop_pinned"] = self.desktop_pinned
             self.settings["interval_sec"] = self.interval_sec
             self.settings["stub_style"] = self.stub_style
+            self.settings["width"] = self.widget_width
+            self.settings["height"] = self.widget_height
             if self.root.state() == "normal":
                 self.settings["x"] = self.root.winfo_x()
                 self.settings["y"] = self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2, ensure_ascii=False)
+            layout.sync(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         except Exception:
             pass
 
     def _setup_window(self):
         self.root.title("Google Earth Widget")
-        self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}")
+        self.root.geometry(f"{self.widget_width}x{self.widget_height}")
         self.root.resizable(False, False)
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", self.always_on_top)
@@ -303,11 +299,12 @@ class EarthWidget:
         screen_h = self.root.winfo_screenheight()
         sx, sy = self.settings.get("x"), self.settings.get("y")
         if sx is not None and sy is not None:
-            px = max(0, min(sx, screen_w - WIDGET_WIDTH))
-            py = max(0, min(sy, screen_h - WIDGET_HEIGHT))
+            px = max(0, min(sx, screen_w - self.widget_width))
+            py = max(0, min(sy, screen_h - self.widget_height))
         else:
-            px = max(40, screen_w - WIDGET_WIDTH - 390)
-            py = max(40, screen_h - WIDGET_HEIGHT - 360)
+            px, py = layout.default_position(
+                "earth", screen_w, screen_h,
+                (max(40, screen_w - self.widget_width - 390), max(40, screen_h - self.widget_height - 360)))
         self.root.geometry(f"+{px}+{py}")
 
     def _build_ui(self):
@@ -317,7 +314,7 @@ class EarthWidget:
             self.root, text="🛰  위성 사진 불러오는 중...", bg=COLOR_BG_SURFACE, fg=COLOR_TEXT_MUTED,
             font=("Malgun Gothic", 9), bd=0, highlightthickness=0
         )
-        self.img_label.place(x=0, y=0, width=WIDGET_WIDTH, height=WIDGET_HEIGHT)
+        self.img_label.place(x=0, y=0, relwidth=1.0, relheight=1.0)
 
         pill_bg, pill_hover = "#121722", "#232b3b"
         self.header = tk.Frame(self.root, bg=pill_bg, highlightbackground="#2d3545", highlightthickness=1)
@@ -339,6 +336,18 @@ class EarthWidget:
         self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
         self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
 
+        self._build_resize_grip(self.root, pill_bg)
+
+        menu_cfg = {"tearoff": 0, "bg": pill_bg, "fg": "#d8dee9",
+                    "activebackground": pill_hover, "activeforeground": "#ffffff"}
+        self.menu = tk.Menu(self.root, **menu_cfg)
+        size_menu = tk.Menu(self.menu, **menu_cfg)
+        for w, h, label in SIZE_PRESETS:
+            size_menu.add_command(label=f"{label} ({w}×{h})", command=lambda ww=w, hh=h: self.set_size(ww, hh))
+        self.menu.add_cascade(label="📐 크기 조절", menu=size_menu)
+        self.menu.add_separator()
+        self.menu.add_command(label="✕ 종료", command=self.quit_app)
+
         if self.desktop_pinned:
             self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
 
@@ -346,6 +355,7 @@ class EarthWidget:
         self.img_label.bind("<Button-1>", self._start_drag)
         self.img_label.bind("<B1-Motion>", self._do_drag)
         self.img_label.bind("<ButtonRelease-1>", self._on_release)
+        self.img_label.bind("<Button-3>", self._show_menu)
         self.img_label.bind("<Motion>", self._on_pointer_motion)
         self.img_label.bind("<Leave>", lambda e: self._set_flight_hover(False))
         self.img_label.bind("<Double-Button-1>", lambda e: self.open_in_earth())
@@ -355,13 +365,71 @@ class EarthWidget:
     def _on_hover_enter(self, event=None):
         self.header.place(relx=1.0, x=-10, y=10, anchor="ne")
         self.header.lift()
+        self._place_resize_grip()
+        self.resize_grip.lift()
 
     def _on_hover_leave(self, event=None):
+        if self._resizing:
+            return
         px, py = self.root.winfo_pointerxy()
         rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
-        if rx <= px <= rx + WIDGET_WIDTH and ry <= py <= ry + WIDGET_HEIGHT:
+        if rx <= px <= rx + self.widget_width and ry <= py <= ry + self.widget_height:
             return
         self.header.place_forget()
+        self.resize_grip.place_forget()
+
+    def _place_resize_grip(self):
+        """Bottom-right corner of the satellite photo, clear of the flight button below it."""
+        stub = earth_render.stub_height(self.widget_width, self.widget_height)
+        self.resize_grip.place(relx=1.0, rely=1.0, x=-8, y=-stub - 8, anchor="se")
+
+    def _show_menu(self, event):
+        self.menu.entryconfig(0, state="disabled" if self.desktop_pinned else "normal")  # 📐 size
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    @staticmethod
+    def _clamp_size(w, h) -> tuple:
+        return max(MIN_W, min(MAX_W, int(w))), max(MIN_H, min(MAX_H, int(h)))
+
+    def set_size(self, w: int, h: int, final: bool = True):
+        self.widget_width, self.widget_height = self._clamp_size(w, h)
+        self.root.geometry(f"{self.widget_width}x{self.widget_height}")
+        if self.resize_grip.winfo_manager():  # shown: keep it on the photo corner while resizing
+            self._place_resize_grip()
+        if not self._render_pending:  # coalesce rapid drag events into one render per idle cycle
+            self._render_pending = True
+            self.root.after_idle(self._flush_render)
+        if final:
+            self._load_larger_image()
+            self.save_settings()
+
+    def _flush_render(self):
+        self._render_pending = False
+        self._render_current()
+
+    def _load_larger_image(self):
+        """Fetches the current place again when its photo is smaller than the widget,
+        instead of leaving it stretched and blurry."""
+        item, w, h = self.current_item, self.widget_width, self.widget_height
+        if item is None or item.image is None or (item.image.width >= w and item.image.height >= h):
+            return
+
+        def load():
+            try:
+                image = earth_render.fetch_mosaic(item.lat, item.lon, item.zoom, w, h, self.fetch_tile)
+                self.root.after(0, lambda: self._replace_image(item, image))
+            except Exception as e:
+                logger.warn(f"Earth tile fetch failed: {e}")
+
+        threading.Thread(target=load, daemon=True).start()
+
+    def _replace_image(self, item: EarthItem, image: Image.Image):
+        item.image = image
+        if self.current_item is item:
+            self._render_current()
 
     def minimize(self):
         try:
@@ -394,9 +462,8 @@ class EarthWidget:
             return
         self.root.geometry(f"+{event.x_root - self.offset_x}+{event.y_root - self.offset_y}")
 
-    @staticmethod
-    def _in_flight_stub(y: int) -> bool:
-        return y >= WIDGET_HEIGHT - 46
+    def _in_flight_stub(self, y: int) -> bool:
+        return y >= self.widget_height - earth_render.stub_height(self.widget_width, self.widget_height)
 
     def _set_flight_hover(self, hovered: bool):
         if hovered == self._flight_hovered:
@@ -539,7 +606,7 @@ class EarthWidget:
                 break
         if item is None:
             item = self._curated_item()
-        item.image = earth_render.fetch_mosaic(item.lat, item.lon, item.zoom, WIDGET_WIDTH, WIDGET_HEIGHT,
+        item.image = earth_render.fetch_mosaic(item.lat, item.lon, item.zoom, self.widget_width, self.widget_height,
                                                self.fetch_tile)
         item.temp_c = self._fetch_temperature(item.lat, item.lon)
         return item
@@ -590,7 +657,7 @@ class EarthWidget:
             def load_now():
                 try:
                     item.image = earth_render.fetch_mosaic(item.lat, item.lon, item.zoom,
-                                                           WIDGET_WIDTH, WIDGET_HEIGHT, self.fetch_tile)
+                                                           self.widget_width, self.widget_height, self.fetch_tile)
                     self.root.after(0, lambda: self._render_current() if self.current_item is item else None)
                 except Exception as e:
                     logger.warn(f"Earth tile fetch failed: {e}")
@@ -605,6 +672,7 @@ class EarthWidget:
         self.current_item = item
         self.current_coords = (item.lat, item.lon)
         self._render_current()
+        self._load_larger_image()  # prefetched before the widget was enlarged
 
     def _render_current(self):
         """Re-renders the card (also every minute so the local clock stays current)."""
@@ -615,7 +683,7 @@ class EarthWidget:
                 pass
         if self.current_item is not None:
             try:
-                card = earth_render.render_card(self.current_item, WIDGET_WIDTH, WIDGET_HEIGHT,
+                card = earth_render.render_card(self.current_item, self.widget_width, self.widget_height,
                                                 self.home, self.home_code, world=self.world_img,
                                                 flight_hover=self._flight_hovered,
                                                 stub_style=self.stub_style)
@@ -641,7 +709,7 @@ class EarthWidget:
 
 
 def main():
-    ensure_single_instance()
+    single_instance.ensure(PID_FILE)
     root = tk.Tk()
     EarthWidget(root)
     root.mainloop()

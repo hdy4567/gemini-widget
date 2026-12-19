@@ -19,6 +19,8 @@ import logger
 import api_client
 import desktop_pin
 import app_paths
+import layout
+import single_instance
 
 try:
     import pyperclip
@@ -139,6 +141,7 @@ class GeminiWidget:
                 self.settings["y"] = self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2, ensure_ascii=False)
+            layout.sync(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         except Exception:
             pass
 
@@ -158,7 +161,7 @@ class GeminiWidget:
 
         self.root.attributes("-topmost", self.always_on_top)
 
-        # Restore saved position or default to bottom-right
+        # Restore saved position or use the default layout
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
         saved_x = self.settings.get("x")
@@ -169,13 +172,17 @@ class GeminiWidget:
             pos_x = max(0, min(saved_x, screen_w - WIDGET_WIDTH))
             pos_y = max(0, min(saved_y, screen_h - WIDGET_HEIGHT))
         else:
-            pos_x = screen_w - WIDGET_WIDTH - 50
-            pos_y = screen_h - WIDGET_HEIGHT - 90
+            pos_x, pos_y = self._default_position(screen_w, screen_h)
 
         self.root.geometry(f"+{pos_x}+{pos_y}")
 
         # Windows 11 DWM rounded corner hint
         self._apply_native_round_corners()
+
+    @staticmethod
+    def _default_position(screen_w: int, screen_h: int) -> tuple:
+        return layout.default_position("gemini", screen_w, screen_h,
+                                       (screen_w - WIDGET_WIDTH - 50, screen_h - WIDGET_HEIGHT - 90))
 
     def _apply_native_round_corners(self):
         """Attempts to apply Windows 11 DWM rounded corner attribute."""
@@ -1007,11 +1014,10 @@ class GeminiWidget:
         self.save_settings()
 
     def reset_position(self):
-        """Resets widget position to default bottom-right."""
+        """Resets widget position to the default layout."""
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
-        pos_x = screen_w - WIDGET_WIDTH - 50
-        pos_y = screen_h - WIDGET_HEIGHT - 90
+        pos_x, pos_y = self._default_position(screen_w, screen_h)
         self.root.geometry(f"+{pos_x}+{pos_y}")
         self.save_settings()
         self.flash_status("📍 위치가 기본값으로 복원되었습니다", fg=COLOR_PRIMARY, duration=1500)
@@ -1076,26 +1082,8 @@ class GeminiWidget:
 PID_FILE = app_paths.data_file("widget.pid", migrate=False)
 
 
-def ensure_single_instance():
-    """Terminates any previous widget instance so only 1 task stays alive."""
-    current_pid = os.getpid()
-    if os.path.exists(PID_FILE):
-        try:
-            with open(PID_FILE, "r", encoding="utf-8") as f:
-                old_pid = int(f.read().strip())
-            if old_pid and old_pid != current_pid:
-                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
-        except Exception:
-            pass
-    try:
-        with open(PID_FILE, "w", encoding="utf-8") as f:
-            f.write(str(current_pid))
-    except Exception:
-        pass
-
-
 def main():
-    ensure_single_instance()
+    single_instance.ensure(PID_FILE)
     root = tk.Tk()
     app = GeminiWidget(root)
     root.protocol("WM_DELETE_WINDOW", app.hide_to_tray)

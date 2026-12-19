@@ -14,6 +14,8 @@ import tkinter as tk
 from PIL import ImageTk
 
 import app_paths
+import layout
+import single_instance
 import desktop_pin
 import logger
 import dev_panels
@@ -31,23 +33,6 @@ COLOR_TRANSPARENT_KEY = "#010101"
 COLOR_BG_SURFACE = "#131722"
 COLOR_PRIMARY = "#38bdf8"
 COLOR_TEXT_MUTED = "#94a3b8"
-
-
-def ensure_single_instance():
-    current_pid = os.getpid()
-    if os.path.exists(PID_FILE):
-        try:
-            with open(PID_FILE, "r", encoding="utf-8") as f:
-                old_pid = int(f.read().strip())
-            if old_pid and old_pid != current_pid:
-                os.system(f"taskkill /F /PID {old_pid} >nul 2>&1")
-        except Exception:
-            pass
-    try:
-        with open(PID_FILE, "w", encoding="utf-8") as f:
-            f.write(str(current_pid))
-    except Exception:
-        pass
 
 
 class DevWidget:
@@ -80,8 +65,9 @@ class DevWidget:
 
     # ------------------------------------------------------------------ settings
     def load_settings(self) -> dict:
+        def_w, def_h = layout.default_size("dev", (WIDGET_WIDTH, WIDGET_HEIGHT))
         defaults = {"x": None, "y": None, "always_on_top": False, "desktop_pinned": False,
-                    "panel": dev_panels.DEFAULT_PANEL, "width": WIDGET_WIDTH, "height": WIDGET_HEIGHT,
+                    "panel": dev_panels.DEFAULT_PANEL, "width": def_w, "height": def_h,
                     "angular": True}
         if os.path.exists(SETTINGS_FILE):
             try:
@@ -99,6 +85,7 @@ class DevWidget:
                 self.settings["x"], self.settings["y"] = self.root.winfo_x(), self.root.winfo_y()
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2, ensure_ascii=False)
+            layout.sync(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         except Exception:
             pass
 
@@ -119,7 +106,8 @@ class DevWidget:
         if sx is not None and sy is not None:
             px, py = max(0, min(sx, sw - self.w)), max(0, min(sy, sh - self.h))
         else:
-            px, py = max(40, sw - self.w - 740), max(40, sh - self.h - 360)
+            px, py = layout.default_position(
+                "dev", sw, sh, (max(40, sw - self.w - 740), max(40, sh - self.h - 360)))
         self.root.geometry(f"+{px}+{py}")
 
     def _build_ui(self):
@@ -183,6 +171,7 @@ class DevWidget:
             logger.warn(f"Dev panel scroll failed ({self.panel_key}): {e}")
 
     def _show_menu(self, event):
+        self.menu.entryconfig(0, state="disabled" if self.desktop_pinned else "normal")  # 📐 size
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -376,7 +365,7 @@ class DevWidget:
 
 
 def main():
-    ensure_single_instance()
+    single_instance.ensure(PID_FILE)
     root = tk.Tk()
     DevWidget(root)
     root.mainloop()
