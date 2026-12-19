@@ -365,9 +365,8 @@ class EarthWidget(ResizeGripMixin):
     def _on_hover_enter(self, event=None):
         self.header.place(relx=1.0, x=-10, y=10, anchor="ne")
         self.header.lift()
-        if not self.desktop_pinned:
-            self.resize_grip.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
-            self.resize_grip.lift()
+        self.resize_grip.place(relx=1.0, rely=1.0, x=-8, y=-8, anchor="se")
+        self.resize_grip.lift()
 
     def _on_hover_leave(self, event=None):
         if self._resizing:

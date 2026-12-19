@@ -3,9 +3,12 @@
 
 The widget provides root, desktop_pinned, widget_width, widget_height and
 set_size(w, h, final): final=False while dragging, True once the size is settled.
+Desktop pinning locks the position only, so resizing works while pinned.
 """
 
 import tkinter as tk
+
+import desktop_pin
 
 
 class ResizeGripMixin:
@@ -19,8 +22,6 @@ class ResizeGripMixin:
         self.resize_grip.bind("<ButtonRelease-1>", self._end_resize)
 
     def _start_resize(self, event):
-        if self.desktop_pinned:
-            return
         self._resizing = True
         self._resize_start = (event.x_root, event.y_root, self.widget_width, self.widget_height)
 
@@ -35,3 +36,5 @@ class ResizeGripMixin:
             return
         self._resizing = False
         self.set_size(self.widget_width, self.widget_height, True)
+        if self.desktop_pinned:  # clicking raised the window; send it back behind the others
+            desktop_pin.set_desktop_pin(self.root, True)
