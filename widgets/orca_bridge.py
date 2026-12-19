@@ -25,6 +25,7 @@ from typing import Callable, Iterable, List, Optional, Set, Tuple, Union
 import app_paths
 import logger
 import win_shell
+from orca_link import BoardLink, BoardReader
 
 TODO, DONE = "todo", "completed"            # column ids of the workspace board
 FIRST_COLUMN = "in-progress"                # where Orca puts a card it makes by itself
@@ -288,13 +289,22 @@ def _card(row: dict) -> Card:
 
 
 class Orca:
-    """The board, through the CLI. Each call takes about a second; none may run on the Tk thread."""
+    """
+    The board. It is read over an open connection (orca_link.py) when there is one; everything else, and reading
+    when that fails, goes through the CLI. A CLI call takes about a second; none may run on the Tk thread.
+    """
 
-    def __init__(self, run: Callable[..., dict] = run_cli):
+    def __init__(self, run: Callable[..., dict] = run_cli, link: Optional[BoardLink] = None):
         self._run = run
+        self._reader = BoardReader(lambda: run("worktree", "ps", "--limit", "1000")["worktrees"], link)
+
+    @property
+    def live(self) -> bool:
+        """Reading the board is cheap right now."""
+        return self._reader.live
 
     def board(self) -> List[Card]:
-        rows = self._run("worktree", "ps", "--limit", "1000")["worktrees"]
+        rows = self._reader.rows()
         return [_card(row) for row in rows if row.get("path") and not row.get("isArchived")]
 
     def register(self, folder: str) -> Tuple[str, bool]:
@@ -382,7 +392,7 @@ class Bridge:
     """
 
     def __init__(self, orca: Optional[Orca] = None):
-        self.orca = orca or Orca()
+        self.orca = orca or Orca(link=BoardLink())
         self.cards: Tuple[Card, ...] = ()
         self.pending: Tuple[Pending, ...] = ()
         self.created: Set[str] = set()                    # projects that exist only because of this widget
@@ -441,9 +451,11 @@ class Bridge:
         """Cards of the to-do column, newest first."""
         return sorted((c for c in self.cards if c.status == TODO), key=lambda c: -c.order)
 
-    def refresh(self) -> None:
-        self.cards = tuple(self.orca.board())
+    def refresh(self) -> bool:
+        """Reads the board; whether anything changed."""
+        before, self.cards = self.cards, tuple(self.orca.board())
         self._save()
+        return self.cards != before
 
     def _find(self, path: str) -> Optional[Card]:
         return next((c for c in self.cards if same_path(c.path, path)), None)
