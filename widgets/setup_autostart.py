@@ -1,6 +1,6 @@
 """
 Windows Auto-Start Registration Helper.
-Registers or unregisters Gemini Widget, Photo Widget, and Earth Widget in
+Registers or unregisters the staggered widget launcher (launch_widgets.py) in
 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run.
 """
 
@@ -18,35 +18,42 @@ def _pythonw_exe() -> str:
     return pw if os.path.exists(pw) else sys.executable
 
 
-WIDGET_ENTRIES = {
-    "GeminiQuickWidget": "widget.py",
-    "GeminiPhotoWidget": "photo_widget.py",
-    "GeminiEarthWidget": "earth_widget.py",
-}
+LAUNCHER_ENTRY_NAME = "GeminiWidgetLauncher"
+LAUNCHER_SCRIPT = "launch_widgets.py"
+LEGACY_WIDGET_ENTRIES = (
+    "GeminiQuickWidget",
+    "GeminiPhotoWidget",
+    "GeminiEarthWidget",
+)
 
 
 def enable_autostart() -> list[str]:
     pw = _pythonw_exe()
+    launcher_path = os.path.join(BASE_DIR, LAUNCHER_SCRIPT)
+    command = f'"{pw}" "{launcher_path}"'
     added = []
     with winreg.OpenKey(
         winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE
     ) as key:
-        for name, script in WIDGET_ENTRIES.items():
+        try:
+            existing, _ = winreg.QueryValueEx(key, LAUNCHER_ENTRY_NAME)
+            if existing != command:
+                winreg.SetValueEx(key, LAUNCHER_ENTRY_NAME, 0, winreg.REG_SZ, command)
+                added.append(LAUNCHER_ENTRY_NAME)
+        except FileNotFoundError:
+            winreg.SetValueEx(key, LAUNCHER_ENTRY_NAME, 0, winreg.REG_SZ, command)
+            added.append(LAUNCHER_ENTRY_NAME)
+        for legacy_name in LEGACY_WIDGET_ENTRIES:
             try:
-                winreg.QueryValueEx(key, name)
-                continue  # 이미 등록된 항목은 건드리지 않음
+                winreg.DeleteValue(key, legacy_name)
             except FileNotFoundError:
-                winreg.SetValueEx(
-                    key, name, 0, winreg.REG_SZ,
-                    f'"{pw}" "{os.path.join(BASE_DIR, script)}"'
-                )
-                added.append(name)
+                pass
     return added
 
 
 def disable_autostart() -> None:
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_SET_VALUE) as key:
-        for name in WIDGET_ENTRIES:
+        for name in (LAUNCHER_ENTRY_NAME, *LEGACY_WIDGET_ENTRIES):
             try:
                 winreg.DeleteValue(key, name)
             except FileNotFoundError:
@@ -58,4 +65,4 @@ if __name__ == "__main__":
     if added:
         print(f"Auto-start added: {', '.join(added)}")
     else:
-        print("All widgets are already registered in auto-start.")
+        print("Widget launcher is already registered in auto-start.")
