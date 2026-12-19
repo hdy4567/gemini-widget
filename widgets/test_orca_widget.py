@@ -218,6 +218,29 @@ class TestSky(WidgetCase):
             self.pump(lambda: self.widget.view.hour == later)
         self.assertEqual(self.widget.view.hour, later)
 
+    def test_next_button_shows_the_next_picture_and_the_clock_goes_on_from_there(self):
+        clock = SimpleNamespace(tm_hour=22)
+        with mock.patch.object(ow.time, "localtime", lambda: clock):
+            for expected in (23, 0):
+                self.widget.view.controls = True            # the real pointer is not on the hidden window
+                self.widget.draw()
+                x0, y0, x1, y1 = next(box for box, key in self.widget.hits if key == "next")
+                s = self.widget.scale
+                spot = SimpleNamespace(x=round((x0 + x1) / 2 * s), y=round((y0 + y1) / 2 * s), x_root=0, y_root=0)
+                self.widget._on_press(spot)
+                self.widget._on_release(spot)
+                self.widget.draw()
+                self.assertEqual(self.widget.view.hour, expected)
+            clock.tm_hour = 23
+            self.widget.draw()
+            self.assertEqual(self.widget.view.hour, 1)
+            self.start()                                  # the choice survives a restart
+            self.widget.draw()
+            self.assertEqual(self.widget.view.hour, 1)
+            self.widget.show_sky(0)
+            self.widget.draw()
+            self.assertEqual(self.widget.view.hour, 23)
+
     def test_it_stays_at_rest_within_the_hour(self):
         self.pump(lambda: not self.widget._ticking)
         with mock.patch.object(self.widget, "_hour", lambda: self.widget.view.hour), \
