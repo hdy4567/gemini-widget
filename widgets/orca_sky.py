@@ -6,6 +6,7 @@ and where the sun or the moon stands. No drawing here, see orca_render.py.
 """
 
 import math
+from bisect import bisect_right
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Optional, Tuple
@@ -18,6 +19,9 @@ SEA_AT = (0.0, 0.10, 0.42, 1.0)     # surface .. bottom of the card
 
 SUNRISE, SUNSET = 6, 18             # first and last hour with the sun in the picture
 MOONRISE, MOONSET = 20, 4
+
+# The "next" button goes through these only, neighbouring hours look too much alike: (first hour it stands for, picture)
+SCENES = ((6, 6), (8, 12), (17, 17), (18, 18), (19, 19), (21, 23))
 
 # hour: (sky, far ridge, near ridge, snow, sea, foam, stars)
 KEYS = {
@@ -35,9 +39,9 @@ KEYS = {
          ((54, 130, 156), (28, 86, 112), (14, 52, 75), (12, 37, 55)), (250, 252, 252), 0.0),
     16: (((138, 176, 208), (196, 204, 206), (250, 224, 172)), (164, 168, 182), (106, 122, 146), (252, 240, 220),
          ((96, 124, 132), (42, 78, 98), (20, 48, 70), (13, 34, 52)), (252, 244, 226), 0.0),
-    17: (((150, 166, 198), (228, 192, 172), (255, 212, 136)), (176, 146, 156), (108, 98, 128), (255, 228, 196),
+    17: (((164, 180, 200), (244, 214, 164), (255, 220, 130)), (176, 146, 156), (108, 98, 128), (255, 228, 196),
          ((136, 112, 108), (64, 70, 92), (27, 44, 69), (15, 29, 48)), (255, 236, 206), 0.0),
-    18: (((150, 148, 190), (232, 164, 152), (255, 196, 118)), (172, 116, 136), (98, 72, 106), (255, 210, 182),
+    18: (((150, 146, 192), (238, 158, 148), (255, 186, 108)), (172, 116, 136), (98, 72, 106), (255, 210, 182),
          ((158, 98, 94), (82, 62, 84), (34, 40, 67), (16, 26, 46)), (255, 224, 196), 0.0),
     19: (((46, 44, 92), (94, 56, 102), (240, 128, 96)), (112, 70, 108), (60, 46, 82), (214, 150, 158),
          ((112, 70, 88), (60, 50, 80), (28, 34, 60), (12, 20, 38)), (240, 190, 178), 0.15),
@@ -85,6 +89,12 @@ def mix(a, b, f: float):
 def _path(t: float, first: float, last: float, low: float, high: float) -> Tuple[float, float]:
     """A point on the arc over the orca, beside the text."""
     return first + (last - first) * t, low - (low - high) * math.sin(math.pi * t)
+
+
+def next_scene(hour: int) -> int:
+    """The hour of the next picture that clearly differs from the one of `hour`."""
+    now = bisect_right([first for first, _ in SCENES], hour % 24) - 1           # -1, the night, before the first one
+    return SCENES[(now + 1) % len(SCENES)][1]
 
 
 @lru_cache(maxsize=24)

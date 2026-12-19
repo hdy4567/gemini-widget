@@ -228,7 +228,7 @@ class TestSky(WidgetCase):
     def test_next_button_shows_the_next_picture_and_the_clock_goes_on_from_there(self):
         clock = SimpleNamespace(tm_hour=22)
         with mock.patch.object(ow.time, "localtime", lambda: clock):
-            for expected in (23, 0):
+            for expected in (6, 12):
                 self.widget.view.controls = True            # the real pointer is not on the hidden window
                 self.widget.draw()
                 x0, y0, x1, y1 = next(box for box, key in self.widget.hits if key == "next")
@@ -240,10 +240,10 @@ class TestSky(WidgetCase):
                 self.assertEqual(self.widget.view.hour, expected)
             clock.tm_hour = 23
             self.widget.draw()
-            self.assertEqual(self.widget.view.hour, 1)
+            self.assertEqual(self.widget.view.hour, 13)
             self.start()                                  # the choice survives a restart
             self.widget.draw()
-            self.assertEqual(self.widget.view.hour, 1)
+            self.assertEqual(self.widget.view.hour, 13)
             self.widget.show_sky(0)
             self.widget.draw()
             self.assertEqual(self.widget.view.hour, 23)

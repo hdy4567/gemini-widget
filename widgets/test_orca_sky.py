@@ -48,6 +48,19 @@ class TestLooks(unittest.TestCase):
             self.assertTrue(min(a, b) <= value <= max(a, b))
         self.assertEqual(orca_sky.look(24), orca_sky.look(0))
 
+    def test_next_button_goes_round_six_pictures_that_clearly_differ(self):
+        def colors(hour):
+            now = orca_sky.look(hour)
+            return [c for _, color in now.sky + now.sea[:2] for c in color]
+
+        scenes = [picture for _, picture in orca_sky.SCENES]
+        self.assertEqual([orca_sky.next_scene(hour) for hour in scenes], scenes[1:] + scenes[:1])
+        self.assertEqual(len(scenes), 6)
+        for hour in range(24):
+            after = orca_sky.next_scene(hour)
+            change = sum(abs(a - b) for a, b in zip(colors(hour), colors(after))) / 15
+            self.assertGreater(change, 15, (hour, after))
+
     def test_sun_by_day_and_moon_by_night(self):
         sun = [hour for hour in range(24) if orca_sky.look(hour).sun]
         moon = [hour for hour in range(24) if orca_sky.look(hour).moon]
