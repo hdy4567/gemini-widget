@@ -209,6 +209,23 @@ class TestFollowing(WidgetCase):
         self.assertEqual(len(self.cli.calls), calls)
 
 
+class TestSky(WidgetCase):
+    def test_the_widget_changes_its_sky_when_the_hour_changes(self):
+        later = (self.widget.view.hour + 1) % 24
+        self.pump(lambda: not self.widget._ticking)
+        with mock.patch.object(self.widget, "_hour", lambda: later), mock.patch.object(self.widget, "sync_board"):
+            self.widget._watch()
+            self.pump(lambda: self.widget.view.hour == later)
+        self.assertEqual(self.widget.view.hour, later)
+
+    def test_it_stays_at_rest_within_the_hour(self):
+        self.pump(lambda: not self.widget._ticking)
+        with mock.patch.object(self.widget, "_hour", lambda: self.widget.view.hour), \
+                mock.patch.object(self.widget, "sync_board"):
+            self.widget._watch()
+            self.assertFalse(self.widget._ticking)
+
+
 class TestClosedOrca(WidgetCase):
     def test_items_wait_and_go_in_once_orca_runs(self):
         self.cli.closed = True

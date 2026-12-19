@@ -10,6 +10,8 @@ The orca shows what is going on:
 render(view, scale) is pure (no Tk, no I/O) and returns (image, hits). Layout units are logical
 pixels; `scale` draws them at the monitor's real resolution. A larger card shows more rows and
 longer addresses, the text keeps its size.
+
+The scene follows the clock: view.hour picks one of 24 looks (orca_sky.py), with the sun or the moon above the orca.
 """
 
 import math
@@ -20,7 +22,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+from orca_sky import Look, look, mix
 
 WIDTH, HEIGHT = 320, 284            # default card size
 MIN_W, MAX_W = 300, 800
@@ -35,17 +39,10 @@ ORCA_MARGIN = 70                    # the orca lives this far from the right edg
 KEY = (1, 1, 1)                     # colour the window treats as transparent
 FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 
-INK = (14, 34, 48)
-INK_SOFT = (52, 72, 88)
-ALERT = (128, 32, 32)
-FOAM = (244, 240, 236)
-SKY = [(0.0, (137, 166, 190)), (0.55, (196, 187, 199)), (1.0, (243, 208, 189))]
-RIDGE_FAR = (150, 160, 182)
-RIDGE_NEAR = (103, 121, 147)
-SNOW = (232, 228, 232)
-SEA = [(0.0, (62, 98, 118)), (0.10, (45, 80, 101)), (0.42, (25, 54, 75)), (1.0, (13, 33, 50))]
+PANEL = (14, 34, 48)                # behind the window buttons
+ROW_GLOW = (243, 208, 189)          # light on a row that was just added
 ROW_TEXT = (240, 244, 245)
-ROW_SOFT = (164, 188, 200)
+ROW_SOFT = (180, 202, 213)
 BLACK = (17, 24, 30)
 WHITE = (247, 245, 241)
 SADDLE = (134, 147, 158)
@@ -77,6 +74,7 @@ class View:
     scroll: int = 0
     empty: str = ""
     online: bool = True
+    hour: int = 6                   # of the day, picks the colours
     phase: float = 0.0              # wave position
     swell: float = 0.0              # 0 calm .. 1 something is happening
     spy: float = 0.0                # 0 cruising .. 1 head fully out of the water
@@ -258,7 +256,7 @@ def _gradient(size: Tuple[int, int], stops) -> Image.Image:
     return strip.resize(size)
 
 
-def _ridge(points, color, w: int, s: float, snow: float) -> Image.Image:
+def _ridge(points, color, w: int, s: float, snow: float, white) -> Image.Image:
     """Mountain silhouette standing on the waterline, with snow on the peaks above `snow`."""
     base, k = WATER_Y + 8, s * 2
     points = [(x * w / WIDTH, y) for x, y in points]
@@ -272,7 +270,7 @@ def _ridge(points, color, w: int, s: float, snow: float) -> Image.Image:
             rx = x1 + (x2 - x1) * min(1, (snow - y1) / (y2 - y1))
             d.polygon([(x * k, y * k) for x, y in (
                 (x1, y1), (rx, snow), (x1 + (rx - x1) * .35, snow - 2.5), (x1, snow + 1.5),
-                (x1 - (x1 - lx) * .45, snow - 2), (lx, snow))], fill=SNOW)
+                (x1 - (x1 - lx) * .45, snow - 2), (lx, snow))], fill=white)
     return layer.resize(size, Image.Resampling.LANCZOS)
 
 
@@ -282,24 +280,87 @@ NEAR = [(0, 92), (40, 95), (96, 96), (168, 97), (204, 93), (228, 86), (246, 91),
 
 
 @lru_cache(maxsize=2)
-def _sky(w: int, h: int, s: float) -> Image.Image:
-    size = _pixels(w, h, s)
+def _sky(w: int, h: int, s: float, hour: int) -> Image.Image:
+    size, now = _pixels(w, h, s), look(hour)
     horizon = round((WATER_Y + 4) * s)                    # just below the deepest wave trough
     img = Image.new("RGB", size)
-    img.paste(_gradient((size[0], horizon), SKY), (0, 0))
-    for layer in (_ridge(FAR, RIDGE_FAR, w, s, 79), _ridge(NEAR, RIDGE_NEAR, w, s, 84)):
+    img.paste(_gradient((size[0], horizon), now.sky), (0, 0))
+    if now.stars:
+        _draw_stars(img, w, s, now.stars)
+    if now.sun:
+        _draw_sun(img, w, s, now)
+    if now.moon:
+        mask = _crescent(s)
+        x, y = w - now.moon[0] - MOON_R, now.moon[1] - MOON_R
+        img.paste(MOON, (round(x * s), round(y * s)), mask)
+    for layer in (_ridge(FAR, now.ridge_far, w, s, 79, now.snow), _ridge(NEAR, now.ridge_near, w, s, 84, now.snow)):
         img.paste(layer, (0, 0), layer)
-    img.paste(_sea(w, h, s).crop((0, horizon, *size)), (0, horizon))
+    img.paste(_sea(w, h, s, hour).crop((0, horizon, *size)), (0, horizon))
     return img
 
 
 @lru_cache(maxsize=2)
-def _sea(w: int, h: int, s: float) -> Image.Image:
-    size = _pixels(w, h, s)
+def _sea(w: int, h: int, s: float, hour: int) -> Image.Image:
+    size, now = _pixels(w, h, s), look(hour)
     top = round((WATER_Y - 8) * s)
     img = Image.new("RGB", size)
-    img.paste(_gradient((size[0], size[1] - top), SEA), (0, top))
+    reach = min(1.0, SEA_DEPTH / (h - WATER_Y + 8))       # a taller card is deeper, its surface is not thicker
+    img.paste(_gradient((size[0], size[1] - top), [(t * reach, color) for t, color in now.sea]), (0, top))
+    if now.sun and now.sun[1] > LOW_SUN:
+        _draw_glitter(img, w - now.sun[0], s, now.glow, (now.sun[1] - LOW_SUN) / 18)
     return img
+
+
+SEA_DEPTH = 225                     # down to the darkest water
+SUN_R, MOON_R = 11, 9
+MOON = (244, 240, 222)
+LOW_SUN = 56                        # from here down the sun lights a path on the water
+_RNG = random.Random(4)
+STARS = [(_RNG.random(), _RNG.uniform(4, 72), _RNG.choice((0.45, 0.6, 0.9)), _RNG.uniform(0.3, 0.85))
+         for _ in range(52)]        # (x as a share of the width, y, radius, brightness)
+
+
+def _draw_stars(img: Image.Image, w: int, s: float, strength: float):
+    sky = Image.new("L", (img.size[0] * 2, round(WATER_Y * s) * 2), 0)
+    d, k = ImageDraw.Draw(sky), s * 2
+    for x, y, r, light in STARS:
+        x *= w
+        if x > w - TEXT_MARGIN or not 8 < y < 64:         # none between the letters
+            d.ellipse(((x - r) * k, (y - r) * k, (x + r) * k, (y + r) * k), fill=round(255 * light * strength))
+    sky = sky.reduce(2)
+    img.paste((226, 234, 250), (0, 0, *sky.size), sky)
+
+
+def _draw_sun(img: Image.Image, w: int, s: float, now: Look):
+    cx, cy = (w - now.sun[0]) * s, now.sun[1] * s
+    for radius, strength in ((62, 0.55), (28, 0.5)):      # halo
+        size = round(radius * 2 * s)
+        halo = ImageChops.invert(Image.radial_gradient("L")).resize((size, size), Image.Resampling.BILINEAR)
+        # the gradient reaches 0 only in the corners of its tile: start at the middle of the sides instead
+        halo = halo.point([round(max(0, a - 75) / 180 * 255 * strength) for a in range(256)])
+        img.paste(now.glow, (round(cx - size / 2), round(cy - size / 2)), halo)
+    size = round(SUN_R * 2 * s)
+    img.paste(now.sun_color, (round(cx - size / 2), round(cy - size / 2)), _round_mask(size, size, size // 2))
+
+
+def _draw_glitter(img: Image.Image, x: float, s: float, color, strength: float):
+    rng = random.Random(2)
+    for i in range(9):
+        half, shift = 15 - i * 1.3 + rng.uniform(-3, 3), rng.uniform(-2, 2)
+        width, height = round(half * 2 * s), max(1, round(0.8 * s))
+        line = _round_mask(width, height, height // 2).point(
+            [round(a * max(0, 0.8 - i * 0.08) * min(1, strength)) for a in range(256)])
+        img.paste(color, (round((x + shift - half) * s), round((WATER_Y + 1.5 + i * 1.7) * s)), line)
+
+
+@lru_cache(maxsize=2)
+def _crescent(s: float) -> Image.Image:
+    size, k = round(MOON_R * 2 * s), s * SS
+    mask = Image.new("L", (size * SS, size * SS), 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((0, 0, size * SS - 1, size * SS - 1), fill=255)
+    d.ellipse((-4.5 * k, -2 * k, (2 * MOON_R - 4.5) * k, (2 * MOON_R - 2) * k), fill=0)
+    return mask.reduce(SS)
 
 
 def _wave(x: float, phase: float, swell: float) -> float:
@@ -352,22 +413,24 @@ def _mark(kind: str, s: float) -> Image.Image:
 
 
 def _draw_message(layer, d, view: View, s: float, hits):
-    soft = ALERT if view.alert else INK_SOFT
+    now = look(view.hour)
+    soft = now.alert if view.alert else now.ink_soft
     room = (view.width - TEXT_MARGIN - TEXT_X) * s
-    _Face(9, s, True).draw(d, TEXT_X * s, 18 * s, view.label, INK_SOFT)
+    _Face(9, s, True).draw(d, TEXT_X * s, 18 * s, view.label, now.ink_soft)
     size = 13.5
     title = _Face(size, s, True)
     while title.width(view.title) > room and size > 11:
         size -= 0.5
         title = _Face(size, s, True)
-    title.draw(d, TEXT_X * s, 37 * s, fit(view.title, title.width, room), ALERT if view.alert else INK)
+    title.draw(d, TEXT_X * s, 37 * s, fit(view.title, title.width, room), now.alert if view.alert else now.ink)
     small = _Face(9.5, s)
     small.draw(d, TEXT_X * s, 55 * s, fit_address(view.detail, small.width, room), soft)
     if view.action:
         label = _Face(9.5, s, True)
         box = (TEXT_X, 66, TEXT_X + label.width(view.action) / s + 18, 86)
-        _pill(layer, box, s, (38, 72, 95) if view.hot == "action" else INK, 10)
-        label.draw(d, (box[0] + box[2]) / 2 * s, 75.6 * s, view.action, WHITE, "m")
+        text = PANEL if now.dark else WHITE
+        _pill(layer, box, s, mix(now.ink, text, 0.15) if view.hot == "action" else now.ink, 10)
+        label.draw(d, (box[0] + box[2]) / 2 * s, 75.6 * s, view.action, text, "m")
         hits.append((box, "action"))
 
 
@@ -377,8 +440,8 @@ def _draw_row(layer, d, row: Row, y: float, view: View, s: float, hits):
     hot = view.hot in (f"row:{row.key}", f"done:{row.key}")
     strength = 1.0 - row.leaving
     _pill(layer, box, s, (255, 255, 255, round((20 + 18 * hot) * strength)), 10)
-    if row.glow > 0:                                     # caught some of the evening light
-        _pill(layer, box, s, SKY[-1][1] + (round(64 * row.glow),), 10)
+    if row.glow > 0:                                     # caught some light
+        _pill(layer, box, s, ROW_GLOW + (round(64 * row.glow),), 10)
     if row.icon is not None:
         size, icon = round(22 * s), row.icon
         if icon.size != (size, size):
@@ -399,7 +462,7 @@ def _draw_row(layer, d, row: Row, y: float, view: View, s: float, hits):
     at = round((cx - MARK / 2) * s), round((cy - MARK / 2) * s)
     if view.hot == f"done:{row.key}" or row.leaving > 0:
         _stamp(layer, _mark("disc", s), *at, ROW_TEXT + (round(255 * strength),))
-        _stamp(layer, _mark("check", s), *at, SEA[2][1] + (round(255 * strength),))
+        _stamp(layer, _mark("check", s), *at, look(view.hour).sea[2][1] + (round(255 * strength),))
     else:
         _stamp(layer, _mark("ring", s), *at, ROW_SOFT + (230 if hot else 130,))
     hits.append(((cx - 14, y, w - 10, y + ROW_H - 4), f"done:{row.key}"))
@@ -424,7 +487,7 @@ CONTROLS = [("pin", "\uE7F4"), ("top", "\uE718"), ("close", "\uE711")]
 def _draw_controls(layer, d, view: View, s: float, hits):
     w, h = view.width, view.height
     x0 = w - 12 - 26 * len(CONTROLS)
-    _pill(layer, (x0, 10, w - 12, 34), s, INK + (222,), 12)
+    _pill(layer, (x0, 10, w - 12, 34), s, PANEL + (238,), 12)
     for i, (key, glyph) in enumerate(CONTROLS):
         box = (x0 + i * 26, 10, x0 + (i + 1) * 26, 34)
         on = (key == "pin" and view.pinned) or (key == "top" and view.on_top)
@@ -488,10 +551,10 @@ def _draw_water(img: Image.Image, view: View, s: float):
     ImageDraw.Draw(edge).polygon(surface + [(w * k + 8, depth * k), (0, depth * k)], fill=255)
     mask = Image.composite(_clarity(w, depth), Image.new("L", (w, depth), 0),
                            edge.resize((w, depth), Image.Resampling.BILINEAR))
-    img.paste(_sea(view.width, view.height, s).crop((0, top, w, top + depth)), (0, top), mask)
+    img.paste(_sea(view.width, view.height, s, view.hour).crop((0, top, w, top + depth)), (0, top), mask)
     crest = Image.new("L", (w * k, depth * k), 0)
     ImageDraw.Draw(crest).line(surface, fill=200, width=max(2, round(1.5 * s * k)), joint="curve")
-    img.paste(FOAM, (0, top, w, top + depth), crest.resize((w, depth), Image.Resampling.BILINEAR))
+    img.paste(look(view.hour).foam, (0, top, w, top + depth), crest.resize((w, depth), Image.Resampling.BILINEAR))
 
 
 @lru_cache(maxsize=2)
@@ -515,24 +578,24 @@ DROPS = _scatter(9)
 def _draw_splash(img: Image.Image, view: View, s: float):
     if not 0 <= view.splash < 1:
         return
-    p, k = view.splash, s * 3
+    p, k, foam = view.splash, s * 3, look(view.hour).foam
     cx, line = 70, 48
     w, h = _pixels(cx * 2, line + 14, s)
-    layer = Image.new("RGBA", (w * 3, h * 3), FOAM + (0,))
+    layer = Image.new("RGBA", (w * 3, h * 3), foam + (0,))
     d = ImageDraw.Draw(layer)
     for delay in (0.0, 0.22):                            # rings spreading on the surface, in front of the body
         q = (p - delay) / (1 - delay)
         if q > 0:
             rx, ry = 32 + 36 * q, 2.5 + 5 * q
             d.arc([(cx - rx) * k, (line - ry) * k, (cx + rx) * k, (line + ry) * k], -12, 192,
-                  fill=FOAM + (round(210 * (1 - q)),), width=max(1, round(1.2 * k)))
+                  fill=foam + (round(210 * (1 - q)),), width=max(1, round(1.2 * k)))
     for side, out, up, size in DROPS:
         x = cx + side * (31 + out * p)
         y = line - up * p + 150 * p * p
         r = size * (1 - 0.3 * p)
         if y < line:
             d.ellipse([(x - r) * k, (y - r) * k, (x + r) * k, (y + r) * k],
-                      fill=FOAM + (round(255 * min(1, 3 * (1 - p))),))
+                      fill=foam + (round(255 * min(1, 3 * (1 - p))),))
     layer = layer.resize((w, h), Image.Resampling.LANCZOS)
     img.paste(layer, (round((view.orca_x + 1 - cx) * s), round((WATER_Y - line) * s)), layer)
 
@@ -558,8 +621,8 @@ class Painter:
 
     def _refresh_text(self, view: View, s: float) -> bool:
         """Redraws text, rows and buttons if any of them changed."""
-        key = (s, view.width, view.height, view.label, view.title, view.detail, view.action, view.alert, view.scroll,
-               view.empty, view.buttons, view.pinned, view.on_top, view.hot,
+        key = (s, view.width, view.height, view.hour, view.label, view.title, view.detail, view.action, view.alert,
+               view.scroll, view.empty, view.buttons, view.pinned, view.on_top, view.hot,
                tuple((r.key, r.name, r.address, r.note, round(r.glow, 2), round(r.leaving, 2), id(r.icon))
                      for r in view.rows))
         if key == self._key:
@@ -571,7 +634,7 @@ class Painter:
     def _compose(self, view: View, s: float, height: int) -> Image.Image:
         """The upper `height` pixels of the card."""
         w, scene_h = round(view.width * s), round(SCENE_H * s)
-        sky = _sky(view.width, view.height, s)
+        sky = _sky(view.width, view.height, s, view.hour)
         scene = sky.crop((0, 0, w, scene_h))
         if view.online:
             _draw_orca(scene, view, s)
