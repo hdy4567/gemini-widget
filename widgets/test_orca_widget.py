@@ -423,6 +423,39 @@ class TestRows(WidgetCase):
         self.widget.draw()
         return any(hit == key for _, hit in self.widget.hits)
 
+    def test_scrollbar_can_be_pulled_even_while_pinned(self):
+        for i in range(14):
+            self.cli.seed(self.folder(f"과제 {i}"), "todo")
+        self.widget.sync_board()
+        self.pump(lambda: len(self.rows()) == 14)
+        self.widget.toggle_desktop_pin()
+        view, s, place = self.widget.view, self.widget.scale, (self.widget.x, self.widget.y)
+        last = art.last_scroll(view)
+        self.assertGreater(last, 3)
+        self.widget.draw()
+
+        def at(y):
+            return SimpleNamespace(x=round((view.width - 5) * s), y=round(y * s), x_root=0, y_root=round(y * s))
+
+        top, length, travel = art.bar_span(view)
+        self.widget._on_press(at(top + 5))
+        self.assertEqual(view.scroll, 0)                    # taking hold moves nothing
+        seen = []
+        for step in range(11):
+            self.widget._on_pull(at(top + 5 + travel * step / 10))
+            self.widget.draw()
+            seen.append(view.scroll)
+            self.assertAlmostEqual(art.bar_span(view)[0], top + travel * step / 10, delta=1)
+        self.assertEqual((seen, seen[0], seen[-1]), (sorted(seen), 0, last))
+        self.widget._on_pull(at(9999))
+        self.widget._on_release(at(9999))
+        self.assertEqual((view.scroll, view.held, self.widget.notice), (last, None, None))
+        self.assertEqual((self.widget.x, self.widget.y), place)
+        self.widget.draw()
+        self.widget._on_press(at(art.LIST_TOP + 1))          # beside the handle: it comes to the pointer
+        self.widget._on_release(at(art.LIST_TOP + 1))
+        self.assertEqual(view.scroll, 0)
+
     def test_dropping_a_known_card_scrolls_to_it(self):
         oldest = self.seed(*"123456789")[-1]
         self.assertFalse(self.visible("row:" + oldest))

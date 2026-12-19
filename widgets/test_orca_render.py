@@ -168,10 +168,24 @@ class TestList(unittest.TestCase):
                 self.assertEqual(v.scroll, start)          # was visible already, or is nowhere
 
 
+    def test_scrollbar_is_there_only_when_needed_and_stays_in_the_margin(self):
+        self.assertIsNone(art.bar_span(board(doing=3, height=312)))
+        for height in range(art.MIN_H, 500, 7):
+            v = board(todo=2, doing=30, done=1, height=height, controls=True)
+            for v.scroll in (0, art.last_scroll(v)):
+                top, length, travel = art.bar_span(v)
+                self.assertGreaterEqual(length, 26)
+                self.assertAlmostEqual(top, art.LIST_TOP + (travel if v.scroll else 0))
+                _, hits = art.render(v, 1.0)
+                bar = next(box for box, key in hits if key == "bar")
+                self.assertGreaterEqual(bar[0], max(box[2] for box, key in hits if key.startswith("row:")))
+                self.assertLessEqual(bar[3], min(box[1] for box, key in hits if key == "grip"))
+
+
 class TestHits(unittest.TestCase):
     def test_visible_rows_have_a_row_and_a_circle(self):
         _, hits = art.render(view(rows=ROWS, scroll=3, height=202), 1.5)
-        self.assertEqual([k for _, k in hits], [f"{kind}:{i}" for i in range(2, 5) for kind in ("row", "done")])
+        self.assertEqual([k for _, k in hits], [f"{kind}:{i}" for i in range(2, 5) for kind in ("row", "done")] + ["bar"])
         self.assertEqual(art.hit(hits, 60, art.LIST_TOP + 5), "row:2")
         self.assertEqual(art.hit(hits, art.WIDTH - 28, art.LIST_TOP + art.SLIM_H[0] + 5), "done:3")
         self.assertEqual(art.hit(hits, 60, 20), "")

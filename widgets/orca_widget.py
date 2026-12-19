@@ -159,6 +159,7 @@ class OrcaWidget:
         self._last_tick = 0.0
         self._press = None                                # (hit key, x_root, y_root, start values)
         self._moved = False
+        self._grasp = 0.0                                 # where on its handle the scrollbar is held
 
         self._setup_window()
         self.orca = Worker(root, "orca-cli")              # slow: one call takes about a second
@@ -795,11 +796,15 @@ class OrcaWidget:
         self._moved = False
         start = (self.view.width, self.view.height) if self._hit(event) == "grip" else (self.x, self.y)
         self._press = (self._hit(event), event.x_root, event.y_root, start)
+        if self._press[0] == "bar":
+            self._hold_bar(event.y / self.scale)
 
     def _on_pull(self, event):
         if self._press is None:
             return
         key, x0, y0, (a, b) = self._press
+        if key == "bar":
+            return self._pull_bar(event.y / self.scale)
         dx, dy = event.x_root - x0, event.y_root - y0
         if not self._moved and max(abs(dx), abs(dy)) <= 4 * self.scale:
             return
@@ -813,11 +818,29 @@ class OrcaWidget:
         else:
             self._place(a + dx / self.scale, b + dy / self.scale)
 
+    def _hold_bar(self, y: float):
+        """Takes the scrollbar's handle where it was touched; beside it, the handle comes to the pointer first."""
+        top, length, _ = art.bar_span(self.view)
+        self._grasp = y - top if top <= y < top + length else length / 2
+        self._pull_bar(y)
+
+    def _pull_bar(self, y: float):
+        span = art.bar_span(self.view)
+        if span is None:                                  # the list became shorter meanwhile
+            return
+        self.view.held = max(0.0, min(1.0, (y - self._grasp - art.LIST_TOP) / span[2]))
+        self._scroll_to(round(self.view.held * art.last_scroll(self.view)))
+        self._wake()
+
     def _on_release(self, event):
         if self._press is None:
             return
         key, self._press = self._press[0], None
-        if self._moved:
+        if key == "bar":
+            self.view.held = None                         # the handle settles where its line is
+            self._set_hot(self._hit(event))
+            self._wake()
+        elif self._moved:
             if self.desktop_pinned:
                 self.show(Notice("바탕화면에 고정돼 있어요", "모니터 단추로 풀면 옮길 수 있어요"))
             else:
