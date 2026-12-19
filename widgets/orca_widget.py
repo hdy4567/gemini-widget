@@ -34,6 +34,7 @@ import orca_render as art
 import single_instance
 import win_shell
 from drop_target import Dragged, DropEvent, DropTarget
+from orca_sky import next_scene
 
 SETTINGS_FILE = app_paths.data_file("orca_settings.json", migrate=False)
 PID_FILE = app_paths.data_file("orca_widget.pid", migrate=False)
@@ -785,7 +786,7 @@ class OrcaWidget:
         elif key == "pin":
             self.toggle_desktop_pin()
         elif key == "next":
-            self.show_sky(self.sky_ahead + 1)
+            self.show_sky(next_scene(self._hour()) - time.localtime().tm_hour)
         elif key == "top":
             self.toggle_always_on_top()
         elif key == "close":
