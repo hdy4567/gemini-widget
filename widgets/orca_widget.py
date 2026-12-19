@@ -39,7 +39,8 @@ PID_FILE = app_paths.data_file("orca_widget.pid", migrate=False)
 FRAME_MS = 33
 NOTICE_SEC = 8              # how long a message with its "undo" stays
 WATCH_MS = 15_000           # how often to look whether Orca was started or closed (no CLI call)
-REFRESH_SEC = 300           # the board is read again after this long,
+LIVE_MS = 2_000             # how often the board is read while that is cheap (Orca.live)
+REFRESH_SEC = 60            # otherwise it is read again with the CLI after this long,
 STALE_SEC = 20              # or after this long when the pointer enters the widget
 MAX_PICTURES = 5            # icons that fly home when many items are dropped together
 
@@ -151,6 +152,7 @@ class OrcaWidget:
         threading.Thread(target=self._relay, name="orca-drops", daemon=True).start()
         self._wake()
         self._watch()
+        self.root.after(LIVE_MS, self._follow)
 
     # ------------------------------------------------------------------ settings
     def load_settings(self) -> dict:
@@ -362,12 +364,14 @@ class OrcaWidget:
             self._refreshing = True
             self.orca.submit(self.bridge.refresh, self._refreshed)
 
-    def _refreshed(self, error):
+    def _refreshed(self, result):
         self._refreshing = False
-        self._note_state(error)
-        if isinstance(error, ob.OrcaError):
-            logger.warn(f"Orca board could not be read: {error}")
-        self._wake()
+        was_online = self.online
+        self._note_state(result)
+        if isinstance(result, ob.OrcaError):
+            logger.warn(f"Orca board could not be read: {result}")
+        if result is not False or self.online != was_online:      # False: the board is as it was
+            self._wake()
 
     def _note_state(self, error):
         """Every answer, or missing answer, from Orca tells whether it is running."""
@@ -383,6 +387,12 @@ class OrcaWidget:
                           or time.monotonic() - self.refreshed_at > REFRESH_SEC):
             self.sync_board()
         self.root.after(WATCH_MS, self._watch)
+
+    def _follow(self):
+        """Shows changes made in Orca within seconds. Without the open connection _watch does it, less often."""
+        if self.online and self.bridge.orca.live and not self.bridge.pending:
+            self.sync_board()
+        self.root.after(LIVE_MS, self._follow)
 
     def start_orca(self):
         self.starting_until = time.monotonic() + 90

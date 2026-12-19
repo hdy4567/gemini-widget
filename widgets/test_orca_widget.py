@@ -183,6 +183,32 @@ class TestDropping(WidgetCase):
         self.pump(lambda: self.said()[0] == "할 일에 넣었어요")
 
 
+class TestFollowing(WidgetCase):
+    def follow(self):
+        """One round of following; whether it drew anything."""
+        done = []
+        with mock.patch.object(self.widget, "_wake", wraps=self.widget._wake) as wake:
+            self.widget._follow()
+            self.widget.orca.submit(lambda: None, done.append)
+            self.pump(lambda: done)
+            return wake.called
+
+    def test_card_made_in_orca_appears(self):
+        self.widget.bridge.orca._reader.live = True
+        self.cli.seed(self.folder("과제"), "todo")
+        self.assertTrue(self.follow())
+        self.assertEqual(self.rows(), [("과제", "")])
+
+    def test_unchanged_board_is_not_drawn_again(self):
+        self.widget.bridge.orca._reader.live = True
+        self.assertFalse(self.follow())
+
+    def test_cli_is_not_called_every_two_seconds(self):
+        calls = len(self.cli.calls)
+        self.assertFalse(self.follow())
+        self.assertEqual(len(self.cli.calls), calls)
+
+
 class TestClosedOrca(WidgetCase):
     def test_items_wait_and_go_in_once_orca_runs(self):
         self.cli.closed = True
