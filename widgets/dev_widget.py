@@ -171,6 +171,7 @@ class DevWidget:
             logger.warn(f"Dev panel scroll failed ({self.panel_key}): {e}")
 
     def _show_menu(self, event):
+        self.menu.entryconfig(0, state="disabled" if self.desktop_pinned else "normal")  # 📐 size
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:

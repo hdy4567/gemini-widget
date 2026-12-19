@@ -283,6 +283,7 @@ class PhotoWidget(ResizeGripMixin):
         self.img_label.bind("<Button-3>", self._show_menu)
 
     def _show_menu(self, event):
+        self.menu.entryconfig(0, state="disabled" if self.desktop_pinned else "normal")  # 📐 size
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:

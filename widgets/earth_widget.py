@@ -384,6 +384,7 @@ class EarthWidget(ResizeGripMixin):
         self.resize_grip.place(relx=1.0, rely=1.0, x=-8, y=-stub - 8, anchor="se")
 
     def _show_menu(self, event):
+        self.menu.entryconfig(0, state="disabled" if self.desktop_pinned else "normal")  # 📐 size
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:

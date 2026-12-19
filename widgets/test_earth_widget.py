@@ -64,14 +64,14 @@ class TestEarthWidget(unittest.TestCase):
         self.assertEqual(self.app.current_photo_ref.height(), earth_widget.WIDGET_HEIGHT)
         self.assertIsNotNone(self.app.clock_timer)  # clock refresh scheduled
 
-    def test_mouse_drag_on_grip_resizes_even_when_pinned(self):
+    def test_mouse_drag_on_grip_resizes_unless_pinned(self):
         for pinned in (False, True):
             with self.subTest(pinned=pinned):
                 self.app.desktop_pinned = pinned
                 self.app.set_size(earth_widget.WIDGET_WIDTH, earth_widget.WIDGET_HEIGHT)
-                self.check_grip_drag()
+                self.check_grip_drag(0 if pinned else 1)
 
-    def check_grip_drag(self):
+    def check_grip_drag(self, moved):
         self.app._show_item(EarthItem("후지산", 35.3606, 138.7274, 12, country="일본", country_code="JP",
                                       image=Image.new("RGB", (900, 800))))
         self.root.deiconify()
@@ -83,7 +83,7 @@ class TestEarthWidget(unittest.TestCase):
         grip.event_generate("<B1-Motion>", rootx=200, rooty=150)
         grip.event_generate("<ButtonRelease-1>", rootx=200, rooty=150)
         self.root.update()
-        size = (earth_widget.WIDGET_WIDTH + 100, earth_widget.WIDGET_HEIGHT + 50)
+        size = (earth_widget.WIDGET_WIDTH + 100 * moved, earth_widget.WIDGET_HEIGHT + 50 * moved)
         photo = self.app.current_photo_ref
         self.assertEqual((photo.width(), photo.height()), size)
         saved = self.app.load_settings()
