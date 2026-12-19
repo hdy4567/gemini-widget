@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import tempfile
@@ -237,6 +238,47 @@ class TestBridge(TempCase):
         self.file(r"linked\.git", "gitdir: elsewhere")
         self.deliver(ob.read_drop(self.path("repo")), ob.read_drop(self.path("linked")))
         self.assertEqual([c[4:] for c in self.cli.calls if c[:2] == ("repo", "add")], [(), ("--kind", "folder")])
+
+    def test_card_tells_what_its_agents_are_up_to(self):
+        working, done, helper = {"state": "working"}, {"state": "done"}, {"state": "working", "parentPaneKey": "x"}
+        row = self.cli.seed(self.folder("과제"), "in-progress")
+        for summary, unread, agents, expected in (
+                ("inactive", False, [], ("", 0)),
+                ("inactive", True, [], ("", 0)),                              # news, but not from an agent
+                ("inactive", False, [done], ("", 0)),                         # read already
+                ("inactive", True, [done], (ob.ANSWERED, 0)),
+                ("done", True, [done, done], (ob.ANSWERED, 0)),
+                ("working", True, [working, done, working, helper], (ob.WORKING, 2)),
+                ("working", False, [done, helper], (ob.WORKING, 1)),
+                ("monitoring", False, [done], (ob.WORKING, 1)),
+                ("inactive", False, [working], ("", 0)),                      # Orca lost track of it
+                ("permission", True, [{"state": "waiting"}, working], (ob.ASKING, 1)),
+                ("failed", True, [done], (ob.FAILED, 0)),
+                ("something new", False, None, ("", 0))):
+            row.update(sidebarStatus=summary, unread=unread, agents=agents)
+            self.bridge.refresh()
+            self.assertEqual((self.bridge.cards[0].ai, self.bridge.cards[0].working), expected, (summary, unread, agents))
+        del row["sidebarStatus"]                                              # an Orca that doesn't sum up
+        row["status"] = "permission"
+        self.bridge.refresh()
+        self.assertEqual(self.bridge.cards[0].ai, ob.ASKING)
+
+    def test_agents_count_as_a_change_but_are_not_saved(self):
+        """The saved file has to stay readable for versions of the widget that know nothing about agents."""
+        row = self.cli.seed(self.folder("과제"), "in-progress")
+        self.bridge.refresh()
+        with open(self.bridge._file, encoding="utf-8") as f:
+            before = f.read()
+        row.update(sidebarStatus="working", agents=[{"state": "working", "updatedAt": 1}])
+        self.assertTrue(self.bridge.refresh())
+        row["agents"][0]["updatedAt"] = 2                                     # changes all the time while one works
+        self.assertFalse(self.bridge.refresh())
+        with open(self.bridge._file, encoding="utf-8") as f:
+            saved = f.read()
+        self.assertEqual(set(json.loads(saved)["cards"][0]), {
+            "key", "name", "path", "address", "status", "repo_id", "comment", "order", "busy"})
+        self.assertEqual(json.loads(saved)["cards"][0] | {"busy": False}, json.loads(before)["cards"][0])
+        self.assertEqual(ob.Bridge(self.bridge.orca).cards[0].ai, "")
 
     def test_web_address_gets_a_card_folder(self):
         change, = self.deliver(ob.read_link("https://example.com/a", "예제"))

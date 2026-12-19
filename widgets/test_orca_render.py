@@ -57,6 +57,29 @@ class TestPicture(unittest.TestCase):
         hovered = [circle(row={"progress": p}, hot="done:a") for p in (0, 0.5, 0.75, 1)]
         self.assertEqual(len(set(hovered)), 2)              # ticked; a finished one becomes open again
 
+    def test_label_of_a_row_takes_its_room_from_the_name(self):
+        def drawn(height, **row):
+            with mock.patch.object(art._Face, "draw", autospec=True) as draw:
+                art.render(view(rows=[art.Row("a", "이름" * 30, "https://" + "y" * 90, progress=0.5, **row)] * 2,
+                                height=height), 1.5)
+            return [call.args[4] for call in draw.call_args_list]
+
+        for height in (202, 400):                           # only names, and names with addresses
+            bare = next(text for text in drawn(height) if text.startswith("이름"))
+            for tone in ("call", *art.DOTS):
+                texts = drawn(height, tag="작업 중 2", tone=tone)
+                self.assertIn("작업 중 2", texts)
+                name = next(text for text in texts if text.startswith("이름"))
+                self.assertTrue(name.endswith("…") and len(name) < len(bare), (height, tone, name))
+
+    def test_new_label_is_drawn_at_once(self):
+        painter, card = art.Painter(), view(rows=[art.Row("a", "과제", "")])
+        pictures = [painter.update(card, 1.0)[0].tobytes()]
+        for tag, tone in (("작업 중", "busy"), ("작업 중", "new"), ("답 기다림", "call"), ("", "")):
+            card.sections = [art.Section("todo", "할 일", [art.Row("a", "과제", "", tag=tag, tone=tone)])]
+            pictures.append(painter.render(card, 1.0)[0].tobytes())
+        self.assertEqual(len(set(pictures[1:])), 4)
+
     def test_orca_is_gone_when_the_app_is_closed(self):
         there, gone = (art.render(view(online=online), 1.0)[0].getpixel((art.WIDTH - art.ORCA_MARGIN, 90))
                        for online in (True, False))

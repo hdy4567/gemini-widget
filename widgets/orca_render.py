@@ -49,6 +49,8 @@ ROW_SOFT = (188, 209, 220)
 BLACK = (17, 24, 30)
 WHITE = (247, 245, 241)
 SADDLE = (134, 147, 158)
+CALL = (255, 205, 110)              # behind the label of a row that waits for the user
+DOTS = {"busy": (122, 205, 245), "new": (140, 226, 160), "bad": (255, 140, 122)}       # in front of the other labels
 
 Box = Tuple[float, float, float, float]
 
@@ -63,6 +65,8 @@ class Row:
     glow: float = 0.0               # 1 right after it was added, fades to 0
     leaving: float = 0.0            # 0..1 while a row fades out
     progress: float = 0.0           # fills its circle; 1 = done
+    tag: str = ""                   # short label before the circle
+    tone: str = ""                  # its look: "call" stands out, the others are a key of DOTS
 
 
 @dataclass
@@ -521,6 +525,22 @@ def _draw_name(d, name: str, x: float, y: float, room: float, s: float, size: fl
         plain.draw(d, x + used, y, fit(dot + more, plain.width, room - used), ROW_SOFT + (alpha,))
 
 
+def _draw_tag(layer, d, row: Row, right: float, y: float, s: float, strength: float) -> float:
+    """Label that ends at `right`; returns the width it takes from the name, all in pixels."""
+    alpha, call = (round(255 * strength),), row.tone == "call"
+    face = _Face(8.5, s, call)
+    width = face.width(row.tag)
+    if call:
+        _pill(layer, ((right - width) / s - 12, y / s - 8, right / s, y / s + 8), s, CALL + alpha, 8)
+        face.draw(d, right - width - 6 * s, y, row.tag, PANEL + alpha)
+        return width + 20 * s
+    face.draw(d, right - width, y, row.tag, ROW_TEXT + alpha)
+    size = round(6 * s)
+    _stamp(layer, _round_mask(size, size, size // 2), round(right - width - 10 * s), round(y - size / 2),
+           DOTS[row.tone] + alpha)
+    return width + 18 * s
+
+
 def _draw_row(layer, d, row: Row, y: float, height: int, view: View, s: float, hits):
     w, slim = view.width, height < ROW_H
     box = (10, y, w - 10, y + height - (3 if slim else 4))
@@ -541,6 +561,8 @@ def _draw_row(layer, d, row: Row, y: float, height: int, view: View, s: float, h
         layer.alpha_composite(icon, (round(19 * s), round((middle - edge / 2) * s)))
     x, small = (19 + edge + (7 if slim else 9)) * s, _Face(9, s)
     alpha, room = round(255 * strength * (0.62 if row.note else 1)), (w - 48) * s - x
+    if row.tag:
+        room -= _draw_tag(layer, d, row, (w - 46) * s, middle * s, s, strength)
     if slim:
         if row.note:
             room -= small.width(row.note) + 8 * s
@@ -731,8 +753,8 @@ class Painter:
         key = (s, view.width, view.height, view.hour, view.label, view.title, view.detail, view.action, view.alert,
                view.scroll, view.online, view.buttons, view.pinned, view.on_top, view.hot,
                tuple((section.key, section.name, section.folded, len(section.rows)) for section in view.sections),
-               tuple((r.key, r.name, r.address, r.note, r.progress, round(r.glow, 2), round(r.leaving, 2), id(r.icon))
-                     for r in view.rows))
+               tuple((r.key, r.name, r.address, r.note, r.progress, round(r.glow, 2), round(r.leaving, 2), id(r.icon),
+                      r.tag, r.tone) for r in view.rows))
         if key == self._key:
             return False
         self._layer, self._hits = _interface(view, s)

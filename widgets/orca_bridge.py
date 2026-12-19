@@ -272,6 +272,8 @@ class Card:
     comment: str = ""
     order: float = 0
     busy: bool = False          # an agent, terminal, linked issue or child workspace depends on it
+    ai: str = ""                # what its agents are up to: one of AI_STATES, or nothing to tell
+    working: int = 0            # how many of them are at work
 
     @property
     def column(self) -> str:
@@ -301,15 +303,35 @@ def _card_key(row: dict) -> str:
     return worktree_id if worktree_id.startswith("folder:") else f"id:{worktree_id}"
 
 
+AI_STATES = ASKING, FAILED, WORKING, ANSWERED = "asking", "failed", "working", "answered"
+
+
+def _ai(row: dict) -> Tuple[str, int]:
+    """What the agents of a workspace are up to, and how many are at work. Orca sums them up itself, the most urgent
+    first, and leaves out those it has lost track of. An answer counts until the workspace is opened in Orca."""
+    agents = [a for a in row.get("agents") or [] if isinstance(a, dict)]
+    summary = row.get("sidebarStatus") or row.get("status")
+    working = sum(a.get("state") == "working" and not a.get("parentPaneKey") for a in agents)
+    if summary in ("working", "monitoring"):              # monitoring: waits for something it started
+        return WORKING, max(1, working)
+    if summary in ("permission", "failed"):
+        return (ASKING if summary == "permission" else FAILED), working
+    if row.get("unread") and any(a.get("state") == "done" for a in agents):
+        return ANSWERED, 0
+    return "", 0
+
+
 def _card(row: dict) -> Card:
     path = os.path.normpath(row["path"])
+    ai, working = _ai(row)
     return Card(
         key=_card_key(row),
         name=_card_name(row, path), path=path,
         address=read_card_folder(path)[0] or path, status=row.get("workspaceStatus") or "",
         repo_id=row.get("repoId") or "", comment=row.get("comment") or "", order=row.get("sortOrder") or 0,
         busy=any(row.get(k) for k in ("agents", "liveTerminalCount", "hasAttachedPty", "linkedItems",
-                                      "childWorktreeIds")))
+                                      "childWorktreeIds")),
+        ai=ai, working=working)
 
 
 class Orca:
@@ -398,6 +420,12 @@ class Failure:
     reason: str
 
 
+def _lasting(card: Card) -> dict:
+    """What is saved of a card. Its agents will have moved on by the next start, and versions of the widget that
+    don't know these fields would reject the whole file."""
+    return {name: value for name, value in asdict(card).items() if name not in ("ai", "working")}
+
+
 def _replace_file(new: str, old: str) -> None:
     """os.replace, with a little patience for a virus scanner or backup that is just reading the old file."""
     for _ in range(5):
@@ -442,7 +470,7 @@ class Bridge:
     def _save(self) -> None:
         with self._lock:
             text = json.dumps({"pending": [asdict(p) for p in self.pending], "created": sorted(self.created),
-                               "cards": [asdict(c) for c in self.cards]}, ensure_ascii=False, indent=1)
+                               "cards": [_lasting(c) for c in self.cards]}, ensure_ascii=False, indent=1)
             if text == self._saved:
                 return
             try:

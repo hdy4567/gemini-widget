@@ -252,6 +252,35 @@ class TestFollowing(WidgetCase):
         self.widget.bridge.orca._reader.live = True
         self.assertFalse(self.follow())
 
+    def test_agent_that_starts_and_finishes_is_seen_on_its_row(self):
+        self.widget.bridge.orca._reader.live = True
+        row = self.cli.seed(self.folder("과제"), "in-progress")
+        self.follow()
+        self.pump(lambda: any(self.widget.icons.values()))         # it draws once more
+        key, address = self.widget.view.rows[0].key, art.short_address(self.path("과제"))
+        self.widget.view.hot = "row:" + key
+        working, done = {"state": "working"}, {"state": "done"}
+        for summary, unread, agents, label, sentence in (
+                ("working", False, [working], "작업 중", "AI가 일하고 있어요"),
+                ("working", False, [working, working], "작업 중 2", "AI 2개가 일하고 있어요"),
+                ("permission", False, [{"state": "waiting"}], "답 기다림", "AI가 답이나 허락을 기다려요"),
+                ("failed", False, [done], "멈춤", "AI가 오류로 멈췄어요"),
+                ("inactive", True, [done], "새 답", "아직 안 본 AI 답이 있어요"),
+                ("inactive", False, [done], "", address)):
+            row.update(sidebarStatus=summary, unread=unread, agents=agents)
+            self.assertTrue(self.follow())
+            self.assertEqual((self.widget.view.rows[0].tag, self.said()), (label, ("과제", sentence, "")))
+            self.assertFalse(self.follow())
+
+    def test_nothing_is_said_about_agents_of_a_closed_orca(self):
+        self.widget.bridge.orca._reader.live = True
+        self.cli.seed(self.folder("과제"), "in-progress", sidebarStatus="working", agents=[{"state": "working"}])
+        self.follow()
+        self.assertEqual(self.widget.view.rows[0].tag, "작업 중")
+        self.widget.online = False
+        self.widget.draw()
+        self.assertEqual(self.widget.view.rows[0].tag, "")
+
     def test_cli_is_not_called_every_two_seconds(self):
         calls = len(self.cli.calls)
         self.assertFalse(self.follow())
