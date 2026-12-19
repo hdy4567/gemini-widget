@@ -3,6 +3,7 @@ Orca Bridge widget (run_orca.bat)
 - Drop a folder, shortcut or browser link on it. The original stays where it was; its address becomes a card
   in the 할 일 column of Orca's workspace board. Drops made while Orca is closed are added once it runs.
 - Below the waterline is that column: click a row to open it in Orca, click its circle when it is done.
+- The sky follows the clock: every hour has its own (orca_sky.py).
 - Same window behaviour as the other widgets: hover buttons, desktop pin, always-on-top, drag, resize.
 
 orca_bridge.py holds the logic, orca_render.py the drawing, drop_target.py the Windows drag and drop.
@@ -386,7 +387,13 @@ class OrcaWidget:
         elif running and (not self.online or self.bridge.pending
                           or time.monotonic() - self.refreshed_at > REFRESH_SEC):
             self.sync_board()
+        if self._hour() != self.view.hour:                # a new sky
+            self._wake()
         self.root.after(WATCH_MS, self._watch)
+
+    @staticmethod
+    def _hour() -> int:
+        return time.localtime().tm_hour
 
     def _follow(self):
         """Shows changes made in Orca within seconds. Without the open connection _watch does it, less often."""
@@ -663,6 +670,7 @@ class OrcaWidget:
         v.label = f"Orca 할 일  {len(v.rows)}" if v.rows else "Orca 할 일"
         v.title, v.detail, v.action, v.alert = message.title, message.detail, message.action, message.alert
         v.online, v.pinned, v.on_top = self.online, self.desktop_pinned, self.always_on_top
+        v.hour = self._hour()
         image, self.hits = self.painter.update(v, self.scale)
         size = round(v.width * self.scale), round(v.height * self.scale)
         if self.photo is None or (self.photo.width(), self.photo.height()) != size:

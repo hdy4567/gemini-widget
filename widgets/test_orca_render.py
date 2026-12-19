@@ -61,6 +61,20 @@ class TestPicture(unittest.TestCase):
         whole.paste(part, (0, 0))
         self.assertIsNone(ImageChops.difference(whole, art.render(v, 1.5)[0]).getbbox())
 
+    def test_a_new_hour_redraws_the_whole_card(self):
+        painter, v = art.Painter(), view(rows=ROWS, hour=17)
+        painter.update(v, 1.5)
+        v.hour = 18
+        image, _ = painter.update(v, 1.5)
+        self.assertEqual(image.size, (480, 426))
+        self.assertIsNone(ImageChops.difference(image, art.render(v, 1.5)[0]).getbbox())
+
+    def test_every_hour_looks_different_at_every_size(self):
+        for width, height, scale in ((300, 202, 1.0), (358, 312, 1.5), (800, 1000, 1.0)):
+            pictures = {art.render(view(width=width, height=height, hour=hour), scale)[0].tobytes()
+                        for hour in range(24)}
+            self.assertEqual(len(pictures), 24)
+
 
 class TestHits(unittest.TestCase):
     def test_visible_rows_have_a_row_and_a_circle(self):
