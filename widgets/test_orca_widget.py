@@ -541,15 +541,40 @@ class TestBots(WidgetCase):
         self.read()
         self.assertEqual((self.widget.view.height, self.widget.view.lift), (art.HEIGHT, 0))
 
-    def test_card_at_the_lower_edge_grows_upwards_and_stays_on_the_screen(self):
-        bottom = self.widget.screen[1]
+    def test_card_at_the_lower_edge_grows_upwards(self):
+        screen = self.widget.screen[1]
+        taskbar = screen - 48
         self.seed("비서")
-        for y, moved in ((bottom - art.HEIGHT - 10, True), (100, False), (bottom - 50, False)):      # the last one hangs out
-            self.widget.bridge.bots = ()
-            self.widget.draw()
-            self.widget._place(self.widget.x, y)
+        with mock.patch.object(ow.win_shell, "work_bottom", return_value=taskbar * self.widget.scale):
+            for y, edge in ((100, None), (taskbar - art.HEIGHT - 10, taskbar), (taskbar - art.HEIGHT, taskbar),
+                            (screen - art.HEIGHT - 10, screen), (screen - 50, None)):      # the last one hangs out
+                self.widget.bridge.bots = ()
+                self.widget.draw()
+                self.widget._place(self.widget.x, y)
+                self.read()
+                self.assertEqual(self.widget.y, y if edge is None else edge - self.widget.view.height)
+
+    def test_card_at_the_taskbar_is_not_behind_it_after_a_restart(self):
+        taskbar = self.widget.screen[1] - 48
+        self.seed("비서")
+        with mock.patch.object(ow.win_shell, "work_bottom", return_value=taskbar * self.widget.scale):
+            self.widget._place(self.widget.x, taskbar - art.HEIGHT)
+            self.widget.save_settings()                       # nothing else is saved when it grows
             self.read()
-            self.assertEqual(self.widget.y, bottom - self.widget.view.height if moved else y)
+            for _ in range(2):
+                self.start()
+                self.assertGreater(self.widget.view.lift, 0)
+                self.assertEqual(self.widget.y + self.widget.view.height, taskbar)
+                self.widget.save_settings()
+
+    def test_card_as_tall_as_the_screen_keeps_its_top_in_sight(self):
+        screen = self.widget.screen[1]
+        self.seed("비서")
+        with mock.patch.object(ow.win_shell, "work_bottom", return_value=screen * self.widget.scale):
+            self.widget.height = self.widget.view.height = screen - 5
+            self.widget._place(self.widget.x, 3)
+            self.read()
+        self.assertEqual(self.widget.y, 0)
 
     def test_pulling_the_corner_counts_without_the_bots(self):
         self.seed("비서")

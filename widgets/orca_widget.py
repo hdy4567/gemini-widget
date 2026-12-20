@@ -135,8 +135,8 @@ class OrcaWidget:
         self.online = ob.is_running()
         self.view = art.View(label="Orca 브릿지")
         self.view.width, self.height = self._clamp(self.settings["width"], self.settings["height"])
+        self.view.height = self.height                    # _make_room adds the bots; saved is the height without them
         self.view.bots = self._bots()
-        self.view.height = self.height + self.view.lift   # self.height, the saved one, is that without any bots
         self.painter = art.Painter()
         self.hits: list = []
         self.photo: Optional[ImageTk.PhotoImage] = None
@@ -214,6 +214,7 @@ class OrcaWidget:
         if x is None or y is None:
             x, y = layout.default_position("orca", sw, sh, (max(40, sw - 1060), max(40, sh - 680)))
         self._place(max(0, min(x, sw - self.view.width)), max(0, min(y, sh - self.view.height)))
+        self._make_room()
         self.label = tk.Label(root, bd=0, highlightthickness=0, bg="#%02x%02x%02x" % art.KEY)
         self.label.place(x=0, y=0)
         self.label.bind("<Motion>", self._on_motion)
@@ -236,14 +237,14 @@ class OrcaWidget:
                            f"+{round(self.x * s)}+{round(self.y * s)}")
 
     def _make_room(self):
-        """Lets the card grow or shrink with the number of bots, so the list keeps its size. A card that stood on
-        the screen stays there: at the lower edge it grows upwards."""
+        """Lets the card grow or shrink with the number of bots, so the list keeps its size. It doesn't grow behind
+        the taskbar or off the screen, but upwards, unless it reached that far before."""
         height = self.height + self.view.lift
         if height != self.view.height:
-            below = self.y + height - self.screen[1]
-            was_inside = self.y + self.view.height <= self.screen[1]
+            edges = math.floor(win_shell.work_bottom() / self.scale), self.screen[1]
+            edge = next((edge for edge in edges if self.y + self.view.height <= edge), math.inf)
             self.view.height = height
-            self._place(self.x, self.y - below if was_inside and below > 0 else self.y)
+            self._place(self.x, max(min(self.y, 0), min(self.y, edge - height)))
 
     def _on_screen(self, point):
         """Logical point on the card -> screen pixels."""
