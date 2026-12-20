@@ -19,7 +19,7 @@ from collections import deque
 import tkinter as tk
 import requests
 from PIL import Image, ImageTk, ImageDraw
-import desktop_pin
+from desktop_pin import DesktopPinMixin
 import logger
 import app_paths
 import layout
@@ -205,14 +205,13 @@ def fetch_satellite_tile(lat: float, lon: float, zoom: int = 12) -> Image.Image:
     return Image.open(io.BytesIO(resp.content)).convert("RGBA")
 
 
-class EarthWidget(ResizeGripMixin):
+class EarthWidget(ResizeGripMixin, DesktopPinMixin):
+    PIN_COLORS = (COLOR_PRIMARY, COLOR_TEXT_MUTED)
+
     def __init__(self, root: tk.Tk):
         self.root = root
         self.settings = self.load_settings()
-        self.always_on_top = self.settings.get("always_on_top", True)
-        self.desktop_pinned = self.settings.get("desktop_pinned", True)
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
+        self._load_pin()
         self.interval_sec = self.settings.get("interval_sec", 30)
         def_w, def_h = layout.default_size("earth", (WIDGET_WIDTH, WIDGET_HEIGHT))
         self.widget_width, self.widget_height = self._clamp_size(
@@ -332,9 +331,7 @@ class EarthWidget(ResizeGripMixin):
         tk.Button(self.header, text="🔄", command=self.next_location, **btn_cfg).pack(side="right", pady=2)
         self.btn_design = tk.Button(self.header, text="🎨", command=self.show_design_menu, **btn_cfg)
         self.btn_design.pack(side="right", pady=2)
-        self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
+        self._build_desktop_pin_button(self.header, btn_cfg, padx=(3, 0), pady=2)
 
         self._build_resize_grip(self.root, pill_bg)
 
@@ -347,9 +344,6 @@ class EarthWidget(ResizeGripMixin):
         self.menu.add_cascade(label="📐 크기 조절", menu=size_menu)
         self.menu.add_separator()
         self.menu.add_command(label="✕ 종료", command=self.quit_app)
-
-        if self.desktop_pinned:
-            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
 
     def _bind_events(self):
         self.img_label.bind("<Button-1>", self._start_drag)
@@ -503,19 +497,6 @@ class EarthWidget(ResizeGripMixin):
         self.stub_style = style
         self.save_settings()
         self._render_current()
-
-    def toggle_desktop_pin(self):
-        self.desktop_pinned = not self.desktop_pinned
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
-            self.root.attributes("-topmost", False)
-            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
-        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
-        if not ok and self.desktop_pinned:
-            self.desktop_pinned = False
-            return
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        self.save_settings()
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
