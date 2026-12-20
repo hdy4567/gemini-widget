@@ -7,11 +7,16 @@ WS_EX_TOOLWINDOW, and SetWindowPos(HWND_BOTTOM).
 covered windows that were merely at the bottom. Windows keeps an owned window above
 its owner, so a pinned widget is owned by Progman and comes up together with it.
 (Owner, not parent: SetParent into the desktop made the widgets disappear.)
+
+But the desktop remembers which of its windows was used last, and while that was a widget, the
+second Win+D didn't bring the user's windows back. So it is made to forget a widget that comes
+into use.
 """
 
 import ctypes
 from ctypes import wintypes
 import logger
+import win_shell
 
 user32 = ctypes.windll.user32
 user32.FindWindowW.restype = wintypes.HWND
@@ -31,6 +36,10 @@ WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
 
 
+def _window(tk_root) -> int:
+    return user32.GetParent(tk_root.winfo_id()) or tk_root.winfo_id()
+
+
 def set_desktop_pin(tk_root, enable: bool) -> bool:
     """Pins or unpins a Tkinter window to the desktop bottom layer with zero polling load."""
     try:
@@ -39,8 +48,9 @@ def set_desktop_pin(tk_root, enable: bool) -> bool:
         # Tk may replace the native window when attributes change: apply pending
         # changes first, or the pin lands on a window that no longer exists.
         tk_root.update_idletasks()
-        hwnd = user32.GetParent(tk_root.winfo_id()) or tk_root.winfo_id()
+        hwnd = _window(tk_root)
         if enable:
+            tk_root.bind_all("<FocusIn>", lambda _: win_shell.forget_use(_window(tk_root)))
             ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)

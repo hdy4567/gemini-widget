@@ -6,7 +6,7 @@ Windows shell helpers over raw COM (ctypes only, no pywin32/comtypes needed).
 - desktop_icon_centers(paths)  where those items sit on the desktop, in screen pixels
 - animations_enabled()         the user's "show animations in Windows" setting
 - screen_scale()
-- app_window, top_window, owner_of_all, raise_window, set_passive, yield_focus, borrowed_focus
+- app_window, top_window, owner_of_all, raise_window, set_passive, yield_focus, forget_use, borrowed_focus
 - process_id, process_name, window_class, window_title, covers, lift
 - start(path)                  opens it like a double click does
 
@@ -389,6 +389,24 @@ def yield_focus(hwnd: int) -> None:
         user32.SetActiveWindow(owner)
 
 
+def forget_use(hwnd: int) -> None:
+    """The other way for a window that needs the focus: it stays in use, but the desktop doesn't remember it."""
+    desktop = user32.GetWindow(hwnd, 4)                           # GW_OWNER
+    if not desktop or user32.GetLastActivePopup(desktop) != hwnd:
+        return
+    active, focus = user32.GetActiveWindow(), user32.GetFocus()
+    # an invisible window is remembered instead, until it is destroyed: the desktop itself never takes the focus
+    other = user32.CreateWindowExW(0x80, "Static", None, 0x80000000, 0, 0, 0, 0, desktop, None, None, None)
+    user32.SetActiveWindow(other)
+    if active:
+        user32.SetWindowLongPtrW(hwnd, -8, None)                  # GWLP_HWNDPARENT: while it has no owner, becoming
+        user32.SetActiveWindow(active)                            # active isn't remembered
+        if focus:
+            user32.SetFocus(focus)
+        user32.SetWindowLongPtrW(hwnd, -8, desktop)
+    user32.DestroyWindow(other)
+
+
 @contextlib.contextmanager
 def borrowed_focus():
     """Around a popup menu: without the focus it would stay open on a click elsewhere, and keys such as Esc would go
@@ -439,7 +457,10 @@ user32.GetForegroundWindow.restype = c_void_p
 user32.GetWindow.argtypes = [c_void_p, c_uint]
 user32.GetWindow.restype = c_void_p
 user32.GetActiveWindow.restype = user32.SetActiveWindow.restype = c_void_p
-user32.SetActiveWindow.argtypes = [c_void_p]
+user32.SetActiveWindow.argtypes = user32.SetFocus.argtypes = user32.GetLastActivePopup.argtypes = [c_void_p]
+user32.GetFocus.restype = user32.SetFocus.restype = user32.GetLastActivePopup.restype = c_void_p
+user32.SetWindowLongPtrW.argtypes = [c_void_p, c_int, c_void_p]
+user32.SetWindowLongPtrW.restype = c_void_p
 user32.CreateWindowExW.restype = c_void_p
 user32.CreateWindowExW.argtypes = [c_ulong, c_wchar_p, c_wchar_p, c_ulong, c_int, c_int, c_int, c_int, c_void_p,
                                    c_void_p, c_void_p, c_void_p]
