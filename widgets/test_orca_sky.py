@@ -22,13 +22,32 @@ class TestLooks(unittest.TestCase):
         """4.5 is the WCAG minimum for normal text. Measured on the finished picture, sun and stars included."""
         for hour in range(24):
             now = orca_sky.look(hour)
-            for width in (300, 358, 800):
-                sky = art._sky(width, 284, 1.0, hour)
-                for y, colors in ((18, [now.ink_soft]), (37, [now.ink, now.alert]), (55, [now.ink_soft, now.alert])):
+            for width, lift in ((300, 0), (358, 0), (800, 0), (358, 26), (358, 54), (358, 82)):       # up to three bots
+                sky = art._sky(width, 284 + lift, 1.0, hour, lift)
+                lines = [(18, [now.ink_soft]), (37, [now.ink, now.alert]), (55, [now.ink_soft, now.alert])]
+                for y, colors in lines + ([(70, [now.ink_soft])] if lift else []):
                     strip = sky.crop((art.TEXT_X, y - 8, width - art.TEXT_MARGIN, y + 8))
                     for _, behind in strip.getcolors(strip.size[0] * strip.size[1]):
                         for color in colors:
                             self.assertGreaterEqual(contrast(color, behind), 4.5, (hour, width, y, color, behind))
+
+    def test_bots_can_be_read_at_every_hour(self):
+        for hour in range(24):
+            for lift in (26, 54, 82):
+                sky = art._sky(320, 284 + lift, 1.0, hour, lift)
+                behind = sky.crop((10, art.BOT_TOP, 320 - art.BOT_MARGIN, art.BOT_TOP + lift)).convert("RGB")
+                for _, color in behind.getcolors(behind.size[0] * behind.size[1]):
+                    panel = art.mix(color, art.BOT_PANEL[:3], art.BOT_PANEL[3] / 255)
+                    hot = art.mix(panel, (255, 255, 255), 26 / 255)
+                    for text in (art.ROW_TEXT, art.ROW_SOFT):
+                        self.assertGreaterEqual(contrast(text, hot), 4.5, (hour, lift, color))
+
+    def test_sun_still_rises_and_sets_at_the_horizon_of_a_taller_sky(self):
+        for hour in range(6, 19):
+            y = orca_sky.look(hour).sun[1]
+            self.assertTrue(y <= art._aloft(y, 54) <= y + 54)
+        self.assertEqual(art._aloft(orca_sky.look(6).sun[1], 54), orca_sky.look(6).sun[1] + 54)
+        self.assertEqual(art._aloft(orca_sky.look(12).sun[1], 54), orca_sky.look(12).sun[1])
 
     def test_list_can_be_read_at_every_hour(self):
         row = art.LIST_TOP + art.HEAD_H

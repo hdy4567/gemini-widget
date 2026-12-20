@@ -202,6 +202,10 @@ class FakeCli:
         self.rows = {k: r for k, r in self.rows.items() if r["repoId"] != repo}
         return {}
 
+    def bot_chats(self, *args):
+        self.opened.append(args)
+        return {}
+
     def worktree_activate(self, flag, selector):
         self.opened.append(selector)
         return {}
@@ -400,7 +404,7 @@ class TestBridge(TempCase):
         self.deliver(ob.read_drop(self.folder("과제")))
         with open(self.bridge._file, encoding="utf-8") as f:
             state = ob.json.load(f)
-        self.assertEqual(set(state), {"pending", "created", "cards"})
+        self.assertEqual(set(state), {"pending", "created", "cards", "bots"})      # it doesn't look at the bots
         self.assertEqual(set(state["cards"][0]), {"key", "name", "path", "address", "status", "repo_id", "comment",
                                                   "order", "busy"})
 
@@ -410,16 +414,58 @@ class TestBridge(TempCase):
         self.bridge.refresh()
         self.assertEqual([c.name for c in self.bridge.column("in-progress")], ["숙제", "과제"])
 
-    def test_workspaces_of_a_bot_are_left_out_as_in_orcas_own_list(self):
-        self.cli.seed(self.folder("비서"), "in-progress", bot="비서", botHome=True)
+    def test_home_of_a_bot_is_no_card_but_the_workspace_it_made_is(self):
+        self.cli.seed(self.folder("비서의 집"), "in-progress", bot="비서", botHome=True, createdAt=2)
+        self.cli.seed(self.folder("선배의 집"), "in-progress", bot="선배", botHome=True, createdAt=1)
+        self.cli.seed(self.folder("맡은 일"), "in-progress", bot="비서")
+        self.cli.seed(self.folder("내 일"), "in-progress")
         self.bridge.refresh()
-        self.assertEqual(self.bridge.cards, ())
+        self.assertEqual({(card.name, card.bot) for card in self.bridge.cards}, {("맡은 일", "비서"), ("내 일", "")})
+        self.assertEqual([bot.name for bot in self.bridge.bots], ["선배", "비서"])
+        self.cli.closed = True
+        self.assertEqual([bot.name for bot in self.restart().bots], ["선배", "비서"])
+
+    def test_bot_tells_its_state_and_speaks_through_the_conversation_that_matters(self):
+        row = self.cli.seed(self.folder("비서"), "in-progress", bot="비서", botHome=True)
+        old, new, busy, asking = (
+            {"state": state, "stateStartedAt": at, "orcaSessionId": text, "lastAssistantMessage": text}
+            for state, at, text in (("done", 1, "옛날 말"), ("done", 4, "새 말"), ("working", 3, "하는 중"), ("waiting", 2, "고르세요")))
+        for summary, unread, agents, expected in (
+                ("inactive", False, None, ("", "", "")),
+                ("inactive", False, [new, old], ("", "새 말", "새 말")),
+                ("done", True, [old, new], (ob.ANSWERED, "새 말", "새 말")),
+                ("working", False, [old, new, busy], (ob.WORKING, "하는 중", "하는 중")),
+                ("permission", False, [busy, asking, new], (ob.ASKING, "고르세요", "고르세요"))):
+            row.update(sidebarStatus=summary, unread=unread, agents=agents)
+            self.assertTrue(self.bridge.refresh())
+            bot, = self.bridge.bots
+            self.assertEqual((bot.ai, bot.words, bot.chat), expected)
+        self.assertFalse(self.bridge.refresh())
+        with open(self.bridge._file, encoding="utf-8") as f:
+            self.assertEqual(ob.json.load(f)["bots"], [{"key": bot.key, "name": "비서"}])     # what it said stays out
+
+    def test_words_of_a_bot_fit_one_glance(self):
+        for said, shown in (("안녕하세요! 무엇부터 할까요?", "무엇부터 할까요?"),
+                            ("## 결과\n- **끝**났어요. [PR #7](https://x.example/7)을 `main`에 넣었어요.",
+                             "결과 끝났어요. PR #7을 main에 넣었어요."),
+                            ("v1.2로 바꿀까요?", "v1.2로 바꿀까요?"), ("a " * 400, ("a " * 100)), ("", "")):
+            self.assertEqual(ob._words(said), shown)
+
+    def test_open_bot_goes_to_its_conversation(self):
+        row = self.cli.seed(self.folder("비서"), "in-progress", bot="비서", botHome=True)
+        self.bridge.refresh()
+        self.bridge.open_bot(self.bridge.bots[0])                             # it never said anything
+        self.assertEqual(self.cli.opened, [])
+        row["agents"] = [{"state": "done", "orcaSessionId": "abc"}]
+        self.bridge.refresh()
+        self.bridge.open_bot(self.bridge.bots[0])
+        self.assertEqual(self.cli.opened, [("open", "abc", "--bot", "비서", "--focus")])
 
     def test_card_has_the_same_key_however_the_board_was_read(self):
         path = self.folder("과제")
         row = self.cli.seed(path, "todo")
         for rows in ([row], [{k: v for k, v in row.items() if k != "address"}]):      # command, open connection
-            self.assertEqual(ob.Orca(lambda *_: {"worktrees": rows}).board()[0].key, f"id:repo0::{path}")
+            self.assertEqual(ob.Orca(lambda *_: {"worktrees": rows}).board()[0][0].key, f"id:repo0::{path}")
         row["worktreeId"] = "folder:1"
         self.bridge.refresh()
         self.assertEqual(self.bridge.cards[0].key, "folder:1")

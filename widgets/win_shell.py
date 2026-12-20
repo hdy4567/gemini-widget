@@ -277,6 +277,13 @@ def animations_enabled() -> bool:
     return bool(value.value)
 
 
+def work_bottom() -> int:
+    """Lowest pixel of the main screen that the taskbar leaves free."""
+    area = wintypes.RECT()
+    user32.SystemParametersInfoW(0x30, 0, byref(area), 0)         # SPI_GETWORKAREA
+    return area.bottom
+
+
 def screen_scale() -> float:
     """1.5 on a screen set to 150 %. Always 1.0 in a process that isn't DPI aware."""
     return user32.GetDpiForSystem() / 96
