@@ -6,6 +6,7 @@ Orca Bridge widget (run_orca.bat)
 - Below the waterline is the board, one section per column: click a row to open it in Orca, its circle when it is
   done, a heading to fold its section. The right-click menu moves a card to any column.
 - A row also tells when an AI agent in its workspace is at work, waits for the user, failed or has a new answer.
+- Orca's bots have their place in the sky, which is as much taller as they need. Their work is in the list.
 - The sky follows the clock: every hour has its own (orca_sky.py).
 - Same window behaviour as the other widgets: hover buttons, desktop pin, always-on-top, drag, resize.
 
@@ -22,7 +23,7 @@ import threading
 import time
 import tkinter as tk
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from PIL import Image, ImageTk
 
@@ -68,6 +69,7 @@ class Notice:
     action: str = ""
     run: Optional[Callable[[], None]] = None
     alert: bool = False
+    quote: bool = False         # the detail is what a bot said
 
 
 class Worker:
@@ -125,13 +127,16 @@ class OrcaWidget:
         self.always_on_top = bool(self.settings["always_on_top"]) and not self.desktop_pinned
         self.sky_ahead = self.settings["sky_ahead"]       # pictures ahead of the clock, 0..23
         self.folded = set(self.settings["folded"])        # columns of which only the heading is shown
+        self.refreshed_at = -math.inf
         self.x, self.y = 0, 0
         self.motion_allowed = win_shell.animations_enabled()
 
         self.bridge = bridge or ob.Bridge()
         self.online = ob.is_running()
         self.view = art.View(label="Orca 브릿지")
-        self.view.width, self.view.height = self._clamp(self.settings["width"], self.settings["height"])
+        self.view.width, self.height = self._clamp(self.settings["width"], self.settings["height"])
+        self.view.bots = self._bots()
+        self.view.height = self.height + self.view.lift   # self.height, the saved one, is that without any bots
         self.painter = art.Painter()
         self.hits: list = []
         self.photo: Optional[ImageTk.PhotoImage] = None
@@ -152,7 +157,6 @@ class OrcaWidget:
         self.ripple_until = 0.0
         self.dropped_at = self.splash_at = self.nod_at = self.shake_at = -99.0
         self.gaze = 0.0
-        self.refreshed_at = -math.inf
         self.starting_until = -math.inf                   # Orca was started from here and is coming up
         self._refreshing = self._ticking = False
         self._deliveries = 0                              # jobs under way that add waiting items
@@ -184,7 +188,7 @@ class OrcaWidget:
         return settings
 
     def save_settings(self):
-        self.settings.update(x=self.x, y=self.y, width=self.view.width, height=self.view.height,
+        self.settings.update(x=self.x, y=self.y, width=self.view.width, height=self.height,
                              always_on_top=self.always_on_top, desktop_pinned=self.desktop_pinned,
                              sky_ahead=self.sky_ahead, folded=sorted(self.folded))
         try:
@@ -230,6 +234,16 @@ class OrcaWidget:
         s = self.scale
         self.root.geometry(f"{round(self.view.width * s)}x{round(self.view.height * s)}"
                            f"+{round(self.x * s)}+{round(self.y * s)}")
+
+    def _make_room(self):
+        """Lets the card grow or shrink with the number of bots, so the list keeps its size. A card that stood on
+        the screen stays there: at the lower edge it grows upwards."""
+        height = self.height + self.view.lift
+        if height != self.view.height:
+            below = self.y + height - self.screen[1]
+            was_inside = self.y + self.view.height <= self.screen[1]
+            self.view.height = height
+            self._place(self.x, self.y - below if was_inside and below > 0 else self.y)
 
     def _on_screen(self, point):
         """Logical point on the card -> screen pixels."""
@@ -504,6 +518,11 @@ class OrcaWidget:
             ob.show_app()                                 # at once: Windows allows it only right after the click
         self._change(lambda: self.bridge.open(card), lambda _: None, "열지 못했어요")
 
+    def open_bot(self, bot: ob.Bot):
+        if self.online:
+            ob.show_app()
+        self._change(lambda: self.bridge.open_bot(bot), lambda _: None, "열지 못했어요")
+
     def open_address(self, card: ob.Card):
         """The folder in Explorer, a page in the browser; a shortcut is started itself, so it keeps its options."""
         source = ob.read_card_folder(card.path)[1]
@@ -611,6 +630,9 @@ class OrcaWidget:
         if not self.online:
             return Notice("폴더나 바로가기를 놓으세요", "Orca가 꺼져 있어도 담아 둘게요", "Orca 켜기", self.start_orca)
         kind, _, key = self.view.hot.partition(":")
+        bot = self._bot(key) if kind == "bot" else None
+        if bot:
+            return Notice(bot.name, bot.words or self._ai(bot)[2] or "누르면 Orca에서 열려요", quote=bool(bot.words))
         card = self._card(key) if kind in ("row", "done") else None
         if card and card.column not in self.folded:
             if kind == "row":                             # the list may have no room for the address
@@ -631,14 +653,29 @@ class OrcaWidget:
             self.shell.submit(lambda: load_icon(path, round(22 * self.scale)), done)
         return self.icons.get(path)
 
-    def _ai(self, card: ob.Card) -> Tuple[str, str, str]:
-        """Label, look and sentence for the card's agents; empty when there is nothing to tell, or Orca is closed."""
+    def _ai(self, card: Union[ob.Card, ob.Bot]) -> Tuple[str, str, str]:
+        """Label, look and sentence for the agents of a card or bot; empty if there is nothing to tell or Orca is
+        closed."""
         if not self.online or not card.ai:
             return "", "", ""
         label, tone, sentence = AI[card.ai]
         if card.ai == ob.WORKING and card.working > 1:
             return f"{label} {card.working}", tone, f"AI {card.working}개가 일하고 있어요"
         return label, tone, sentence
+
+    def _bots(self) -> List[art.Bot]:
+        """The bots that fit, the most urgent first. With more of them the last line only counts the rest."""
+        known = self.online and self.refreshed_at > -math.inf                 # else only their names are
+        numbers = {bot.key: i for i, bot in enumerate(self.bridge.bots)}
+        bots = sorted(self.bridge.bots, key=lambda bot: ob.AI_STATES.index(bot.ai) if bot.ai else len(ob.AI_STATES))
+        shown = bots if len(bots) <= art.MAX_BOTS else bots[:art.MAX_BOTS - 1]
+        lines = []
+        for bot in shown:
+            label, tone, _ = self._ai(bot)
+            lines.append(art.Bot(bot.key, bot.name, label or ("쉬는 중" if known else ""), tone, numbers[bot.key]))
+        if len(bots) > len(shown):
+            lines.append(art.Bot("more", f"외 {len(bots) - len(shown)}개"))
+        return lines
 
     def _waiting(self) -> List[art.Row]:
         note = "넣는 중이에요" if self.online else "Orca가 켜지면 넣을게요"
@@ -647,7 +684,7 @@ class OrcaWidget:
 
     def _sections(self, now: float) -> List[art.Section]:
         """The board from top to bottom. Little ever is in review, so that heading is only there when needed."""
-        sections = []
+        sections, robots = [], {bot.name: i for i, bot in enumerate(self.bridge.bots)}
         for column, name in ob.COLUMNS.items():
             section = art.Section(column, name, self._waiting() if column == ob.TODO else [], column in self.folded)
             for card in self.bridge.column(column):
@@ -656,10 +693,13 @@ class OrcaWidget:
                     icon = None if section.folded else self._icon(card.path)
                     glow = max(0.0, 1 - (now - self.glow.get(card.key, -9)) / 2.5)
                     section.rows.append(art.Row(card.key, card.name, card.address, icon, "", glow, fading,
-                                                PROGRESS[column], *self._ai(card)[:2]))
+                                                PROGRESS[column], *self._ai(card)[:2], robots.get(card.bot, -1)))
             if section.rows or column != "in-review":
                 sections.append(section)
         return sections
+
+    def _bot(self, key: str) -> Optional[ob.Bot]:
+        return next((b for b in self.bridge.bots if b.key == key), None)
 
     def _card(self, key: str) -> Optional[ob.Card]:
         return next((c for c in self.bridge.cards if c.key == key), None)
@@ -743,9 +783,12 @@ class OrcaWidget:
 
     def draw(self, now: Optional[float] = None):
         v, message = self.view, self._message()
+        v.bots = self._bots()
+        self._make_room()
         v.sections = self._sections(time.perf_counter() if now is None else now)
         self._scroll_to(v.scroll)
         v.title, v.detail, v.action, v.alert = message.title, message.detail, message.action, message.alert
+        v.quote = message.quote
         v.online, v.pinned, v.on_top = self.online, self.desktop_pinned, self.always_on_top
         v.hour = self._hour()
         image, self.hits = self.painter.update(v, self.scale)
@@ -794,7 +837,7 @@ class OrcaWidget:
 
     def _on_press(self, event):
         self._moved = False
-        start = (self.view.width, self.view.height) if self._hit(event) == "grip" else (self.x, self.y)
+        start = (self.view.width, self.height) if self._hit(event) == "grip" else (self.x, self.y)
         self._press = (self._hit(event), event.x_root, event.y_root, start)
         if self._press[0] == "bar":
             self._hold_bar(event.y / self.scale)
@@ -812,7 +855,8 @@ class OrcaWidget:
         if self.desktop_pinned:
             return
         if key == "grip":
-            self.view.width, self.view.height = self._clamp(a + dx / self.scale, b + dy / self.scale)
+            self.view.width, self.height = self._clamp(a + dx / self.scale, b + dy / self.scale)
+            self.view.height = self.height + self.view.lift
             self._place(self.x, self.y)
             self._wake()
         else:
@@ -828,7 +872,7 @@ class OrcaWidget:
         span = art.bar_span(self.view)
         if span is None:                                  # the list became shorter meanwhile
             return
-        self.view.held = max(0.0, min(1.0, (y - self._grasp - art.LIST_TOP) / span[2]))
+        self.view.held = max(0.0, min(1.0, (y - self._grasp - self.view.list_top) / span[2]))
         self._scroll_to(round(self.view.held * art.last_scroll(self.view)))
         self._wake()
 
@@ -873,6 +917,12 @@ class OrcaWidget:
                     self.move(card, ob.TODO if card.column == ob.DONE else ob.DONE)
         elif key.startswith("head:"):
             self.toggle_fold(key[5:])
+        elif key == "bot:more":
+            ob.show_app()
+        elif key.startswith("bot:"):
+            bot = self._bot(key[4:])
+            if bot:
+                self.open_bot(bot)
 
     def _on_wheel(self, event):
         self._scroll_to(self.view.scroll + (-2 if event.delta > 0 else 2))
@@ -883,7 +933,7 @@ class OrcaWidget:
         kind, _, key = self._hit(event).partition(":")
         menu = self.menu
         menu.delete(0, "end")
-        card = self._card(key) if kind in ("row", "done") else None
+        card, bot = self._card(key) if kind in ("row", "done") else None, self._bot(key) if kind == "bot" else None
         waiting = next((p.item for p in self.bridge.pending if key == "wait:" + p.item.address), None)
         if card:
             menu.add_command(label="Orca에서 열기", command=lambda: self.open_card(card))
@@ -895,6 +945,9 @@ class OrcaWidget:
                     menu.add_command(label=f"{TO[column]} 옮기기", command=lambda c=column: self.move(card, c))
             if self.bridge.can_remove(card):
                 menu.add_command(label="Orca에서 빼기", command=lambda: self.remove(card))
+            menu.add_separator()
+        elif bot:
+            menu.add_command(label="Orca에서 열기", command=lambda: self.open_bot(bot))
             menu.add_separator()
         elif waiting:
             menu.add_command(label="넣지 않기", command=lambda: (self.bridge.cancel(waiting), self._wake()))

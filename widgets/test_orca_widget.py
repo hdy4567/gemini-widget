@@ -498,6 +498,108 @@ class TestRows(WidgetCase):
             start.assert_called_once_with(link)
 
 
+class TestBots(WidgetCase):
+    def seed(self, name, summary="inactive", said="", **more):
+        agents = [{"state": {"working": "working", "permission": "waiting"}.get(summary, "done"),
+                   "orcaSessionId": "chat of " + name, "lastAssistantMessage": said}]
+        self.cli.seed(self.folder(name), "in-progress", bot=name, botHome=True, sidebarStatus=summary, agents=agents,
+                      createdAt=len(self.cli.rows), **more)
+
+    def read(self):
+        self.widget.refreshed_at = 0
+        self.widget.sync_board()
+        self.pump(lambda: self.widget.refreshed_at > 0)
+        return [(bot.name, bot.tag) for bot in self.widget.view.bots]
+
+    def test_bots_have_their_place_above_the_water_and_are_no_rows(self):
+        self.seed("비서")
+        self.seed("개발 봇", "working")
+        self.assertEqual(self.read(), [("개발 봇", "작업 중"), ("비서", "쉬는 중")])
+        self.assertEqual(self.board(), {"할 일": [], "진행 중": [], "완료": 0})
+
+    def test_the_most_urgent_come_first_and_the_rest_are_counted(self):
+        for name, summary in (("가", "inactive"), ("나", "working"), ("다", "permission")):
+            self.seed(name, summary)
+        self.assertEqual(self.read(), [("다", "답 기다림"), ("나", "작업 중"), ("가", "쉬는 중")])
+        self.seed("라", "failed")
+        self.assertEqual(self.read(), [("다", "답 기다림"), ("라", "멈춤"), ("외 2개", "")])
+        self.widget._click("bot:more")
+        ob.show_app.assert_called_once()
+
+    def test_card_grows_for_them_and_the_saved_size_stays_that_of_the_card_without(self):
+        self.assertEqual((self.widget.view.height, self.widget.view.lift), (art.HEIGHT, 0))
+        self.seed("비서")
+        self.read()
+        self.assertGreater(self.widget.view.lift, 0)
+        self.assertEqual(self.widget.view.height, art.HEIGHT + self.widget.view.lift)
+        self.widget.save_settings()
+        with open(ow.SETTINGS_FILE, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["height"], art.HEIGHT)
+        self.start()                                          # as tall as before from the first moment
+        self.assertEqual(self.widget.view.height, art.HEIGHT + self.widget.view.lift)
+        self.cli.rows.clear()
+        self.read()
+        self.assertEqual((self.widget.view.height, self.widget.view.lift), (art.HEIGHT, 0))
+
+    def test_card_at_the_lower_edge_grows_upwards_and_stays_on_the_screen(self):
+        bottom = self.widget.screen[1]
+        self.seed("비서")
+        for y, moved in ((bottom - art.HEIGHT - 10, True), (100, False), (bottom - 50, False)):      # the last one hangs out
+            self.widget.bridge.bots = ()
+            self.widget.draw()
+            self.widget._place(self.widget.x, y)
+            self.read()
+            self.assertEqual(self.widget.y, bottom - self.widget.view.height if moved else y)
+
+    def test_pulling_the_corner_counts_without_the_bots(self):
+        self.seed("비서")
+        self.read()
+        lift = self.widget.view.lift
+        corner = SimpleNamespace(x=(art.WIDTH - 3) * self.widget.scale, y=(art.HEIGHT + lift - 3) * self.widget.scale,
+                                 x_root=0, y_root=0)
+        self.widget._on_enter()
+        self.widget.draw()
+        self.widget._on_press(corner)
+        self.widget._on_pull(SimpleNamespace(x_root=40 * self.widget.scale, y_root=84 * self.widget.scale))
+        self.assertEqual((self.widget.height, self.widget.view.height), (art.HEIGHT + 84, art.HEIGHT + 84 + lift))
+
+    def test_bot_under_the_pointer_tells_what_it_said_last(self):
+        self.seed("비서", said="안녕하세요! 무엇부터 할까요?")
+        self.seed("개발 봇", "working")
+        self.read()
+        key = {bot.name: "bot:" + bot.key for bot in self.widget.view.bots}
+        self.widget.view.hot = key["비서"]
+        self.assertEqual(self.said(), ("비서", "무엇부터 할까요?", ""))
+        self.widget.draw()
+        self.assertTrue(self.widget.view.quote)
+        self.widget.view.hot = key["개발 봇"]
+        self.assertEqual(self.said(), ("개발 봇", "AI가 일하고 있어요", ""))
+        self.widget.view.hot = "bot:gone"
+        self.assertEqual(self.said()[0], "폴더나 바로가기를 놓으세요")
+
+    def test_click_opens_the_conversation(self):
+        self.seed("비서")
+        self.read()
+        self.widget._click("bot:" + self.widget.view.bots[0].key)
+        ob.show_app.assert_called_once()
+        self.pump(lambda: self.cli.opened)
+        self.assertEqual(self.cli.opened, [("open", "chat of 비서", "--bot", "비서", "--focus")])
+
+    def test_workspace_made_by_a_bot_is_marked_as_its_work(self):
+        self.seed("비서")
+        self.cli.seed(self.folder("맡은 일"), "in-progress", bot="비서")
+        self.cli.seed(self.folder("내 일"), "in-progress")
+        self.read()
+        self.assertEqual({row.name: row.robot for row in self.widget.view.rows}, {"맡은 일": 0, "내 일": -1})
+
+    def test_nothing_is_said_about_the_bots_of_a_closed_orca(self):
+        self.seed("비서", "working")
+        self.read()
+        self.widget.online = False
+        self.widget.draw()
+        self.assertEqual([(bot.name, bot.tag) for bot in self.widget.view.bots], [("비서", "")])
+
+
 class TestColumns(WidgetCase):
     def seed(self, **columns):
         """seed(todo="ab", done="c"): cards named after the letters."""

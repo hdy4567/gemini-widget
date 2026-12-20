@@ -32,6 +32,10 @@ MIN_H, MAX_H = 202, 1000
 WATER_Y = 98
 LIST_TOP = 103
 LIST_END = 8                        # room for the resize grip below the last row
+BOT_TOP = 91                        # first bot, below the message and its button
+BOT_H, BOT_GAP = 25, 3
+BOT_MARGIN = 124                    # they end this far from the right edge, beside the orca
+MAX_BOTS = 3
 HEAD_H = 18                         # heading of a section
 ROW_H = 41                          # row with name and address
 SLIM_H = 23, 28                     # limits of a row with only the name
@@ -51,6 +55,7 @@ WHITE = (247, 245, 241)
 SADDLE = (134, 147, 158)
 CALL = (255, 205, 110)              # behind the label of a row that waits for the user
 DOTS = {"busy": (122, 205, 245), "new": (140, 226, 160), "bad": (255, 140, 122)}       # in front of the other labels
+ROBOTS = [(240, 190, 120), (150, 205, 235), (190, 215, 140), (225, 170, 205)]         # one colour per bot
 
 Box = Tuple[float, float, float, float]
 
@@ -66,7 +71,18 @@ class Row:
     leaving: float = 0.0            # 0..1 while a row fades out
     progress: float = 0.0           # fills its circle; 1 = done
     tag: str = ""                   # short label before the circle
-    tone: str = ""                  # its look: "call" stands out, the others are a key of DOTS
+    tone: str = ""                  # its look: "call" stands out, "" is plain, the others are a key of DOTS
+    robot: int = -1                 # number of the bot that made it
+
+
+@dataclass
+class Bot:
+    """A bot's place in the sky."""
+    key: str
+    name: str
+    tag: str = ""
+    tone: str = ""
+    robot: int = -1                 # its number, picks the colour; -1 is no bot but the line for the rest of them
 
 
 @dataclass
@@ -87,6 +103,8 @@ class View:
     detail: str = ""
     action: str = ""                # label of the button beside the detail, if any
     alert: bool = False
+    quote: bool = False             # the detail is something a bot said: it may take two lines
+    bots: List[Bot] = field(default_factory=list)
     sections: List[Section] = field(default_factory=list)
     scroll: int = 0                 # first line of the list that is shown
     held: Optional[float] = None    # 0 top .. 1 bottom: where the pointer holds the scrollbar
@@ -108,6 +126,23 @@ class View:
         return self.width - ORCA_MARGIN
 
     @property
+    def lift(self) -> int:
+        """How much more sky there is to hold the bots. Everything from the mountains down moves by this."""
+        return len(self.bots) * (BOT_H + BOT_GAP) - 2 if self.bots else 0
+
+    @property
+    def water_y(self) -> int:
+        return WATER_Y + self.lift
+
+    @property
+    def list_top(self) -> int:
+        return LIST_TOP + self.lift
+
+    @property
+    def scene_h(self) -> int:
+        return SCENE_H + self.lift
+
+    @property
     def buttons(self) -> bool:
         """They are where the orca's head comes up, so they wait until it is down again."""
         return self.controls and self.spy < 0.5
@@ -124,7 +159,7 @@ class View:
 
 # ------------------------------------------------------------------ list layout
 def _room(view: View) -> int:
-    return view.height - LIST_TOP - LIST_END
+    return view.height - view.list_top - LIST_END
 
 
 def row_height(view: View) -> int:
@@ -156,7 +191,7 @@ def bar_span(view: View) -> Optional[Tuple[float, float, float]]:
     track = _room(view) - 20                             # stops above the resize grip
     length = max(26.0, track * _room(view) / sum(_line_heights(view)))
     at = min(1.0, view.scroll / last) if view.held is None else view.held
-    return LIST_TOP + (track - length) * at, length, track - length
+    return view.list_top + (track - length) * at, length, track - length
 
 
 def scroll_to(view: View, key: str) -> int:
@@ -222,6 +257,16 @@ def fit_address(text: str, width_of, width: float) -> str:
         if width_of(short) <= width:
             return short
     return fit(rest[-1], width_of, width)
+
+
+def two_lines(text: str, width_of, width: float) -> List[str]:
+    """Breaks a sentence between two words; what the second line has no room for is cut off."""
+    words, first = text.split(" "), ""
+    while words and width_of(f"{first} {words[0]}".strip()) <= width:
+        first = f"{first} {words.pop(0)}".strip()
+    if not first or not words:
+        return [fit(text, width_of, width)]
+    return [first, fit(" ".join(words), width_of, width)]
 
 
 def short_address(address: str) -> str:
@@ -350,35 +395,43 @@ FAR = [(0, 88), (26, 80), (52, 86), (84, 76), (112, 85), (150, 79), (186, 87), (
 NEAR = [(0, 92), (40, 95), (96, 96), (168, 97), (204, 93), (228, 86), (246, 91), (272, 80), (294, 88), (320, 78)]
 
 
+def _aloft(y: float, lift: int) -> float:
+    """Height of the sun or moon in a sky that is `lift` taller: high up they stay there, low ones stay low."""
+    return y + lift * max(0.0, min(1.0, (y - 19) / 55))
+
+
 @lru_cache(maxsize=2)
-def _sky(w: int, h: int, s: float, hour: int) -> Image.Image:
+def _sky(w: int, h: int, s: float, hour: int, lift: int = 0) -> Image.Image:
     size, now = _pixels(w, h, s), look(hour)
-    horizon = round((WATER_Y + 4) * s)                    # just below the deepest wave trough
+    horizon = round((WATER_Y + lift + 4) * s)             # just below the deepest wave trough
     img = Image.new("RGB", size)
-    img.paste(_gradient((size[0], horizon), now.sky), (0, 0))
+    (_, top), (middle, behind), (_, low) = now.sky        # `behind` the text a taller sky keeps its colours
+    same = (WATER_Y + 4) / (WATER_Y + lift + 4)
+    stops = [(0, top), (middle * same, behind), (middle * same + (1 - same) * 0.8, behind), (1, low)] if lift else now.sky
+    img.paste(_gradient((size[0], horizon), stops), (0, 0))
     if now.stars:
-        _draw_stars(img, w, s, now.stars)
+        _draw_stars(img, w, s, now.stars, lift)
     if now.sun:
-        _draw_sun(img, w, s, now)
+        _draw_sun(img, w, s, now, lift)
     if now.moon:
         mask = _crescent(s)
-        x, y = w - now.moon[0] - MOON_R, now.moon[1] - MOON_R
+        x, y = w - now.moon[0] - MOON_R, _aloft(now.moon[1], lift) - MOON_R
         img.paste(MOON, (round(x * s), round(y * s)), mask)
     for layer in (_ridge(FAR, now.ridge_far, w, s, 79, now.snow), _ridge(NEAR, now.ridge_near, w, s, 84, now.snow)):
-        img.paste(layer, (0, 0), layer)
-    img.paste(_sea(w, h, s, hour).crop((0, horizon, *size)), (0, horizon))
+        img.paste(layer, (0, round(lift * s)), layer)
+    img.paste(_sea(w, h, s, hour, lift).crop((0, horizon, *size)), (0, horizon))
     return img
 
 
 @lru_cache(maxsize=2)
-def _sea(w: int, h: int, s: float, hour: int) -> Image.Image:
-    size, now = _pixels(w, h, s), look(hour)
-    top = round((WATER_Y - 8) * s)
+def _sea(w: int, h: int, s: float, hour: int, lift: int = 0) -> Image.Image:
+    size, now, water = _pixels(w, h, s), look(hour), WATER_Y + lift
+    top = round((water - 8) * s)
     img = Image.new("RGB", size)
-    reach = min(1.0, SEA_DEPTH / (h - WATER_Y + 8))       # a taller card is deeper, its surface is not thicker
+    reach = min(1.0, SEA_DEPTH / (h - water + 8))         # a taller card is deeper, its surface is not thicker
     img.paste(_gradient((size[0], size[1] - top), [(t * reach, color) for t, color in now.sea]), (0, top))
     if now.sun and now.sun[1] > LOW_SUN:
-        _draw_glitter(img, w - now.sun[0], s, now.glow, (now.sun[1] - LOW_SUN) / 18)
+        _draw_glitter(img, w - now.sun[0], water, s, now.glow, (now.sun[1] - LOW_SUN) / 18)
     return img
 
 
@@ -391,19 +444,19 @@ STARS = [(_RNG.random(), _RNG.uniform(4, 72), _RNG.choice((0.45, 0.6, 0.9)), _RN
          for _ in range(52)]        # (x as a share of the width, y, radius, brightness)
 
 
-def _draw_stars(img: Image.Image, w: int, s: float, strength: float):
-    sky = Image.new("L", (img.size[0] * 2, round(WATER_Y * s) * 2), 0)
+def _draw_stars(img: Image.Image, w: int, s: float, strength: float, lift: int):
+    sky = Image.new("L", (img.size[0] * 2, round((WATER_Y + lift) * s) * 2), 0)
     d, k = ImageDraw.Draw(sky), s * 2
     for x, y, r, light in STARS:
-        x *= w
-        if x > w - TEXT_MARGIN or not 8 < y < 64:         # none between the letters
+        x, y = x * w, y * (1 + lift / WATER_Y)
+        if x > w - TEXT_MARGIN or not 8 < y < (79 if lift else 64):       # none between the letters
             d.ellipse(((x - r) * k, (y - r) * k, (x + r) * k, (y + r) * k), fill=round(255 * light * strength))
     sky = sky.reduce(2)
     img.paste((226, 234, 250), (0, 0, *sky.size), sky)
 
 
-def _draw_sun(img: Image.Image, w: int, s: float, now: Look):
-    cx, cy = (w - now.sun[0]) * s, now.sun[1] * s
+def _draw_sun(img: Image.Image, w: int, s: float, now: Look, lift: int):
+    cx, cy = (w - now.sun[0]) * s, _aloft(now.sun[1], lift) * s
     for radius, strength in ((62, 0.55), (28, 0.5)):      # halo
         size = round(radius * 2 * s)
         halo = ImageChops.invert(Image.radial_gradient("L")).resize((size, size), Image.Resampling.BILINEAR)
@@ -414,14 +467,14 @@ def _draw_sun(img: Image.Image, w: int, s: float, now: Look):
     img.paste(now.sun_color, (round(cx - size / 2), round(cy - size / 2)), _round_mask(size, size, size // 2))
 
 
-def _draw_glitter(img: Image.Image, x: float, s: float, color, strength: float):
+def _draw_glitter(img: Image.Image, x: float, water: float, s: float, color, strength: float):
     rng = random.Random(2)
     for i in range(9):
         half, shift = 15 - i * 1.3 + rng.uniform(-3, 3), rng.uniform(-2, 2)
         width, height = round(half * 2 * s), max(1, round(0.8 * s))
         line = _round_mask(width, height, height // 2).point(
             [round(a * max(0, 0.8 - i * 0.08) * min(1, strength)) for a in range(256)])
-        img.paste(color, (round((x + shift - half) * s), round((WATER_Y + 1.5 + i * 1.7) * s)), line)
+        img.paste(color, (round((x + shift - half) * s), round((water + 1.5 + i * 1.7) * s)), line)
 
 
 @lru_cache(maxsize=2)
@@ -435,9 +488,9 @@ def _crescent(s: float) -> Image.Image:
 
 
 def _wave(x: float, phase: float, swell: float) -> float:
-    """Height of the water surface at x."""
+    """Height of the water surface at x, seen from the waterline."""
     height = 1.1 + 1.9 * swell
-    return WATER_Y + height * (math.sin(x / 27 + phase) * 0.62 + math.sin(x / 11.5 - phase * 1.7) * 0.38)
+    return height * (math.sin(x / 27 + phase) * 0.62 + math.sin(x / 11.5 - phase * 1.7) * 0.38)
 
 
 # ------------------------------------------------------------------ interface layer
@@ -498,7 +551,9 @@ def _draw_message(layer, d, view: View, s: float, hits):
         title = _Face(size, s, True)
     title.draw(d, TEXT_X * s, 37 * s, fit(view.title, title.width, room), now.alert if view.alert else now.ink)
     small = _Face(9.5, s)
-    small.draw(d, TEXT_X * s, 55 * s, fit_address(view.detail, small.width, room), soft)
+    lines = two_lines(view.detail, small.width, room) if view.quote else [fit_address(view.detail, small.width, room)]
+    for i, line in enumerate(lines):
+        small.draw(d, TEXT_X * s, (55 + 15 * i) * s, line, soft)
     if view.action:
         label = _Face(9.5, s, True)
         box = (TEXT_X, 66, TEXT_X + label.width(view.action) / s + 18, 86)
@@ -537,7 +592,7 @@ def _draw_name(d, name: str, x: float, y: float, room: float, s: float, size: fl
         plain.draw(d, x + used, y, fit(dot + more, plain.width, room - used), ROW_SOFT + (alpha,))
 
 
-def _draw_tag(layer, d, row: Row, right: float, y: float, s: float, strength: float) -> float:
+def _draw_tag(layer, d, row: Union[Row, Bot], right: float, y: float, s: float, strength: float) -> float:
     """Label that ends at `right`; returns the width it takes from the name, all in pixels."""
     alpha, call = (round(255 * strength),), row.tone == "call"
     face = _Face(8.5, s, call)
@@ -546,11 +601,49 @@ def _draw_tag(layer, d, row: Row, right: float, y: float, s: float, strength: fl
         _pill(layer, ((right - width) / s - 12, y / s - 8, right / s, y / s + 8), s, CALL + alpha, 8)
         face.draw(d, right - width - 6 * s, y, row.tag, PANEL + alpha)
         return width + 20 * s
-    face.draw(d, right - width, y, row.tag, ROW_TEXT + alpha)
+    face.draw(d, right - width, y, row.tag, (ROW_TEXT if row.tone else ROW_SOFT) + alpha)
+    if not row.tone:
+        return width + 8 * s
     size = round(6 * s)
     _stamp(layer, _round_mask(size, size, size // 2), round(right - width - 10 * s), round(y - size / 2),
            DOTS[row.tone] + alpha)
     return width + 18 * s
+
+
+@lru_cache(maxsize=32)
+def _robot(number: int, px: int) -> Image.Image:
+    """Head of a bot, `px` pixels wide and high."""
+    k, color = px * SS / 24, ROBOTS[number % len(ROBOTS)] + (255,)
+    img = Image.new("RGBA", (px * SS, px * SS), color[:3] + (0,))
+    d = ImageDraw.Draw(img)
+    d.line((12 * k, 2.6 * k, 12 * k, 7 * k), fill=color, width=round(1.6 * k))                      # antenna
+    d.ellipse((10.2 * k, 1 * k, 13.8 * k, 4.6 * k), fill=color)
+    d.rounded_rectangle((3 * k, 6.5 * k, 21 * k, 21 * k), 5.5 * k, fill=color)
+    for x in (8.4, 15.6):
+        d.ellipse(((x - 1.7) * k, 11 * k, (x + 1.7) * k, 14.8 * k), fill=PANEL)
+    d.rounded_rectangle((9 * k, 17 * k, 15 * k, 18.4 * k), 0.6 * k, fill=PANEL)
+    return img.reduce(SS)
+
+
+BOT_PANEL = PANEL + (222,)          # dark enough for light text at every hour
+
+
+def _draw_bots(layer, d, view: View, s: float, hits):
+    y, right = BOT_TOP, view.width - BOT_MARGIN
+    for bot in view.bots:
+        box, middle, hot = (10, y, right, y + BOT_H), (y + BOT_H / 2) * s, view.hot == f"bot:{bot.key}"
+        _pill(layer, box, s, BOT_PANEL, 8)
+        if hot:
+            _pill(layer, box, s, (255, 255, 255, 26), 8)
+        size, room = 18, (right - 10) * s
+        if bot.robot >= 0:
+            layer.alpha_composite(_robot(bot.robot, round(size * s)), (round(17 * s), round(middle - size / 2 * s)))
+        if bot.tag:
+            room -= _draw_tag(layer, d, bot, (right - 10) * s, middle, s, 1.0)
+        x, face = (17 + size + 6) * s, _Face(10, s, bot.robot >= 0)
+        face.draw(d, x, middle, fit(bot.name, face.width, room - x), ROW_TEXT)
+        hits.append((box, f"bot:{bot.key}"))
+        y += BOT_H + BOT_GAP
 
 
 def _draw_row(layer, d, row: Row, y: float, height: int, view: View, s: float, hits):
@@ -571,6 +664,10 @@ def _draw_row(layer, d, row: Row, y: float, height: int, view: View, s: float, h
             icon = icon.copy()
             icon.putalpha(icon.getchannel("A").point(lambda a: round(a * (0.45 if row.note else strength))))
         layer.alpha_composite(icon, (round(19 * s), round((middle - edge / 2) * s)))
+    if row.robot >= 0 and row.leaving == 0:
+        size = round(edge * 0.64 * s)
+        layer.alpha_composite(_robot(row.robot, size),
+                              (round((19 + edge + 2) * s) - size, round((middle + edge / 2 + 1.5) * s) - size))
     x, small = (19 + edge + (7 if slim else 9)) * s, _Face(9, s)
     alpha, room = round(255 * strength * (0.62 if row.note else 1)), (w - 48) * s - x
     if row.tag:
@@ -605,9 +702,9 @@ def _draw_circle(layer, row: Row, x: float, y: float, hot: bool, strength: float
 
 
 def _draw_list(layer, d, view: View, s: float, hits):
-    heights, y = _line_heights(view), LIST_TOP
+    heights, y = _line_heights(view), view.list_top
     for line, height in list(zip(view.lines, heights))[view.scroll:]:
-        if y + height > LIST_TOP + _room(view):
+        if y + height > view.list_top + _room(view):
             break
         if isinstance(line, Row):
             _draw_row(layer, d, line, y, height, view, s, hits)
@@ -626,16 +723,16 @@ def _draw_bar(layer, view: View, s: float, hits):
     if span is None:
         return
     (top, length, travel), foam = span, look(view.hour).foam
-    x, end, hot = view.width - 5.5, LIST_TOP + length + travel, view.hot == "bar"
+    x, end, hot = view.width - 5.5, view.list_top + length + travel, view.hot == "bar"
     y, i = end - 3, 0
-    while y > LIST_TOP:
+    while y > view.list_top:
         side, r = BUBBLES[i % len(BUBBLES)]
         if not top - 3 < y < top + length + 3:
             _pill(layer, (x + side - r, y - r, x + side + r, y + r), s, foam + (220 if hot else 140,), r)
         y, i = y - 8, i + 1
     half = 2.6 if hot else 1.7
     _pill(layer, (x - half, top, x + half, top + length), s, foam + (245 if hot else 175,), half)
-    hits.append(((view.width - 10, LIST_TOP, view.width, end), "bar"))
+    hits.append(((view.width - 10, view.list_top, view.width, end), "bar"))
 
 
 CONTROLS = [("pin", "\uE7F4"), ("next", "\uE893"), ("top", "\uE718"), ("close", "\uE711")]
@@ -673,6 +770,7 @@ def _interface(view: View, s: float):
     d = ImageDraw.Draw(layer)
     hits: List[Tuple[Box, str]] = []
     _draw_message(layer, d, view, s, hits)
+    _draw_bots(layer, d, view, s, hits)
     _draw_list(layer, d, view, s, hits)
     if view.buttons:
         _draw_controls(layer, d, view, s, hits)
@@ -682,33 +780,33 @@ def _interface(view: View, s: float):
 # ------------------------------------------------------------------ scene
 def nose_position(view: View) -> Tuple[float, float]:
     """Logical position of the nose, where a dropped item bounces."""
-    return view.orca_x - 5 + view.lean * 7, WATER_Y - 74 * view.spy + view.nod
+    return view.orca_x - 5 + view.lean * 7, view.water_y - 74 * view.spy + view.nod
 
 
 def _draw_orca(img: Image.Image, view: View, s: float):
     if view.spy < 0.98:                                  # back and fin, diving as the head comes up
         sprite = _cruise(s)
-        y = WATER_Y - CRUISE_LINE + 58 * min(1.0, view.spy * 1.7) + math.sin(view.phase * 0.8) * 1.2 * view.swell
+        y = view.water_y - CRUISE_LINE + 58 * min(1.0, view.spy * 1.7) + math.sin(view.phase * 0.8) * 1.2 * view.swell
         img.paste(sprite, (round((view.orca_x - 66) * s), round(y * s)), sprite)
     if view.spy > 0.02:
         sprite = _spyhop(s)
         if abs(view.lean) > 0.02:
             sprite = sprite.rotate(-view.lean * 7, Image.Resampling.BICUBIC, center=(34 * s, SPY_H * s))
-        y = WATER_Y - 79 * view.spy + view.nod + 6 * (1 - view.spy)
+        y = view.water_y - 79 * view.spy + view.nod + 6 * (1 - view.spy)
         img.paste(sprite, (round((view.orca_x - SPY_NOSE_X - 5) * s), round(y * s)), sprite)
 
 
 def _draw_water(img: Image.Image, view: View, s: float):
     """Lays the sea over the lower part of the scene; just under the surface it stays a little see-through."""
-    w = img.size[0]
-    top, depth = round((WATER_Y - 8) * s), img.size[1] - round((WATER_Y - 8) * s)
+    w, water = img.size[0], view.water_y
+    top, depth = round((water - 8) * s), img.size[1] - round((water - 8) * s)
     k = 2
-    surface = [(x, (_wave(x / k / s, view.phase, view.swell) * s - top) * k) for x in range(0, w * k + 8, 8)]
+    surface = [(x, ((water + _wave(x / k / s, view.phase, view.swell)) * s - top) * k) for x in range(0, w * k + 8, 8)]
     edge = Image.new("L", (w * k, depth * k), 0)
     ImageDraw.Draw(edge).polygon(surface + [(w * k + 8, depth * k), (0, depth * k)], fill=255)
     mask = Image.composite(_clarity(w, depth), Image.new("L", (w, depth), 0),
                            edge.resize((w, depth), Image.Resampling.BILINEAR))
-    img.paste(_sea(view.width, view.height, s, view.hour).crop((0, top, w, top + depth)), (0, top), mask)
+    img.paste(_sea(view.width, view.height, s, view.hour, view.lift).crop((0, top, w, top + depth)), (0, top), mask)
     crest = Image.new("L", (w * k, depth * k), 0)
     ImageDraw.Draw(crest).line(surface, fill=200, width=max(2, round(1.5 * s * k)), joint="curve")
     img.paste(look(view.hour).foam, (0, top, w, top + depth), crest.resize((w, depth), Image.Resampling.BILINEAR))
@@ -754,7 +852,7 @@ def _draw_splash(img: Image.Image, view: View, s: float):
             d.ellipse([(x - r) * k, (y - r) * k, (x + r) * k, (y + r) * k],
                       fill=foam + (round(255 * min(1, 3 * (1 - p))),))
     layer = layer.resize((w, h), Image.Resampling.LANCZOS)
-    img.paste(layer, (round((view.orca_x + 1 - cx) * s), round((WATER_Y - line) * s)), layer)
+    img.paste(layer, (round((view.orca_x + 1 - cx) * s), round((view.water_y - line) * s)), layer)
 
 
 @lru_cache(maxsize=2)
@@ -765,7 +863,7 @@ def _card_mask(w: int, h: int, s: float) -> Image.Image:
     return mask
 
 
-SCENE_H = WATER_Y + 36               # only this upper part of the card moves; the list below stands still
+SCENE_H = WATER_Y + 36              # only this upper part of the card moves; the list below stands still
 
 
 class Painter:
@@ -779,10 +877,11 @@ class Painter:
     def _refresh_text(self, view: View, s: float) -> bool:
         """Redraws text, rows and buttons if any of them changed."""
         key = (s, view.width, view.height, view.hour, view.label, view.title, view.detail, view.action, view.alert,
+               view.quote, tuple((bot.key, bot.name, bot.tag, bot.tone, bot.robot) for bot in view.bots),
                view.scroll, view.held, view.online, view.buttons, view.pinned, view.on_top, view.hot,
                tuple((section.key, section.name, section.folded, len(section.rows)) for section in view.sections),
                tuple((r.key, r.name, r.address, r.note, r.progress, round(r.glow, 2), round(r.leaving, 2), id(r.icon),
-                      r.tag, r.tone) for r in view.rows))
+                      r.tag, r.tone, r.robot) for r in view.rows))
         if key == self._key:
             return False
         self._layer, self._hits = _interface(view, s)
@@ -791,8 +890,8 @@ class Painter:
 
     def _compose(self, view: View, s: float, height: int) -> Image.Image:
         """The upper `height` pixels of the card."""
-        w, scene_h = round(view.width * s), round(SCENE_H * s)
-        sky = _sky(view.width, view.height, s, view.hour)
+        w, scene_h = round(view.width * s), round(view.scene_h * s)
+        sky = _sky(view.width, view.height, s, view.hour, view.lift)
         scene = sky.crop((0, 0, w, scene_h))
         if view.online:
             _draw_orca(scene, view, s)
@@ -818,7 +917,7 @@ class Painter:
     def update(self, view: View, s: float = 1.0):
         """Like render, but returns only the moving upper part of the card when nothing else has changed."""
         changed = self._refresh_text(view, s)
-        return self._compose(view, s, round((view.height if changed else SCENE_H) * s)), self._hits
+        return self._compose(view, s, round((view.height if changed else view.scene_h) * s)), self._hits
 
 
 def render(view: View, s: float = 1.0):

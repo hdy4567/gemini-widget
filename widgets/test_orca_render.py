@@ -224,6 +224,66 @@ class TestHits(unittest.TestCase):
         self.assertEqual({k for _, k in hits}, {"action"})
 
 
+class TestBots(unittest.TestCase):
+    BOTS = [art.Bot("a", "기획 봇", "답 기다림", "call", 0), art.Bot("b", "아주 긴 이름을 가진 개발 봇", "쉬는 중", "", 1),
+            art.Bot("more", "외 3개")]
+
+    def test_list_keeps_its_room_and_moves_down_with_the_water(self):
+        for count in range(4):
+            bare, more = view(rows=ROWS), view(rows=ROWS, bots=self.BOTS[:count])
+            more.height += more.lift
+            (_, hits), (image, moved) = art.render(bare, 1.5), art.render(more, 1.5)
+            self.assertEqual(image.size, (480, round((284 + more.lift) * 1.5)))
+            rows = [(box, key) for box, key in moved if not key.startswith("bot:")]
+            self.assertEqual([((x0, y0 - more.lift, x1, y1 - more.lift), key) for (x0, y0, x1, y1), key in rows], hits)
+            self.assertEqual(art.nose_position(more)[1] - more.lift, art.nose_position(bare)[1])
+
+    def test_bots_stand_between_the_message_and_the_water(self):
+        for width in (art.MIN_W, 366, art.MAX_W):
+            v = view(bots=self.BOTS, width=width, height=400, action="되돌리기")
+            boxes = [box for box, key in art.render(v, 1.0)[1] if key == "action" or key.startswith("bot:")]
+            self.assertEqual(len(boxes), 4)
+            for above, below in zip(boxes, boxes[1:]):
+                self.assertLess(above[3], below[1])
+            self.assertLess(boxes[-1][3], v.water_y - 4)
+
+    def test_name_makes_room_for_the_label(self):
+        with mock.patch.object(art._Face, "draw", autospec=True) as draw:
+            art.render(view(bots=self.BOTS, width=art.MIN_W, height=400), 1.0)
+        texts = [call.args[4] for call in draw.call_args_list]
+        self.assertTrue({"기획 봇", "답 기다림", "쉬는 중", "외 3개"} <= set(texts))
+        self.assertTrue(any(text.startswith("아주") and text.endswith("…") for text in texts))
+
+    def test_animation_gives_the_same_picture_under_a_taller_sky(self):
+        painter, v = art.Painter(), view(rows=ROWS, bots=self.BOTS, height=366, hour=18, swell=1.0)
+        whole, _ = painter.update(v, 1.5)
+        v.phase, v.spy, v.splash = 2.0, 0.45, 0.3
+        part, _ = painter.update(v, 1.5)
+        self.assertEqual(part.size, (480, round((art.SCENE_H + v.lift) * 1.5)))
+        whole.paste(part, (0, 0))
+        self.assertIsNone(ImageChops.difference(whole, art.render(v, 1.5)[0]).getbbox())
+
+    def test_everything_about_a_bot_is_drawn_at_once(self):
+        painter, v = art.Painter(), view(bots=[art.Bot("a", "봇", "쉬는 중", "", 0)], height=340)
+        pictures = [painter.render(v, 1.0)[0].tobytes()]
+        for change in ({"tag": "작업 중"}, {"tone": "busy"}, {"name": "새 봇"}, {"robot": 1}):
+            vars(v.bots[0]).update(change)
+            pictures.append(painter.render(v, 1.0)[0].tobytes())
+        v.hot = "bot:a"
+        pictures.append(painter.render(v, 1.0)[0].tobytes())
+        v.sections = [art.Section("todo", "할 일", [art.Row("r", "일", "")])]
+        for robot in (-1, 0):
+            v.sections[0].rows = [art.Row("r", "일", "", robot=robot)]
+            pictures.append(painter.render(v, 1.0)[0].tobytes())
+        self.assertEqual(len(set(pictures)), len(pictures))
+
+    def test_what_a_bot_said_may_take_two_lines(self):
+        for text, width, lines in (("짧은 말", 5, ["짧은 말"]), ("하나 둘 셋 넷", 5, ["하나 둘", "셋 넷"]),
+                                   ("하나 둘 셋 넷다섯여섯", 5, ["하나 둘", "셋 넷다…"]), ("띄어쓰기없는긴말", 5, ["띄어쓰기…"]),
+                                   ("", 5, [""])):
+            self.assertEqual(art.two_lines(text, len, width), lines)
+
+
 class TestText(unittest.TestCase):
     @staticmethod
     def fit(text, width):

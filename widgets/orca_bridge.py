@@ -274,11 +274,23 @@ class Card:
     busy: bool = False          # an agent, terminal, linked issue or child workspace depends on it
     ai: str = ""                # what its agents are up to: one of AI_STATES, or nothing to tell
     working: int = 0            # how many of them are at work
+    bot: str = ""               # name of the bot that made the workspace
 
     @property
     def column(self) -> str:
         """The column it is shown in. Like Orca, a status that isn't one of them counts as in progress."""
         return self.status if self.status in COLUMNS else FIRST_COLUMN
+
+
+@dataclass(frozen=True)
+class Bot:
+    """A bot of Orca. Workspaces it makes for its work are cards of their own."""
+    key: str
+    name: str
+    ai: str = ""                # as for a card
+    working: int = 0
+    words: str = ""             # what it said last
+    chat: str = ""              # the conversation in which it did
 
 
 def same_path(a: str, b: str) -> bool:
@@ -321,6 +333,24 @@ def _ai(row: dict) -> Tuple[str, int]:
     return "", 0
 
 
+def _words(text: str) -> str:
+    """What somebody said, for a place with room for one sentence: the question it ends with, or else its beginning."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)                      # links, headings, lists and bold text
+    plain = " ".join(re.sub(r"(?m)^\s*(?:#+|>|[-*]|\d+\.)\s+|\*\*|`", "", text).split())
+    if plain.endswith("?"):
+        plain = re.split(r"(?<=[.!?])\s+", plain)[-1]
+    return plain[:200]
+
+
+def _bot(row: dict) -> Bot:
+    ai, working = _ai(row)
+    agents = [a for a in row.get("agents") or [] if isinstance(a, dict)]
+    speaks = max(agents, default={}, key=lambda agent: (
+        agent.get("state") in ("waiting", "blocked"), agent.get("state") == "working", agent.get("stateStartedAt") or 0))
+    return Bot(_card_key(row), row.get("bot") or row.get("displayName") or "", ai, working,
+               _words(speaks.get("lastAssistantMessage") or ""), speaks.get("orcaSessionId") or "")
+
+
 def _card(row: dict) -> Card:
     path = os.path.normpath(row["path"])
     ai, working = _ai(row)
@@ -331,7 +361,7 @@ def _card(row: dict) -> Card:
         repo_id=row.get("repoId") or "", comment=row.get("comment") or "", order=row.get("sortOrder") or 0,
         busy=any(row.get(k) for k in ("agents", "liveTerminalCount", "hasAttachedPty", "linkedItems",
                                       "childWorktreeIds")),
-        ai=ai, working=working)
+        ai=ai, working=working, bot=row.get("bot") or "")
 
 
 class Orca:
@@ -349,10 +379,11 @@ class Orca:
         """Reading the board is cheap right now."""
         return self._reader.live
 
-    def board(self) -> List[Card]:
-        """The cards Orca lists under projects; those of a bot are only listed with the bot."""
-        rows = self._reader.rows()
-        return [_card(row) for row in rows if row.get("path") and not row.get("isArchived") and not row.get("bot")]
+    def board(self) -> Tuple[List[Card], List[Bot]]:
+        """The cards, and the bots from the oldest to the newest. A bot's home is a workspace too, but no card."""
+        rows = [row for row in self._reader.rows() if row.get("path") and not row.get("isArchived")]
+        homes = sorted((row for row in rows if row.get("botHome")), key=lambda row: row.get("createdAt") or 0)
+        return [_card(row) for row in rows if not row.get("botHome")], [_bot(row) for row in homes]
 
     def register(self, folder: str) -> Tuple[str, bool]:
         """Makes `folder` known to Orca; (project id, whether it is new). Doing it twice changes nothing."""
@@ -382,6 +413,9 @@ class Orca:
 
     def activate(self, card: Card) -> None:
         self._run("worktree", "activate", "--worktree", card.key)
+
+    def open_chat(self, bot: Bot) -> None:
+        self._run("bot", "chats", "open", bot.chat, "--bot", bot.name, "--focus")
 
 
 def is_running() -> bool:
@@ -423,7 +457,7 @@ class Failure:
 def _lasting(card: Card) -> dict:
     """What is saved of a card. Its agents will have moved on by the next start, and versions of the widget that
     don't know these fields would reject the whole file."""
-    return {name: value for name, value in asdict(card).items() if name not in ("ai", "working")}
+    return {name: value for name, value in asdict(card).items() if name not in ("ai", "working", "bot")}
 
 
 def _replace_file(new: str, old: str) -> None:
@@ -440,13 +474,14 @@ class Bridge:
     """
     Owns the waiting items and the last known board, both kept in orca_state.json.
 
-    cards and pending are tuples that get replaced, never changed, so the Tk thread can read them at any
+    cards, bots and pending are tuples that get replaced, never changed, so the Tk thread can read them at any
     time. enqueue and cancel are quick; everything else calls Orca and belongs on one worker thread.
     """
 
     def __init__(self, orca: Optional[Orca] = None):
         self.orca = orca or Orca(link=BoardLink())
         self.cards: Tuple[Card, ...] = ()
+        self.bots: Tuple[Bot, ...] = ()
         self.pending: Tuple[Pending, ...] = ()
         self.created: Set[str] = set()                    # projects that exist only because of this widget
         self._lock = threading.RLock()
@@ -462,6 +497,7 @@ class Bridge:
             self.pending = tuple(Pending(Item(**p["item"]), p["repo_id"], p["is_new"]) for p in state["pending"])
             self.cards = tuple(Card(**c) for c in state["cards"])
             self.created = set(state["created"])
+            self.bots = tuple(Bot(b["key"], b["name"]) for b in state.get("bots", []))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError) as e:
@@ -470,7 +506,9 @@ class Bridge:
     def _save(self) -> None:
         with self._lock:
             text = json.dumps({"pending": [asdict(p) for p in self.pending], "created": sorted(self.created),
-                               "cards": [_lasting(c) for c in self.cards]}, ensure_ascii=False, indent=1)
+                               "cards": [_lasting(c) for c in self.cards],
+                               "bots": [{"key": b.key, "name": b.name} for b in self.bots]},
+                              ensure_ascii=False, indent=1)
             if text == self._saved:
                 return
             try:
@@ -506,9 +544,10 @@ class Bridge:
 
     def refresh(self) -> bool:
         """Reads the board; whether anything changed."""
-        before, self.cards = self.cards, tuple(self.orca.board())
+        before = self.cards, self.bots
+        self.cards, self.bots = map(tuple, self.orca.board())
         self._save()
-        return self.cards != before
+        return (self.cards, self.bots) != before
 
     def _find(self, path: str) -> Optional[Card]:
         return next((c for c in self.cards if same_path(c.path, path)), None)
@@ -586,3 +625,8 @@ class Bridge:
         """Switches Orca to the card's workspace."""
         if not card.key.startswith("folder:"):            # the CLI can't do it for Orca's own folder workspaces
             self.orca.activate(card)
+
+    def open_bot(self, bot: Bot) -> None:
+        """Switches Orca to the conversation in which the bot spoke last."""
+        if bot.chat:
+            self.orca.open_chat(bot)
