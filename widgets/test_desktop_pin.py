@@ -35,6 +35,24 @@ class TestDesktopPin(unittest.TestCase):
                 widget.event_generate("<FocusIn>")
                 forget.assert_called_with(self.hwnd)
 
+    def test_repins_on_taskbar_created_only_while_pinned(self):
+        """When explorer.exe restarts, TaskbarCreated re-attaches the widget to Progman."""
+        user32 = desktop_pin.user32
+        progman = user32.FindWindowW("Progman", None)
+        self.assertTrue(desktop_pin.set_desktop_pin(self.root, True))
+
+        # Simulate Explorer destroying the old Progman and clearing the owner.
+        user32.SetWindowLongPtrW(self.hwnd, desktop_pin.GWLP_HWNDPARENT, None)
+        self.assertEqual(user32.GetWindow(self.hwnd, GW_OWNER), 0)
+
+        user32.SendMessageW(self.hwnd, desktop_pin.WM_TASKBAR_CREATED, 0, 0)
+        self.assertEqual(user32.GetWindow(self.hwnd, GW_OWNER), progman)
+
+        # Once unpinned, TaskbarCreated must leave the window unowned.
+        self.assertTrue(desktop_pin.set_desktop_pin(self.root, False))
+        user32.SendMessageW(self.hwnd, desktop_pin.WM_TASKBAR_CREATED, 0, 0)
+        self.assertEqual(user32.GetWindow(self.hwnd, GW_OWNER), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
