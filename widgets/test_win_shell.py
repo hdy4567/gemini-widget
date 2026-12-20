@@ -38,15 +38,17 @@ class TestWinShell(unittest.TestCase):
     def test_window_of_an_unknown_app(self):
         self.assertEqual(win_shell.app_window("no-such-program.exe"), 0)
 
+    def window(self, owner=None, inside=None):
+        style = 0x40000000 if inside else 0x80000000                # WS_CHILD, WS_POPUP
+        hwnd = win_shell.user32.CreateWindowExW(0x80, "Static", None, style, 0, 0, 0, 0, inside or owner, None, None,
+                                                None)
+        self.addCleanup(win_shell.user32.DestroyWindow, hwnd)
+        return hwnd
+
     def test_pinned_window_passes_the_focus_to_its_owner(self):
         user32 = win_shell.user32
-
-        def window(owner=None):
-            hwnd = user32.CreateWindowExW(0x80, "Static", None, 0x80000000, 0, 0, 0, 0, owner, None, None, None)
-            self.addCleanup(user32.DestroyWindow, hwnd)
-            return hwnd
-        desktop, other = window(), window()
-        pinned = window(desktop)
+        desktop, other = self.window(), self.window()
+        pinned = self.window(desktop)
         user32.SetActiveWindow(pinned)
         self.assertEqual(user32.GetActiveWindow(), pinned)
         win_shell.yield_focus(pinned)
@@ -55,6 +57,26 @@ class TestWinShell(unittest.TestCase):
         win_shell.yield_focus(pinned)          # not the active one: nothing to pass on
         win_shell.yield_focus(other)           # not pinned: keeps the focus
         self.assertEqual(user32.GetActiveWindow(), other)
+
+    def test_desktop_forgets_a_pinned_window_that_keeps_the_focus(self):
+        user32 = win_shell.user32
+        desktop, other = self.window(), self.window()
+        pinned = self.window(desktop)
+        text_box = self.window(inside=pinned)
+
+        def state():
+            return (user32.GetLastActivePopup(desktop), user32.GetActiveWindow(), user32.GetFocus(),
+                    user32.GetWindow(pinned, 4))
+        for in_use, keyboard in ((pinned, text_box), (other, other)):
+            for hwnd in (other, pinned, in_use):
+                user32.SetActiveWindow(hwnd)
+            user32.SetFocus(keyboard)
+            self.assertEqual(state(), (pinned, in_use, keyboard, desktop))
+            win_shell.forget_use(pinned)
+            self.assertEqual(state(), (desktop, in_use, keyboard, desktop))
+            win_shell.forget_use(pinned)       # nothing left to forget
+            win_shell.forget_use(other)        # not pinned
+            self.assertEqual(state(), (desktop, in_use, keyboard, desktop))
 
 
 class TestStart(TempCase):
