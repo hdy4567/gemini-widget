@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gemini Widgets</string>
+    <string name="gemini_widget_name">Gemini 퀵 위젯</string>
+    <string name="gemini_widget_desc">홈 화면에서 바로 Gemini API 질문 및 답변 확인</string>
+    <string name="earth_widget_name">Earth 위성 보딩패스</string>
+    <string name="earth_widget_desc">Google 위성 사진, 현지 시각 및 보딩패스 스텁 위젯</string>
+    <string name="photo_widget_name">Photo 액자 위젯</string>
+    <string name="photo_widget_desc">20종 프레임(우표·보딩패스·여행카드 등) 사진 위젯</string>
+</resources>

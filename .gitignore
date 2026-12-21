@@ -12,3 +12,13 @@ photo_settings.json
 earth_settings.json
 .solo-build/
 training/
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
+android/**/*.iml
+android/**/*.apk
+android/**/*.aab
+

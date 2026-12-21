@@ -4,10 +4,16 @@
 
 ## 구성
 ```
+android/            Android 위젯 앱 (Kotlin + Jetpack Glance + WorkManager) — 자세한 설명은 docs/android-port.md
 widgets/            Windows 데스크톱 위젯 (Python/Tkinter) — 자세한 설명은 widgets/README.md
 tools/notebooklm/   NotebookLM MCP/CLI 세팅
 ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skillsetup.ps1)
 ```
+
+### android/
+- 1·2단계(공통 코어, Gemini, Earth, Photo Glance 위젯) 구현, 3단계(Orca 연동)는 임시 보류.
+- 빌드·테스트 (Gradle 캐시는 VM `$HOME/.cache/gradle` 사용):
+  `cd android && GRADLE_USER_HOME="$HOME/.cache/gradle" ./gradlew assembleDebug testDebugUnitTest --no-daemon`
 
 ### widgets/
 - `widget.py`(Gemini 위젯), `photo_widget.py`(사진 액자), `earth_widget.py`(Earth), `orca_widget.py`(Orca 브릿지: 놓은 폴더·바로가기·웹 페이지의 주소를 Orca 할 일에 추가하고, Orca 프로젝트를 상태별로 표시)
