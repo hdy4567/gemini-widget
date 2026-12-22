@@ -36,3 +36,8 @@ ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skil
   - **APK 받기**: main에 병합되면 GitHub Actions가 빌드해 Releases의 `android-latest`에 `app-debug.apk`를 올린다.
   - **APK 설치**: 내려받은 파일을 열어 설치하거나, 무선 디버깅으로 `adb pair <IP>:<페어링포트>` → `adb connect <IP>:<연결포트>` → `adb install -r app-debug.apk`.
   - **원격 VM과의 파일 교환**: 원격 VM은 로컬 폴더에 접근할 수 없으므로 main 병합 또는 GitHub Release로 전달한다.
+
+## 답변 방식
+- 결론과 기본(표준) 방법 **하나**를 먼저 알려준다. "해야 하는 것"과 "안 해도 되는 것"을 분명히 구분한다.
+- 대응법을 여러 개 늘어놓지 않는다. 지금 생긴 문제나 꼭 알아야 할 위험에만 붙인다.
+- 대응법을 적을 때는 `상황 → 할 일` 한 쌍으로 매핑해서, 상황마다 할 일 하나만 적는다.
