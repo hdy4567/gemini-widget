@@ -31,7 +31,8 @@ class EarthRepository(
     private val nominatimMutex = Mutex()
     private var lastNominatimMs = 0L
 
-    suspend fun fetchNextEarthItem(): EarthItem =
+    /** [width]x[height]: the widget size the photo has to fill. */
+    suspend fun fetchNextEarthItem(width: Int = 480, height: Int = 426): EarthItem =
         withContext(Dispatchers.IO) {
             var item: EarthItem? = null
             if (Random.nextDouble() >= CURATED_PROBABILITY) {
@@ -58,13 +59,15 @@ class EarthRepository(
             }
 
             val base = item ?: curatedItem()
-            // One zoom level deeper at twice the size: same area as the desktop widget, sharper.
-            val satBitmap = runCatching {
-                fetchMosaic(base.lat, base.lon, base.zoom + 1, SAT_W, SAT_H)
-            }.getOrNull()
+            val satBitmap = fetchPhoto(base, width, height)
             val tempC = runCatching { fetchTemperature(base.lat, base.lon) }.getOrNull()
             base.copy(image = satBitmap, tempC = tempC)
         }
+
+    /** One zoom level deeper at twice the size: same area as the desktop widget, sharper. */
+    suspend fun fetchPhoto(item: EarthItem, width: Int, height: Int): Bitmap? = runCatching {
+        fetchMosaic(item.lat, item.lon, item.zoom + 1, (width * SAT_SCALE).toInt(), (height * SAT_SCALE).toInt())
+    }.getOrNull()
 
     fun curatedItem(random: Random = Random.Default): EarthItem {
         val pick = EarthGeo.CURATED_LOCATIONS[random.nextInt(EarthGeo.CURATED_LOCATIONS.size)]
@@ -267,8 +270,6 @@ class EarthRepository(
     companion object {
         /** Satellite pixels per widget pixel. */
         const val SAT_SCALE = 2f
-        private const val SAT_W = 960
-        private const val SAT_H = 852
         private const val CURATED_PROBABILITY = 0.20
         private const val RANDOM_PICK_ATTEMPTS = 3
 
