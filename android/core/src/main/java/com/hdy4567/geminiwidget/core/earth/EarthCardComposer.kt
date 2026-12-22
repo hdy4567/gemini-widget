@@ -16,7 +16,7 @@ class EarthCardComposer(context: Context) {
         CardFonts.init(context)
     }
 
-    class Card(val bitmap: Bitmap, val clock: ClockSlot)
+    class Card(val bitmap: Bitmap, val clock: ClockPill)
 
     fun save(item: EarthItem) {
         val image = item.image
@@ -42,7 +42,7 @@ class EarthCardComposer(context: Context) {
         image = cache.loadBitmap(cache.earthSatelliteFile),
     )
 
-    fun compose(width: Int, height: Int, scale: Float, now: Instant = Instant.now()): Card {
+    fun compose(width: Int, height: Int, scale: Float, density: Float = scale, now: Instant = Instant.now()): Card {
         val item = current()
         val bitmap = EarthCardRenderer.renderCard(
             item = item,
@@ -58,6 +58,6 @@ class EarthCardComposer(context: Context) {
             satScale = EarthRepository.SAT_SCALE,
             liveClock = true,
         )
-        return Card(bitmap, EarthCardRenderer.clockSlot(item, width, height, now))
+        return Card(bitmap, EarthCardRenderer.clockPill(item, width, height, density, now))
     }
 }

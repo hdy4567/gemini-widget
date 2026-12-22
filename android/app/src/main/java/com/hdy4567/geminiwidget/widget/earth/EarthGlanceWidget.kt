@@ -74,7 +74,9 @@ private fun EarthWidgetContent() {
     val size = LocalSize.current
     val prefs = currentState<Preferences>()
     val dims = CardSize.of(context, size)
-    val card = remember(prefs[REVISION], size) { EarthCardComposer(context).compose(dims.width, dims.height, dims.scale) }
+    val metrics = context.resources.displayMetrics
+    val density = metrics.density
+    val card = remember(prefs[REVISION], size) { EarthCardComposer(context).compose(dims.width, dims.height, dims.scale, density) }
     val store = WidgetSettingsStore(context)
     val openFlights = actionStartActivity(view(EarthGeo.buildSkyscannerUrl(store.earthHomeCode, store.earthLastCountryCode)))
 
@@ -86,14 +88,16 @@ private fun EarthWidgetContent() {
             modifier = GlanceModifier.fillMaxSize().clickable(actionRunCallback<ToggleEarthControls>()),
         )
 
-        // Live local time in the gap the card leaves for it.
-        val slot = card.clock
-        val density = context.resources.displayMetrics.density
+        // Live local time. One row, so nothing overlaps when a launcher reports a slightly wrong size.
+        val pill = card.clock
         AndroidRemoteViews(
             remoteViews = RemoteViews(context.packageName, R.layout.earth_clock).apply {
-                setString(R.id.earth_clock, "setTimeZone", slot.zoneId)
-                setTextViewTextSize(R.id.earth_clock, TypedValue.COMPLEX_UNIT_DIP, slot.textSize)
-                setViewPadding(R.id.earth_clock, (slot.left * density).toInt(), (slot.textTop * density).toInt(), 0, 0)
+                setViewPadding(R.id.earth_pill, 0, (pill.top * density).toInt(), (pill.right * density).toInt(), 0)
+                setImageViewBitmap(R.id.earth_before, pill.before.apply { this.density = metrics.densityDpi })
+                setImageViewBitmap(R.id.earth_after, pill.after.apply { this.density = metrics.densityDpi })
+                setImageViewBitmap(R.id.earth_strut, pill.after)
+                setString(R.id.earth_clock, "setTimeZone", pill.zoneId)
+                setTextViewTextSize(R.id.earth_clock, TypedValue.COMPLEX_UNIT_DIP, pill.textSize)
             },
             modifier = GlanceModifier.fillMaxSize(),
         )

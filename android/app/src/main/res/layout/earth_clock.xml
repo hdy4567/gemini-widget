@@ -1,15 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextClock xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/earth_clock"
+    android:id="@+id/earth_pill"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fontFamily="sans-serif"
-    android:format12Hour="HH:mm"
-    android:format24Hour="HH:mm"
-    android:gravity="top|left"
-    android:fallbackLineSpacing="false"
-    android:includeFontPadding="false"
-    android:maxLines="1"
-    android:textColor="#FFFFFF"
-    tools:ignore="RtlHardcoded,UnusedAttribute" />
+    android:gravity="top|right"
+    android:layoutDirection="ltr"
+    android:orientation="horizontal"
+    tools:ignore="RtlHardcoded,ContentDescription,UseCompoundDrawables">
+
+    <ImageView
+        android:id="@+id/earth_before"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
+
+    <FrameLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content">
+
+        <!-- Same height as the pill, so the clock can be centred on it. -->
+        <ImageView
+            android:id="@+id/earth_strut"
+            android:layout_width="1dp"
+            android:layout_height="wrap_content"
+            android:visibility="invisible" />
+
+        <TextClock
+            android:id="@+id/earth_clock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:fallbackLineSpacing="false"
+            android:fontFamily="sans-serif"
+            android:format12Hour="HH:mm"
+            android:format24Hour="HH:mm"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="#FFFFFF"
+            tools:targetApi="p" />
+    </FrameLayout>
+
+    <ImageView
+        android:id="@+id/earth_after"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
+</LinearLayout>

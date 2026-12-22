@@ -29,15 +29,21 @@ import com.hdy4567.geminiwidget.core.render.textPaint
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/** Where a live clock view has to sit on a card rendered with `liveClock = true` (logical pixels). */
-data class ClockSlot(
-    val left: Float,
-    val textTop: Float,
+/**
+ * Contents of the local-time pill of a card rendered with `liveClock = true`: a clock view goes
+ * between [before] (icon and label) and [after] (temperature). Distances are logical pixels.
+ */
+class ClockPill(
+    val before: Bitmap,
+    val after: Bitmap,
+    val top: Float,
+    val right: Float,
     val textSize: Float,
     val zoneId: String,
 )
@@ -115,10 +121,21 @@ object EarthCardRenderer {
         }.bitmap
     }
 
-    fun clockSlot(item: EarthItem, width: Int, height: Int, now: Instant = Instant.now()): ClockSlot {
+    fun clockPill(item: EarthItem, width: Int, height: Int, scale: Float, now: Instant = Instant.now()): ClockPill {
         val p = pill(item, width, height, now, live = true)
-        val fm = p.clock.fontMetrics
-        return ClockSlot(p.clockX, p.top + (p.height - (fm.descent - fm.ascent)) / 2, p.clock.textSize, EarthGeo.localTime(item.lat, item.lon, item.countryCode, now).zone.id)
+        val h = p.height.toInt()
+        fun part(w: Float, draw: Canvas.() -> Unit) = Surface(max(1, ceil(w).toInt()), h, scale).apply { canvas.draw() }.bitmap
+        return ClockPill(
+            before = part(p.clockX - p.iconX) {
+                textMid(p.icon, 0f, h / 2f, p.iconP)
+                textMid("현지 ", p.labelX - p.iconX, h / 2f + 1, p.label)
+            },
+            after = part(p.label.measureText(p.temp)) { textMid(p.temp, 0f, h / 2f + 1, p.tempP) },
+            top = p.top,
+            right = width - p.right + px(10, scaleOf(width, height), 7),
+            textSize = p.clock.textSize,
+            zoneId = EarthGeo.localTime(item.lat, item.lon, item.countryCode, now).zone.id,
+        )
     }
 
     /** One satellite pixel is 1/[satScale] widget pixels, i.e. the photo is cropped, not zoomed. */
@@ -184,7 +201,9 @@ object EarthCardRenderer {
     private class Pill(
         val left: Float, val top: Float, val right: Float, val height: Float, val iconX: Float, val labelX: Float, val clockX: Float,
         val clockW: Float, val icon: String, val clockText: String, val temp: String, val iconP: Paint, val label: Paint, val clock: Paint,
-    )
+    ) {
+        val tempP get() = Paint(label).apply { color = Color.rgb(186, 230, 253) }
+    }
 
     private fun pill(item: EarthItem, w: Int, h: Int, now: Instant, live: Boolean): Pill {
         val k = scaleOf(w, h)
@@ -196,7 +215,7 @@ object EarthCardRenderer {
         val clock = textPaint(if (live) LIVE_CLOCK_FACE else CardFonts.din, px(13, k, 10), Color.WHITE)
         val text = EarthGeo.localTime(item.lat, item.lon, item.countryCode, now).format(DateTimeFormatter.ofPattern("HH:mm"))
         val temp = item.tempC?.let { " · ${it.roundToInt()}°C" }.orEmpty()
-        val clockW = if (live) clock.measureText("00:00") + 2 else clock.measureText(text)
+        val clockW = if (live) clock.measureText("00:00") else clock.measureText(text)
         val iconW = iconP.measureText(icon) + px(5, k, 3)
         val labelW = label.measureText("현지 ")
         val left = (w - pad - (iconW + labelW + clockW + label.measureText(temp)) - px(20, k, 14)).toInt().toFloat()
@@ -213,11 +232,12 @@ object EarthCardRenderer {
             Rect(p.left.toInt(), p.top.toInt(), p.right.toInt(), (p.top + p.height).toInt()),
             (p.height / 2).toInt().toFloat(), 6f, Color.rgb(10, 14, 22), 0.55f,
         )
+        if (live) return
         val cy = p.top + p.height / 2
         c.textMid(p.icon, p.iconX, cy, p.iconP)
         c.textMid("현지 ", p.labelX, cy + 1, p.label)
-        if (!live) c.textMid(p.clockText, p.clockX, cy, p.clock)
-        if (p.temp.isNotEmpty()) c.textMid(p.temp, p.clockX + p.clockW, cy + 1, Paint(p.label).apply { color = Color.rgb(186, 230, 253) })
+        c.textMid(p.clockText, p.clockX, cy, p.clock)
+        if (p.temp.isNotEmpty()) c.textMid(p.temp, p.clockX + p.clockW, cy + 1, p.tempP)
     }
 
     // ------------------------------------------------------------------ earth_stubs.py
