@@ -31,7 +31,7 @@ class EarthRepository(
     private val nominatimMutex = Mutex()
     private var lastNominatimMs = 0L
 
-    suspend fun fetchNextEarthItem(widthPx: Int = 640, heightPx: Int = 568): EarthItem =
+    suspend fun fetchNextEarthItem(): EarthItem =
         withContext(Dispatchers.IO) {
             var item: EarthItem? = null
             if (Random.nextDouble() >= CURATED_PROBABILITY) {
@@ -58,8 +58,9 @@ class EarthRepository(
             }
 
             val base = item ?: curatedItem()
+            // One zoom level deeper at twice the size: same area as the desktop widget, sharper.
             val satBitmap = runCatching {
-                fetchMosaic(base.lat, base.lon, base.zoom, widthPx, heightPx)
+                fetchMosaic(base.lat, base.lon, base.zoom + 1, SAT_W, SAT_H)
             }.getOrNull()
             val tempC = runCatching { fetchTemperature(base.lat, base.lon) }.getOrNull()
             base.copy(image = satBitmap, tempC = tempC)
@@ -126,7 +127,7 @@ class EarthRepository(
             if (ty !in 0 until n) continue
             for (tx in tx0..tx1) {
                 val wrappedTx = ((tx % n) + n) % n
-                val tile = runCatching { tileOrParent(wrappedTx, ty, zoom, maxUp = 2) }.getOrNull()
+                val tile = runCatching { tileOrParent(wrappedTx, ty, zoom, maxUp = 3) }.getOrNull()
                 if (tile != null) {
                     canvas.drawBitmap(
                         tile,
@@ -264,6 +265,10 @@ class EarthRepository(
     }
 
     companion object {
+        /** Satellite pixels per widget pixel. */
+        const val SAT_SCALE = 2f
+        private const val SAT_W = 960
+        private const val SAT_H = 852
         private const val CURATED_PROBABILITY = 0.20
         private const val RANDOM_PICK_ATTEMPTS = 3
 

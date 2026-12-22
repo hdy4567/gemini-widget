@@ -2,49 +2,54 @@ package com.hdy4567.geminiwidget.widget.earth
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
+import android.util.TypedValue
+import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
-import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.ContentScale
-import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.width
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
+import androidx.glance.layout.size
+import androidx.datastore.preferences.core.Preferences
+import com.hdy4567.geminiwidget.R
 import com.hdy4567.geminiwidget.core.cache.WidgetCacheManager
+import com.hdy4567.geminiwidget.core.earth.EarthCardComposer
 import com.hdy4567.geminiwidget.core.earth.EarthCardRenderer
 import com.hdy4567.geminiwidget.core.earth.EarthGeo
 import com.hdy4567.geminiwidget.core.earth.EarthRepository
-import com.hdy4567.geminiwidget.core.earth.EarthStubStyle
 import com.hdy4567.geminiwidget.core.settings.WidgetSettingsStore
 import com.hdy4567.geminiwidget.ui.EarthConfigActivity
-import com.hdy4567.geminiwidget.work.EarthUpdateWorker
+import com.hdy4567.geminiwidget.widget.CONTROLS
+import com.hdy4567.geminiwidget.widget.CardSize
+import com.hdy4567.geminiwidget.widget.Pill
+import com.hdy4567.geminiwidget.widget.PillButton
+import com.hdy4567.geminiwidget.widget.REVISION
+import com.hdy4567.geminiwidget.widget.toggleControls
 import com.hdy4567.geminiwidget.work.WidgetWorkScheduler
 
 class EarthWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -52,134 +57,81 @@ class EarthWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 class EarthGlanceWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val store = WidgetSettingsStore(context)
         val cache = WidgetCacheManager(context)
-        var cardBitmap: Bitmap? = cache.loadBitmap(cache.earthCurrentCardFile)
-
-        if (cardBitmap == null) {
-            val fallback = EarthRepository(cache).curatedItem()
-            store.earthLastPlaceName = fallback.name
-            store.earthLastCountry = fallback.country
-            store.earthLastCountryCode = fallback.countryCode
-            store.earthLastLat = fallback.lat
-            store.earthLastLon = fallback.lon
-            cardBitmap = EarthCardRenderer.renderCard(
-                item = fallback,
-                width = EarthUpdateWorker.CARD_W,
-                height = EarthUpdateWorker.CARD_H,
-                homeLat = store.earthHomeLat,
-                homeLon = store.earthHomeLon,
-                homeCode = store.earthHomeCode,
-                stubStyle = EarthStubStyle.fromKey(store.earthStubStyle),
-            )
-            cache.savePng(cache.earthCurrentCardFile, cardBitmap)
-            WidgetWorkScheduler.enqueueEarthRefreshNow(context)
+        if (WidgetSettingsStore(context).earthLastPlaceName.isEmpty()) {
+            EarthCardComposer(context).save(EarthRepository(cache).curatedItem())
         }
-
-        val earthUrl = EarthGeo.buildGoogleEarthUrl(store.earthLastLat, store.earthLastLon)
-        val flightUrl = EarthGeo.buildSkyscannerUrl(store.earthHomeCode, store.earthLastCountryCode)
-
-        provideContent {
-            EarthWidgetContent(
-                context = context,
-                bitmap = cardBitmap,
-                placeName = store.earthLastPlaceName,
-                earthUrl = earthUrl,
-                flightUrl = flightUrl,
-            )
-        }
+        if (!cache.earthSatelliteFile.exists()) WidgetWorkScheduler.enqueueEarthRefreshNow(context)
+        provideContent { EarthWidgetContent() }
     }
 }
 
 @Composable
-private fun EarthWidgetContent(
-    context: Context,
-    bitmap: Bitmap?,
-    placeName: String,
-    earthUrl: String,
-    flightUrl: String,
-) {
-    val openEarthIntent = Intent(Intent.ACTION_VIEW, Uri.parse(earthUrl)).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    val openFlightIntent = Intent(Intent.ACTION_VIEW, Uri.parse(flightUrl)).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    val openConfigIntent = Intent(context, EarthConfigActivity::class.java)
+private fun EarthWidgetContent() {
+    val context = LocalContext.current
+    val size = LocalSize.current
+    val prefs = currentState<Preferences>()
+    val dims = CardSize.of(context, size)
+    val card = remember(prefs[REVISION], size) { EarthCardComposer(context).compose(dims.width, dims.height, dims.scale) }
+    val store = WidgetSettingsStore(context)
+    val openFlights = actionStartActivity(view(EarthGeo.buildSkyscannerUrl(store.earthHomeCode, store.earthLastCountryCode)))
 
-    Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .background(ColorProvider(Color(0xFF131722)))
-            .cornerRadius(20.dp),
-    ) {
-        if (bitmap != null) {
-            Image(
-                provider = ImageProvider(bitmap),
-                contentDescription = placeName.ifEmpty { "Earth satellite view" },
-                contentScale = ContentScale.Crop,
-                modifier = GlanceModifier
-                    .fillMaxSize()
-                    .clickable(actionStartActivity(openEarthIntent)),
+    Box(modifier = GlanceModifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
+        Image(
+            provider = ImageProvider(card.bitmap),
+            contentDescription = store.earthLastPlaceName,
+            contentScale = ContentScale.FillBounds,
+            modifier = GlanceModifier.fillMaxSize().clickable(actionRunCallback<ToggleEarthControls>()),
+        )
+
+        // Live local time in the gap the card leaves for it.
+        val slot = card.clock
+        Box(modifier = GlanceModifier.padding(start = slot.left.dp, top = slot.top.dp)) {
+            AndroidRemoteViews(
+                remoteViews = RemoteViews(context.packageName, R.layout.earth_clock).apply {
+                    setString(R.id.earth_clock, "setTimeZone", slot.zoneId)
+                    setTextViewTextSize(R.id.earth_clock, TypedValue.COMPLEX_UNIT_DIP, slot.textSize)
+                },
+                modifier = GlanceModifier.size(slot.width.dp, slot.height.dp),
             )
-        } else {
-            Column(
-                modifier = GlanceModifier.fillMaxSize().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "🛰 위성 사진 불러오는 중...",
-                    style = TextStyle(color = ColorProvider(Color(0xFFF0F9FF)), fontSize = 13.sp),
-                )
+        }
+
+        // The whole boarding-pass stub opens the flight search.
+        Column(modifier = GlanceModifier.fillMaxSize()) {
+            Spacer(modifier = GlanceModifier.defaultWeight())
+            Box(
+                modifier = GlanceModifier.fillMaxWidth()
+                    .height(EarthCardRenderer.stubHeight(dims.width, dims.height).dp)
+                    .clickable(openFlights),
+            ) {}
+        }
+
+        if (prefs[CONTROLS] == true) {
+            Box(modifier = GlanceModifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.TopEnd) {
+                Pill {
+                    PillButton("🎨", actionStartActivity(Intent(context, EarthConfigActivity::class.java)))
+                    PillButton("🔄", actionRunCallback<RefreshEarthAction>())
+                    PillButton("✈️", openFlights)
+                    PillButton("🌐", actionStartActivity(view(EarthGeo.buildGoogleEarthUrl(store.earthLastLat, store.earthLastLon))))
+                }
             }
         }
-
-        // Top-right subtle action overlay
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            horizontalAlignment = Alignment.End,
-            verticalAlignment = Alignment.Top,
-        ) {
-            ActionPill("✈", actionStartActivity(openFlightIntent))
-            Spacer(modifier = GlanceModifier.width(4.dp))
-            ActionPill("🔄", actionRunCallback<RefreshEarthAction>())
-            Spacer(modifier = GlanceModifier.width(4.dp))
-            ActionPill("🎨", actionStartActivity(openConfigIntent))
-        }
     }
 }
 
-@Composable
-private fun ActionPill(label: String, onClick: androidx.glance.action.Action) {
-    Box(
-        modifier = GlanceModifier
-            .background(ColorProvider(Color(0xAA121722)))
-            .cornerRadius(10.dp)
-            .clickable(onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = TextStyle(
-                color = ColorProvider(Color(0xFFD8DEE9)),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-        )
+private fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+class ToggleEarthControls : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        EarthGlanceWidget().toggleControls(context, glanceId)
     }
 }
 
 class RefreshEarthAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters,
-    ) {
-        WidgetWorkScheduler.enqueueEarthRefreshNow(context, rerenderOnly = false)
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        WidgetWorkScheduler.enqueueEarthRefreshNow(context)
     }
 }

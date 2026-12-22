@@ -23,15 +23,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -58,12 +57,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.appwidget.updateAll
+import com.hdy4567.geminiwidget.widget.refreshAll
 import com.hdy4567.geminiwidget.core.gemini.GeminiResult
 import com.hdy4567.geminiwidget.core.gemini.GeminiStatusTone
 import com.hdy4567.geminiwidget.core.gemini.GeminiWebApiClient
@@ -124,9 +129,22 @@ private fun GeminiPopupScreen(
 
     fun submitPrompt(text: String) {
         val clean = text.trim()
-        if (clean.isEmpty() || isLoading) {
+        if (isLoading) return
+        if (clean.isEmpty()) {
             statusText = "⚠️ 질문을 먼저 입력해주세요"
             statusTone = GeminiStatusTone.WARNING
+            return
+        }
+        if (store.apiKey.isBlank()) {
+            // Same as the desktop widget without a key: hand the question to the web page.
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Gemini Prompt", clean))
+            promptText = ""
+            statusText = "📋 질문을 복사했어요. Gemini 웹에 붙여넣으세요"
+            statusTone = GeminiStatusTone.INFO
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(store.targetUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
             return
         }
         isLoading = true
@@ -161,7 +179,7 @@ private fun GeminiPopupScreen(
                     statusTone = GeminiStatusTone.ERROR
                 }
             }
-            GeminiGlanceWidget().updateAll(context)
+            GeminiGlanceWidget().refreshAll(context)
             isLoading = false
         }
     }
@@ -175,8 +193,8 @@ private fun GeminiPopupScreen(
         contentAlignment = Alignment.Center,
     ) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = GeminiPalette.BgSurface),
             border = BorderStroke(1.5.dp, GeminiPalette.Outline),
         ) {
@@ -244,7 +262,15 @@ private fun GeminiPopupScreen(
                         OutlinedTextField(
                             value = promptText,
                             onValueChange = { promptText = it },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+                                val enter = e.key == Key.Enter || e.key == Key.NumPadEnter
+                                if (enter && !e.isShiftPressed) {
+                                    if (e.type == KeyEventType.KeyDown) submitPrompt(promptText)
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                             placeholder = { Text("Gemini에게 물어볼 내용을 입력하세요...", color = GeminiPalette.TextMuted) },
                             minLines = 3,
                             maxLines = 5,
@@ -290,8 +316,6 @@ private fun GeminiPopupScreen(
                                         color = GeminiPalette.OnPrimary,
                                     )
                                 } else {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text("전송 ✦", fontWeight = FontWeight.Bold)
                                 }
                             }
@@ -299,47 +323,33 @@ private fun GeminiPopupScreen(
 
                         if (responseText.isNotBlank()) {
                             Spacer(modifier = Modifier.height(12.dp))
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = GeminiPalette.BgCard),
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    if (lastPromptTitle.isNotBlank()) {
-                                        Text(
-                                            text = "✨ $lastPromptTitle",
-                                            color = GeminiPalette.Primary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
+                            Column(modifier = Modifier.fillMaxWidth().background(AnswerBg)) {
+                                Text(
+                                    text = "✨ Gemini: ${lastPromptTitle.take(16)}...",
+                                    color = AnswerBlue,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.fillMaxWidth().background(AnswerHeader).padding(8.dp),
+                                )
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                                        .verticalScroll(rememberScrollState()).padding(10.dp),
+                                ) {
+                                    Text(responseText, color = AnswerText, fontSize = 13.sp, lineHeight = 19.sp)
+                                }
+                                Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                                    AnswerButton("📋 답변 복사", AnswerBlue, Color(0xFF131314)) {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Gemini Response", responseText))
+                                        statusText = "📋 답변 복사 완료!"
+                                        statusTone = GeminiStatusTone.SUCCESS
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 220.dp)
-                                            .verticalScroll(rememberScrollState()),
-                                    ) {
-                                        Text(
-                                            text = responseText,
-                                            color = GeminiPalette.TextMain,
-                                            fontSize = 13.sp,
-                                            lineHeight = 19.sp,
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    AnswerButton("🌐 웹에서 열기", Color(0xFF3C4043), AnswerText) {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(store.targetUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                         )
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Gemini Response", responseText))
-                                            statusText = "📋 답변 복사 완료!"
-                                            statusTone = GeminiStatusTone.SUCCESS
-                                        },
-                                    ) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("답변 복사")
                                     }
                                 }
                             }
@@ -423,7 +433,7 @@ private fun GeminiPopupScreen(
                                     store.geminiModel = modelInput
                                     statusText = if (store.apiKey.isNotBlank()) "🔑 API 키 저장됨" else "API 키가 비어 있습니다"
                                     statusTone = GeminiStatusTone.SUCCESS
-                                    scope.launch { GeminiGlanceWidget().updateAll(context) }
+                                    scope.launch { GeminiGlanceWidget().refreshAll(context) }
                                     selectedTab = GeminiPromptActivity.TAB_ASK
                                 },
                             ) {
@@ -446,4 +456,20 @@ private fun GeminiPopupScreen(
             }
         }
     }
+}
+
+private val AnswerBg = Color(0xFF1E1F20)
+private val AnswerHeader = Color(0xFF282A2C)
+private val AnswerBlue = Color(0xFF8AB4F8)
+private val AnswerText = Color(0xFFE3E3E3)
+
+@Composable
+private fun AnswerButton(label: String, bg: Color, fg: Color, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = fg,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.clickable(onClick = onClick).background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }

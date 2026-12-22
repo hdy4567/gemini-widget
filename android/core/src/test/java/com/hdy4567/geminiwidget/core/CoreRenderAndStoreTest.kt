@@ -93,8 +93,15 @@ class CoreRenderAndStoreTest {
         }
 
         val last = PhotoFrameRenderer.render(PhotoFrameShape.POLAROID, photo, 320, 240)
-        cache.savePng(cache.photoCurrentRenderedFile, last)
-        assertTrue(cache.photoCurrentRenderedFile.exists())
-        assertNotNull(cache.loadBitmap(cache.photoCurrentRenderedFile))
+        cache.savePng(cache.earthSatelliteFile, last)
+        assertTrue(cache.earthSatelliteFile.exists())
+        assertNotNull(cache.loadBitmap(cache.earthSatelliteFile))
+    }
+
+    @Test
+    fun tripDayCountsFromTheEarliestPhoto() {
+        val all = listOf("2026.12.21", "2026.12.19", "2026.12.25")
+        assertEquals(1, PhotoFrameRenderer.tripDay("2026.12.19", all))
+        assertEquals(3, PhotoFrameRenderer.tripDay("2026.12.21", all))
     }
 }

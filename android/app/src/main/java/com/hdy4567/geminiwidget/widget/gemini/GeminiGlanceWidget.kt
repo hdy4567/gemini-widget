@@ -1,7 +1,5 @@
 package com.hdy4567.geminiwidget.widget.gemini
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,20 +7,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
-import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
+import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
+import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -37,247 +37,125 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.hdy4567.geminiwidget.R
 import com.hdy4567.geminiwidget.core.settings.WidgetSettingsStore
+import com.hdy4567.geminiwidget.ui.GeminiPalette
 import com.hdy4567.geminiwidget.ui.GeminiPromptActivity
+import com.hdy4567.geminiwidget.widget.REVISION
 
 class GeminiWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = GeminiGlanceWidget()
 }
 
 class GeminiGlanceWidget : GlanceAppWidget() {
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val store = WidgetSettingsStore(context)
-        val hasApiKey = store.apiKey.isNotBlank()
-        val lastPrompt = store.lastPrompt
-        val lastResponse = store.lastResponse
-        val lastStatus = store.lastStatus
-        val targetUrl = store.targetUrl
+    override val sizeMode = SizeMode.Exact
 
-        provideContent {
-            GeminiWidgetContent(
-                context = context,
-                hasApiKey = hasApiKey,
-                lastPrompt = lastPrompt,
-                lastResponse = lastResponse,
-                lastStatus = lastStatus,
-                targetUrl = targetUrl,
-            )
-        }
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        provideContent { GeminiWidgetContent() }
     }
 }
 
+/**
+ * Same layout as widgets/widget.py. Android widgets cannot hold a text field, so the input box
+ * opens the popup; window-only buttons (desktop pin, always on top, minimise, close) are left out.
+ */
 @Composable
-private fun GeminiWidgetContent(
-    context: Context,
-    hasApiKey: Boolean,
-    lastPrompt: String,
-    lastResponse: String,
-    lastStatus: String,
-    targetUrl: String,
-) {
-    val bgSurface = ColorProvider(Color(0xFF1D1B26))
-    val bgCard = ColorProvider(Color(0xFF292536))
-    val primary = ColorProvider(Color(0xFFD0BCFF))
-    val onPrimary = ColorProvider(Color(0xFF381E72))
-    val textMain = ColorProvider(Color(0xFFF3EDF7))
-    val textMuted = ColorProvider(Color(0xFFCAC4D0))
-    val outline = ColorProvider(Color(0xFFA855F7))
-
-    val openPromptIntent = Intent(context, GeminiPromptActivity::class.java)
-    val openKeyIntent = Intent(context, GeminiPromptActivity::class.java).apply {
-        putExtra(GeminiPromptActivity.EXTRA_OPEN_TAB, GeminiPromptActivity.TAB_API_KEY)
-    }
-    val openMemosIntent = Intent(context, GeminiPromptActivity::class.java).apply {
-        putExtra(GeminiPromptActivity.EXTRA_OPEN_TAB, GeminiPromptActivity.TAB_MEMOS)
-    }
-    val openWebIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+private fun GeminiWidgetContent() {
+    val context = LocalContext.current
+    val height = LocalSize.current.height
+    currentState<Preferences>()[REVISION] // re-read the settings below on every refresh
+    val store = WidgetSettingsStore(context)
+    fun popup(tab: Int) = actionStartActivity(
+        // A distinct data URI per tab: otherwise the buttons would share one PendingIntent.
+        Intent(context, GeminiPromptActivity::class.java)
+            .setData(Uri.parse("geminiwidget://popup/$tab"))
+            .putExtra(GeminiPromptActivity.EXTRA_OPEN_TAB, tab),
+    )
+    val ask = popup(GeminiPromptActivity.TAB_ASK)
+    val web = actionStartActivity(
+        Intent(Intent.ACTION_VIEW, Uri.parse(store.targetUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
 
     Column(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .background(bgSurface)
-            .cornerRadius(24.dp)
-            .padding(14.dp),
+        modifier = GlanceModifier.fillMaxSize()
+            .background(ImageProvider(R.drawable.widget_card))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        // Header Bar
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "✦ Gemini",
-                style = TextStyle(
-                    color = primary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-            Spacer(modifier = GlanceModifier.defaultWeight())
-            HeaderChip("📝", bgCard, textMain, actionStartActivity(openMemosIntent))
-            Spacer(modifier = GlanceModifier.width(6.dp))
-            HeaderChip(
-                label = if (hasApiKey) "🔑" else "🔑!",
-                bg = bgCard,
-                fg = if (hasApiKey) textMain else ColorProvider(Color(0xFFF28B82)),
-                onClick = actionStartActivity(openKeyIntent),
-            )
-            Spacer(modifier = GlanceModifier.width(6.dp))
-            HeaderChip("🌐", bgCard, textMain, actionStartActivity(openWebIntent))
+        Box(modifier = GlanceModifier.fillMaxWidth().height(34.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = GlanceModifier.width(32.dp).height(4.dp).background(HANDLE).cornerRadius(2.dp)) {}
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label("✦", GeminiPalette.Primary, 16f, bold = true)
+                Spacer(modifier = GlanceModifier.width(4.dp))
+                Label("Gemini", GeminiPalette.TextMain, 13.3f, bold = true)
+                Spacer(modifier = GlanceModifier.defaultWeight())
+                HeaderIcon("📝", popup(GeminiPromptActivity.TAB_MEMOS))
+                HeaderIcon("🔑", popup(GeminiPromptActivity.TAB_API_KEY))
+            }
         }
 
+        Label(store.lastStatus, GeminiPalette.TextMuted, 10.7f)
+        Spacer(modifier = GlanceModifier.height(4.dp))
+
+        Row(modifier = GlanceModifier.fillMaxWidth().clickable(web), verticalAlignment = Alignment.CenterVertically) {
+            Label("🌐", GeminiPalette.TextMuted, 10.7f)
+            Spacer(modifier = GlanceModifier.width(5.dp))
+            Box(modifier = GlanceModifier.defaultWeight().background(ColorProvider(GeminiPalette.BgCard)).padding(horizontal = 4.dp, vertical = 3.dp)) {
+                Label(store.targetUrl, GeminiPalette.TextMuted, 10.7f)
+            }
+        }
         Spacer(modifier = GlanceModifier.height(6.dp))
 
-        // Status Chip
-        Text(
-            text = lastStatus,
-            maxLines = 1,
-            style = TextStyle(
-                color = textMuted,
-                fontSize = 11.sp,
-            ),
-        )
-
-        Spacer(modifier = GlanceModifier.height(8.dp))
-
-        // Prompt Input Launcher Box (tapping opens floating popup input Activity)
         Box(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .background(bgCard)
-                .cornerRadius(14.dp)
-                .clickable(actionStartActivity(openPromptIntent))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = GlanceModifier.fillMaxWidth().defaultWeight()
+                .background(ImageProvider(R.drawable.widget_input))
+                .clickable(ask)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
-            Column(modifier = GlanceModifier.fillMaxWidth()) {
-                Text(
-                    text = if (lastPrompt.isNotBlank()) "Q. $lastPrompt" else "Gemini에게 물어볼 내용을 입력하세요...",
-                    maxLines = 2,
-                    style = TextStyle(
-                        color = if (lastPrompt.isNotBlank()) textMain else textMuted,
-                        fontSize = 12.sp,
-                    ),
-                )
-            }
+            Label("Gemini에게 물어볼 내용을 입력하세요...", GeminiPalette.TextMuted, 13.3f, lines = 2)
         }
 
-        if (lastResponse.isNotBlank()) {
-            Spacer(modifier = GlanceModifier.height(8.dp))
-            Column(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .defaultWeight()
-                    .background(bgCard)
-                    .cornerRadius(12.dp)
-                    .clickable(actionStartActivity(openPromptIntent))
-                    .padding(10.dp),
-            ) {
-                Text(
-                    text = lastResponse,
-                    maxLines = 4,
-                    style = TextStyle(
-                        color = textMain,
-                        fontSize = 11.sp,
-                    ),
-                )
-            }
-        } else {
-            Spacer(modifier = GlanceModifier.defaultWeight())
-        }
-
-        Spacer(modifier = GlanceModifier.height(8.dp))
-
-        // Bottom Action Row
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (lastResponse.isNotBlank()) {
-                Box(
-                    modifier = GlanceModifier
-                        .background(bgCard)
-                        .cornerRadius(12.dp)
-                        .clickable(
-                            actionRunCallback<CopyResponseAction>(
-                                actionParametersOf(CopyResponseAction.PARAM_TEXT to lastResponse),
-                            ),
-                        )
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = "📋 복사",
-                        style = TextStyle(color = textMain, fontSize = 11.sp),
-                    )
-                }
-            } else {
-                Text(
-                    text = "탭하여 팝업 입력창 열기",
-                    style = TextStyle(color = outline, fontSize = 11.sp),
-                )
-            }
-
-            Spacer(modifier = GlanceModifier.defaultWeight())
-
+        // Extra room (the desktop widget has a fixed height): keep the last answer in view.
+        if (height > 300.dp && store.lastResponse.isNotBlank()) {
+            Spacer(modifier = GlanceModifier.height(6.dp))
             Box(
-                modifier = GlanceModifier
-                    .background(primary)
-                    .cornerRadius(14.dp)
-                    .clickable(actionStartActivity(openPromptIntent))
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight()
+                    .background(ColorProvider(ANSWER_BG)).clickable(ask).padding(8.dp),
             ) {
-                Text(
-                    text = "질문하기 ✦",
-                    style = TextStyle(
-                        color = onPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
+                Label(store.lastResponse, ANSWER_TEXT, 12f, lines = 12)
+            }
+        }
+
+        Row(modifier = GlanceModifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label("Enter 전송 | Shift+Enter 줄바꿈", GeminiPalette.TextMuted, 9.3f)
+            Spacer(modifier = GlanceModifier.defaultWeight())
+            Box(
+                modifier = GlanceModifier.background(ImageProvider(R.drawable.widget_send)).clickable(ask)
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
+            ) {
+                Label("전송 ✦", GeminiPalette.OnPrimary, 12f, bold = true)
             }
         }
     }
 }
+
+private val HANDLE = ColorProvider(Color(0xFF9A82DB))
+private val ANSWER_BG = Color(0xFF1E1F20)
+private val ANSWER_TEXT = Color(0xFFE3E3E3)
 
 @Composable
-private fun HeaderChip(
-    label: String,
-    bg: ColorProvider,
-    fg: ColorProvider,
-    onClick: androidx.glance.action.Action,
-) {
-    Box(
-        modifier = GlanceModifier
-            .background(bg)
-            .cornerRadius(10.dp)
-            .clickable(onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = TextStyle(color = fg, fontSize = 12.sp),
-        )
-    }
-}
+private fun Label(text: String, color: Color, size: Float, bold: Boolean = false, lines: Int = 1) = Text(
+    text = text,
+    maxLines = lines,
+    style = TextStyle(
+        color = ColorProvider(color),
+        fontSize = size.sp,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+    ),
+)
 
-class CopyResponseAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters,
-    ) {
-        val text = parameters[PARAM_TEXT].orEmpty()
-        if (text.isNotBlank()) {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Gemini Response", text))
-            val store = WidgetSettingsStore(context)
-            store.lastStatus = "📋 답변 복사 완료!"
-            GeminiGlanceWidget().update(context, glanceId)
-        }
-    }
-
-    companion object {
-        val PARAM_TEXT = ActionParameters.Key<String>("response_text")
+@Composable
+private fun HeaderIcon(label: String, onClick: Action) {
+    Box(modifier = GlanceModifier.clickable(onClick).padding(horizontal = 5.dp, vertical = 5.dp)) {
+        Label(label, GeminiPalette.TextMuted, 12f)
     }
 }
