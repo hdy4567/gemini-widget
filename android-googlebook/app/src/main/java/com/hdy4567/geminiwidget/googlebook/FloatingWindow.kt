@@ -54,13 +54,14 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
 
     /**
      * An overlay that can take the keyboard keeps it from every app below, so text windows only
-     * hold the focus from the click into them until the next click elsewhere.
+     * hold the focus from the click into them until the next click elsewhere. Android reports
+     * outside clicks only to windows above the clicked one, hence [focus] clears the others itself.
      */
     private val root = object : FrameLayout(context) {
         @SuppressLint("ClickableViewAccessibility")
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
             if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) setFocus(false)
-            if (e.actionMasked == MotionEvent.ACTION_DOWN && kind.takesText) setFocus(true)
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) focus()
             return super.dispatchTouchEvent(e)
         }
 
@@ -86,7 +87,7 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
         manager.addView(root, params)
         registry.currentState = Lifecycle.State.RESUMED
         Windows.open[kind] = this
-        if (focus && kind.takesText) setFocus(true)
+        if (focus) focus()
     }
 
     fun close() {
@@ -96,6 +97,7 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
     }
 
     fun focus() {
+        Windows.open.values.forEach { if (it is FloatingWindow && it !== this) it.setFocus(false) }
         if (kind.takesText) setFocus(true)
     }
 

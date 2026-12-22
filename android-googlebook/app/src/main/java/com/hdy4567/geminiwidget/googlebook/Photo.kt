@@ -217,7 +217,7 @@ fun PhotoPanel(host: WindowHost) {
             Pill(Modifier.align(Alignment.BottomCenter).padding(12.dp)) {
                 Text(s.status, color = Color(0xFF9AA5B1), fontSize = 10.7.sp, maxLines = 1, modifier = Modifier.padding(start = 8.dp, end = 4.dp))
                 IconBtn("◀", size = 10.7f) { s.step(-1) }
-                IconBtn(if (s.paused) "▶" else "⏸\uFE0E", size = 10.7f) { s.paused = !s.paused }
+                IconBtn(if (s.paused) "▶" else "❚❚", size = 10.7f) { s.paused = !s.paused }
                 IconBtn("▶", size = 10.7f) { s.step(1) }
             }
             ResizeGrip(host, t.locked, Modifier.align(Alignment.BottomEnd).padding(8.dp))

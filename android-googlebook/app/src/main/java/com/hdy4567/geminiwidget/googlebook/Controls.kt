@@ -6,6 +6,7 @@ import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -34,7 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -70,6 +78,23 @@ class Hover {
     var taps by mutableIntStateOf(0)
     var tapped by mutableStateOf(false)
     val shown get() = mouse || tapped
+
+    /** There is one mouse: entering a window is leaving the previous one. */
+    fun enter(at: Float) {
+        if (under !== this) under?.leave()
+        under = this
+        mouse = true
+        y = at
+    }
+
+    fun leave() {
+        mouse = false
+        y = -1f
+    }
+
+    private companion object {
+        var under: Hover? = null
+    }
 }
 
 @Composable
@@ -91,8 +116,8 @@ fun Modifier.trackHover(h: Hover) = pointerInput(h) {
             val c = e.changes.firstOrNull() ?: continue
             if (c.type != PointerType.Mouse) continue
             when (e.type) {
-                PointerEventType.Exit -> { h.mouse = false; h.y = -1f }
-                else -> { h.mouse = true; h.y = c.position.y / density }
+                PointerEventType.Exit -> h.leave()
+                else -> h.enter(c.position.y / density)
             }
         }
     }
@@ -257,7 +282,13 @@ fun Menu(state: MenuState, bg: Color = PillBg, hover: Color = PillHover, fg: Col
         }
     }
     Popup(popupPositionProvider = place, onDismissRequest = { state.items = null }, properties = PopupProperties(focusable = true, clippingEnabled = false)) {
-        Column(Modifier.width(230.dp).heightIn(max = 460.dp).background(bg).border(1.dp, PillEdge).padding(vertical = 3.dp).verticalScroll(rememberScrollState())) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        Column(Modifier.onPreviewKeyEvent { e ->
+            if (e.key != Key.Escape) return@onPreviewKeyEvent false
+            if (e.type == KeyEventType.KeyUp) state.items = null
+            true
+        }.focusRequester(focus).focusable().width(230.dp).heightIn(max = 460.dp).background(bg).border(1.dp, PillEdge).padding(vertical = 3.dp).verticalScroll(rememberScrollState())) {
             for (item in items) {
                 if (item == null) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(1.dp).background(PillEdge))
