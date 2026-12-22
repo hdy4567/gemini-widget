@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:name=".GeminiWidgetApplication"
+        android:allowBackup="true"
+        android:icon="@drawable/ic_gemini_widget"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_gemini_widget"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.GeminiWidget">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.GeminiPromptActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.GeminiWidget.PopupDialog"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
+        <activity
+            android:name=".ui.EarthConfigActivity"
+            android:exported="true"
+            android:label="@string/earth_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.PhotoConfigActivity"
+            android:exported="true"
+            android:label="@string/photo_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".widget.gemini.GeminiWidgetReceiver"
+            android:exported="true"
+            android:label="@string/gemini_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/gemini_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.earth.EarthWidgetReceiver"
+            android:exported="true"
+            android:label="@string/earth_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/earth_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.photo.PhotoWidgetReceiver"
+            android:exported="true"
+            android:label="@string/photo_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/photo_widget_info" />
+        </receiver>
+
+    </application>
+</manifest>
