@@ -1,796 +1,670 @@
 package com.hdy4567.geminiwidget.core.photo
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Typeface
-import java.text.SimpleDateFormat
-import java.util.Date
+import android.graphics.Shader
+import com.hdy4567.geminiwidget.core.render.CLEAR
+import com.hdy4567.geminiwidget.core.render.CardFonts
+import com.hdy4567.geminiwidget.core.render.Surface
+import com.hdy4567.geminiwidget.core.render.blur
+import com.hdy4567.geminiwidget.core.render.fill
+import com.hdy4567.geminiwidget.core.render.hDashes
+import com.hdy4567.geminiwidget.core.render.luma
+import com.hdy4567.geminiwidget.core.render.mix
+import com.hdy4567.geminiwidget.core.render.outline
+import com.hdy4567.geminiwidget.core.render.photo
+import com.hdy4567.geminiwidget.core.render.px
+import com.hdy4567.geminiwidget.core.render.ring
+import com.hdy4567.geminiwidget.core.render.scaleOf
+import com.hdy4567.geminiwidget.core.render.shrinkFor
+import com.hdy4567.geminiwidget.core.render.stroke
+import com.hdy4567.geminiwidget.core.render.textMid
+import com.hdy4567.geminiwidget.core.render.textPaint
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Android Bitmap/Canvas port of photo frame renderers from widgets/photo_widget.py,
- * stamp_frames.py, craft_frames.py, and travel_frames.py.
+ * Port of the photo frames in widgets/photo_widget.py, stamp_frames.py, craft_frames.py and
+ * travel_frames.py. [render]'s width/height are the desktop widget's pixels; `scale` only adds
+ * resolution, so every number below is the one used by the original.
  */
 object PhotoFrameRenderer {
-
-    private val WEEKDAY_KO = arrayOf("일", "월", "화", "수", "목", "금", "토")
-    private val WEEKDAY_EN = arrayOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+    private const val WEEKDAY_KO = "월화수목금토일"
+    private val WEEKDAY_EN = arrayOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
     private val MONTH_EN = arrayOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+    private val DATE = DateTimeFormatter.ofPattern("yyyy.MM.dd", Locale.US)
+    private val GREY = Color.rgb(128, 128, 128)
 
-    private fun scaleFactor(w: Int, h: Int): Float = min(w, h) / 232f
-    private fun px(base: Float, k: Float, minPx: Int = 1): Int = max(minPx, (base * k).roundToInt())
+    fun parseDate(date: String): LocalDate? = runCatching { LocalDate.parse(date, DATE) }.getOrNull()
+
+    /** 1-based day of the trip: days since the earliest photo of the set (travel_frames.trip_day). */
+    fun tripDay(current: String, all: List<String>): Int {
+        val cur = parseDate(current) ?: return 1
+        val first = all.mapNotNull { parseDate(it) }.minOrNull() ?: return 1
+        return (cur.toEpochDay() - first.toEpochDay()).toInt() + 1
+    }
 
     fun render(
         shape: PhotoFrameShape,
         photo: Bitmap,
-        width: Int = 640,
-        height: Int = 480,
+        width: Int = 312,
+        height: Int = 232,
         dateStr: String = "",
         index: Int = 1,
         tripDay: Int = 1,
         stripExtras: List<Bitmap> = emptyList(),
+        scale: Float = 1f,
+        seed: Int = 1,
     ): Bitmap {
-        val date = dateStr.ifEmpty { SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date()) }
-        val parsedDate = parseDate(date)
+        val date = dateStr.ifEmpty { LocalDate.now().format(DATE) }
+        val dt = parseDate(date)
+        val s = Surface(width, height, scale)
+        val img = shrinkFor(photo, s.bitmap.width, s.bitmap.height)
         return when (shape) {
-            PhotoFrameShape.ROUNDED -> renderMaskedShape(photo, width, height) { c, w, h, p ->
-                val r = px(26f, scaleFactor(w, h), 14).toFloat()
-                c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, p)
-            }
-            PhotoFrameShape.CIRCLE -> renderMaskedShape(photo, width, height) { c, w, h, p ->
-                val d = min(w, h).toFloat()
-                val ox = (w - d) / 2f
-                val oy = (h - d) / 2f
-                c.drawOval(RectF(ox, oy, ox + d, oy + d), p)
-            }
-            PhotoFrameShape.PILL -> renderMaskedShape(photo, width, height) { c, w, h, p ->
-                val r = min(w, h) / 2f
-                c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, p)
-            }
-            PhotoFrameShape.FLOWER -> renderMaskedShape(photo, width, height) { c, w, h, p ->
-                c.drawPath(flowerPath(w, h), p)
-            }
-            PhotoFrameShape.HEXAGON -> renderMaskedShape(photo, width, height) { c, w, h, p ->
-                c.drawPath(hexagonPath(w, h), p)
-            }
-            PhotoFrameShape.ARCH -> renderArch(photo, width, height)
-            PhotoFrameShape.POLAROID -> renderPolaroid(photo, width, height, date)
-            PhotoFrameShape.FILM -> renderFilm(photo, width, height)
-            PhotoFrameShape.STAMP -> renderStamp(photo, width, height, date, "430", withPostmark = false)
-            PhotoFrameShape.POSTMARK -> renderStamp(photo, width, height, date, "430", withPostmark = true)
-            PhotoFrameShape.AIRMAIL -> renderAirmail(photo, width, height, date)
-            PhotoFrameShape.TICKET -> renderTicket(photo, width, height, date, index)
-            PhotoFrameShape.TAPE -> renderTape(photo, width, height, date, index)
-            PhotoFrameShape.TAG -> renderTag(photo, width, height, date)
-            PhotoFrameShape.TRAVEL_CARD -> renderTravelCard(photo, width, height, parsedDate, tripDay)
-            PhotoFrameShape.BOARDING -> renderBoarding(photo, width, height, parsedDate, tripDay)
-            PhotoFrameShape.GLASS -> renderGlass(photo, width, height, parsedDate)
-            PhotoFrameShape.FILM_DATE -> renderFilmDate(photo, width, height, parsedDate)
-            PhotoFrameShape.PASSPORT -> renderPassport(photo, width, height, parsedDate)
-            PhotoFrameShape.STRIP -> renderStrip(listOf(photo) + stripExtras, width, height, parsedDate)
-        }
+            PhotoFrameShape.POLAROID -> polaroid(s, img, date)
+            PhotoFrameShape.FILM -> film(s, img)
+            PhotoFrameShape.STAMP -> stamp(s, img, date)
+            PhotoFrameShape.POSTMARK -> postmark(s, img, date, seed)
+            PhotoFrameShape.AIRMAIL -> airmail(s, img, date)
+            PhotoFrameShape.TICKET -> ticket(s, img, date, index)
+            PhotoFrameShape.TAPE -> tape(s, img, date, seed)
+            PhotoFrameShape.TAG -> tag(s, img, date)
+            PhotoFrameShape.TRAVEL_CARD -> travelCard(s, img, dt, tripDay)
+            PhotoFrameShape.BOARDING -> boarding(s, img, dt, tripDay)
+            PhotoFrameShape.GLASS -> glass(s, img, dt)
+            PhotoFrameShape.FILM_DATE -> filmDate(s, img, dt)
+            PhotoFrameShape.PASSPORT -> passport(s, img, dt, seed)
+            PhotoFrameShape.STRIP -> strip(s, listOf(img) + stripExtras, dt)
+            else -> cutout(shape, s, img)
+        }.bitmap
     }
 
-    private fun renderMaskedShape(
-        photo: Bitmap,
-        w: Int,
-        h: Int,
-        drawMask: (Canvas, Int, Int, Paint) -> Unit,
-    ): Bitmap {
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        drawMask(canvas, w, h, maskPaint)
-        val srcPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+    // ------------------------------------------------------------------ photo_widget.py
+    private fun cutout(shape: PhotoFrameShape, s: Surface, img: Bitmap): Surface {
+        val w = s.w.toFloat()
+        val h = s.h.toFloat()
+        val d = min(w, h)
+        s.canvas.photo(img, Rect(0, 0, s.w, s.h))
+        val arch = archPath(w, h, 0f)
+        val out = s.masked { p ->
+            when (shape) {
+                PhotoFrameShape.CIRCLE -> drawCircle(w / 2, h / 2, d / 2, p)
+                PhotoFrameShape.PILL -> drawRoundRect(RectF(0f, 0f, w, h), d / 2, d / 2, p)
+                PhotoFrameShape.FLOWER -> drawPath(flowerPath(w, h), p)
+                PhotoFrameShape.HEXAGON -> drawPath(hexagonPath(w, h), p)
+                PhotoFrameShape.ARCH -> drawPath(arch, p)
+                else -> drawRoundRect(RectF(0f, 0f, w, h), 26f, 26f, p)
+            }
         }
-        canvas.drawBitmap(photo, centerCropRect(photo.width, photo.height, w, h), Rect(0, 0, w, h), srcPaint)
+        // Rim colours as the desktop shows them: translucent lines over the near-black colour key.
+        when (shape) {
+            PhotoFrameShape.ROUNDED -> out.canvas.outline(0f, 0f, w, h, 26f, 2f, Color.rgb(46, 46, 46))
+            PhotoFrameShape.HEXAGON -> out.canvas.drawPath(hexagonPath(w, h), stroke(Color.rgb(149, 157, 170), 2f))
+            PhotoFrameShape.ARCH -> out.canvas.drawPath(archPath(w, h, 1f), stroke(Color.rgb(198, 191, 177), 2f))
+            else -> Unit
+        }
         return out
     }
 
-    private fun renderArch(photo: Bitmap, w: Int, h: Int): Bitmap {
-        val k = scaleFactor(w, h)
-        val archD = min(w, h).toFloat()
-        val archR = archD / 2f
-        val r = px(14f, k, 8).toFloat()
-        val out = renderMaskedShape(photo, w, h) { c, width, height, p ->
-            val path = Path().apply {
-                addArc(RectF(0f, 0f, width.toFloat(), archD), 180f, 180f)
-                lineTo(width.toFloat(), height - r)
-                quadTo(width.toFloat(), height.toFloat(), width - r, height.toFloat())
-                lineTo(r, height.toFloat())
-                quadTo(0f, height.toFloat(), 0f, height - r)
-                close()
-            }
-            c.drawPath(path, p)
-        }
-        val c = Canvas(out)
-        val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(210, 240, 232, 215)
-            style = Paint.Style.STROKE
-            strokeWidth = px(2f, k, 2).toFloat()
-        }
-        val path = Path().apply {
-            addArc(RectF(1f, 1f, w - 1f, archD), 180f, 180f)
-            lineTo(w - 1f, h - r)
-            quadTo(w - 1f, h - 1f, w - r, h - 1f)
-            lineTo(r, h - 1f)
-            quadTo(1f, h - 1f, 1f, h - r)
-            close()
-        }
-        c.drawPath(path, rim)
-        return out
+    private fun archPath(w: Float, h: Float, i: Float) = Path().apply {
+        val d = min(w, h)
+        val r = 14f - i
+        arcTo(RectF(i, i, w - i, d - i), 180f, 180f)
+        lineTo(w - i, h - i - r)
+        arcTo(RectF(w - i - 2 * r, h - i - 2 * r, w - i, h - i), 0f, 90f)
+        lineTo(i + r, h - i)
+        arcTo(RectF(i, h - i - 2 * r, i + 2 * r, h - i), 90f, 90f)
+        close()
     }
 
-    private fun renderPolaroid(photo: Bitmap, w: Int, h: Int, date: String): Bitmap {
-        val k = scaleFactor(w, h)
-        val pad = max(10, (min(w, h) * 0.045f).roundToInt())
-        val bottomPad = max(26, (h * 0.17f).roundToInt())
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        c.drawRoundRect(
-            RectF(0f, 0f, w.toFloat(), h.toFloat()),
-            px(8f, k, 6).toFloat(),
-            px(8f, k, 6).toFloat(),
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(248, 249, 250) },
-        )
-        val box = Rect(pad, pad, w - pad, h - bottomPad)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, box.width(), box.height()), box, Paint(Paint.FILTER_BITMAP_FLAG))
-        c.drawRect(
-            RectF(box),
-            Paint().apply {
-                color = Color.rgb(224, 228, 234)
-                style = Paint.Style.STROKE
-                strokeWidth = 1.5f
-            },
-        )
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(95, 102, 114)
-            textSize = max(10f, min(w, h) * 0.052f)
-            typeface = Typeface.SERIF
-            textAlign = Paint.Align.CENTER
+    private fun flowerPath(w: Float, h: Float) = Path().apply {
+        for (i in 0 until 60) {
+            val a = 2 * PI * i / 60
+            val m = 1.0 + 0.06 * cos(8 * a)
+            val x = (w / 2 + (w / 2 - 4) * m * cos(a)).toFloat()
+            val y = (h / 2 + (h / 2 - 4) * m * sin(a)).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
         }
-        drawCenteredText(c, date, w / 2f, pad + box.height() + bottomPad / 2f, textPaint)
-        return out
+        close()
     }
 
-    private fun renderFilm(photo: Bitmap, w: Int, h: Int): Bitmap {
-        val k = scaleFactor(w, h)
-        val band = max(20, (h * 0.12f).roundToInt())
-        val sidePad = px(10f, k, 8)
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawRoundRect(
-            RectF(0f, 0f, w.toFloat(), h.toFloat()),
-            px(10f, k, 6).toFloat(),
-            px(10f, k, 6).toFloat(),
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(22, 25, 31) },
-        )
-        val box = Rect(sidePad, band, w - sidePad, h - band)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, box.width(), box.height()), box, Paint(Paint.FILTER_BITMAP_FLAG))
-
-        val holeW = px(11f, k, 8).toFloat()
-        val holeH = max(7f, band - px(10f, k, 6).toFloat())
-        val step = px(22f, k, 16)
-        val topY = (band - holeH) / 2f
-        val botY = h - band + (band - holeH) / 2f
-        val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
-        var x = px(14f, k, 10)
-        while (x <= w - px(14f, k, 10) - holeW) {
-            c.drawRoundRect(RectF(x.toFloat(), topY, x + holeW, topY + holeH), 3f, 3f, clear)
-            c.drawRoundRect(RectF(x.toFloat(), botY, x + holeW, botY + holeH), 3f, 3f, clear)
-            x += step
-        }
-        return raw
+    private fun hexagonPath(w: Float, h: Float) = Path().apply {
+        val m = 2f
+        val dx = max(16f, ((w - 2 * m) * 0.24f).toInt().toFloat())
+        moveTo(m + dx, m)
+        lineTo(w - m - dx, m)
+        lineTo(w - m, h / 2)
+        lineTo(w - m - dx, h - m)
+        lineTo(m + dx, h - m)
+        lineTo(m, h / 2)
+        close()
     }
 
-    private fun renderStamp(photo: Bitmap, w: Int, h: Int, date: String, value: String, withPostmark: Boolean): Bitmap {
-        val k = scaleFactor(w, h)
-        val pad = max(12, (13f * k).roundToInt())
-        val bottom = max(19, (19f * k).roundToInt())
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        val paperColor = Color.rgb(248, 246, 240)
-        val inkColor = Color.rgb(55, 58, 66)
-        c.drawColor(paperColor)
-
+    private fun polaroid(s: Surface, img: Bitmap, date: String): Surface {
+        val (w, h) = s.w to s.h
+        val pad = max(10, (min(w, h) * 0.045f).toInt())
+        val bottom = max(26, (h * 0.17f).toInt())
+        val c = s.canvas
+        c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 6f, 6f, fill(Color.rgb(248, 249, 250)))
+        c.outline(0f, 0f, w.toFloat(), h.toFloat(), 6f, 1f, Color.rgb(218, 222, 228))
         val box = Rect(pad, pad, w - pad, h - bottom)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, box.width(), box.height()), box, Paint(Paint.FILTER_BITMAP_FLAG))
-        c.drawRect(
-            RectF(box),
-            Paint().apply {
-                color = Color.rgb(195, 192, 185)
-                style = Paint.Style.STROKE
-                strokeWidth = 1.5f
-            },
+        c.photo(img, box)
+        c.frame(box, Color.rgb(224, 228, 234))
+        c.textMid(
+            date, w / 2f, box.bottom + (bottom / 2).toFloat(),
+            textPaint(CardFonts.serifItalic, max(9, (min(w, h) * 0.052f).toInt()), Color.rgb(95, 102, 114)), 0.5f,
         )
-
-        val textPx = max(11f, 11f * k)
-        val capY = (box.bottom + h - 1) / 2f
-        val leftP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = inkColor
-            textSize = textPx
-            typeface = Typeface.SERIF
-        }
-        val rightP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = inkColor
-            textSize = textPx
-            typeface = Typeface.DEFAULT_BOLD
-            textAlign = Paint.Align.RIGHT
-        }
-        drawLeftMiddleText(c, date, box.left.toFloat(), capY, leftP)
-        drawRightMiddleText(c, value, box.right.toFloat(), capY, rightP)
-
-        if (withPostmark) {
-            val cx = box.left + min(w, h) * 0.22f
-            val cy = box.top + min(w, h) * 0.20f
-            val r = min(w, h) * 0.14f
-            val stampP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(210, 55, 58, 66)
-                style = Paint.Style.STROKE
-                strokeWidth = px(2.5f, k, 2).toFloat()
-            }
-            c.drawCircle(cx, cy, r, stampP)
-            c.drawCircle(cx, cy, r * 0.7f, stampP)
-            val shortDate = if (date.length == 10) date.substring(2) else date
-            drawCenteredText(c, shortDate, cx, cy, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(220, 55, 58, 66)
-                textSize = max(9f, r * 0.36f)
-                typeface = Typeface.MONOSPACE
-            })
-        }
-
-        // Perforate edges
-        val s = min(w, h)
-        val target = max(14f, s * 0.065f)
-        val r = max(4f, target * 0.32f)
-        val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
-        val nx = max(2, ((w - 1) / target).roundToInt())
-        val stepX = (w - 1).toFloat() / nx
-        for (i in 0..nx) {
-            val pxPos = i * stepX
-            c.drawCircle(pxPos, 0f, r, clear)
-            c.drawCircle(pxPos, (h - 1).toFloat(), r, clear)
-        }
-        val ny = max(2, ((h - 1) / target).roundToInt())
-        val stepY = (h - 1).toFloat() / ny
-        for (i in 0..ny) {
-            val pyPos = i * stepY
-            c.drawCircle(0f, pyPos, r, clear)
-            c.drawCircle((w - 1).toFloat(), pyPos, r, clear)
-        }
-        return raw
+        return s
     }
 
-    private fun renderAirmail(photo: Bitmap, w: Int, h: Int, date: String): Bitmap {
-        val k = scaleFactor(w, h)
-        val s = min(w, h)
-        val band = max(10f, s * 0.06f)
+    private fun film(s: Surface, img: Bitmap): Surface {
+        val (w, h) = s.w to s.h
+        val band = max(20, (h * 0.12f).toInt())
+        val c = s.canvas
+        c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 10f, 10f, fill(Color.rgb(22, 25, 31)))
+        val box = Rect(10, band, w - 10, h - band)
+        c.photo(img, box)
+        c.frame(box, Color.rgb(58, 65, 78))
+        val hole = max(7, band - 10)
+        val top = (band - hole) / 2
+        for (x in 14..(w - 25) step 22) {
+            for (y in intArrayOf(top, h - band + top)) {
+                c.drawRoundRect(RectF(x.toFloat(), y.toFloat(), x + 12f, y + hole + 1f), 2f, 2f, CLEAR)
+            }
+        }
+        return s
+    }
+
+    /** One-pixel line just outside a pasted photo. */
+    private fun Canvas.frame(b: Rect, color: Int) =
+        outline(b.left - 1f, b.top - 1f, b.right + 1f, b.bottom + 1f, 0f, 1f, color)
+
+    // ------------------------------------------------------------------ stamp_frames.py
+    private fun paper(color: Int) = mix(color, GREY, 0.035f)
+
+    private fun rule(color: Int) = mix(Color.BLACK, color, 0.78f)
+
+    private fun perforate(s: Surface) {
+        val t = max(14f, min(s.w, s.h) * 0.065f)
+        val r = max(4, (t * 0.32f).roundToInt()).toFloat()
+        fun edge(len: Int, draw: (Float) -> Unit) {
+            val n = max(2, (len / t).roundToInt())
+            for (i in 0..n) draw(i * len / n.toFloat())
+        }
+        edge(s.w) { s.canvas.drawCircle(it, 0f, r, CLEAR); s.canvas.drawCircle(it, s.h.toFloat(), r, CLEAR) }
+        edge(s.h) { s.canvas.drawCircle(0f, it, r, CLEAR); s.canvas.drawCircle(s.w.toFloat(), it, r, CLEAR) }
+    }
+
+    private fun stampBase(s: Surface, img: Bitmap, box: Rect, paper: Int, ink: Int, date: String, textPx: Int, dy: Int) {
+        val c = s.canvas
+        c.drawColor(paper(paper))
+        c.photo(img, box)
+        c.frame(box, rule(paper))
+        val perfR = max(4, (max(14f, min(s.w, s.h) * 0.065f) * 0.32f).roundToInt())
+        val cy = ((box.bottom + s.h - 1 - perfR) / 2 + dy).toFloat()
+        c.textMid(date, box.left.toFloat(), cy, textPaint(CardFonts.serifItalic, textPx, ink))
+        c.textMid("430", box.right.toFloat(), cy, textPaint(CardFonts.serifBold, textPx, ink), 1f)
+    }
+
+    private fun stamp(s: Surface, img: Bitmap, date: String): Surface {
+        val m = min(s.w, s.h)
+        val pad = max(12, (m * 0.06f).toInt())
+        val caption = max(4, (m * 0.018f).toInt())
+        stampBase(
+            s, img, Rect(pad, pad, s.w - pad, s.h - pad - caption),
+            Color.rgb(248, 247, 244), Color.rgb(55, 58, 66), date, max(11, (11 * m / 232f).roundToInt()), 0,
+        )
+        perforate(s)
+        return s
+    }
+
+    private fun postmark(s: Surface, img: Bitmap, date: String, seed: Int): Surface {
+        val m = min(s.w, s.h)
+        val k = m / 232f
+        val pad = max(12, (13 * k).roundToInt())
+        val bottom = max(19, (19 * k).roundToInt())
+        val (paper, ink) = palette(img)
+        val box = Rect(pad, pad, s.w - pad, s.h - bottom)
+        stampBase(s, img, box, paper, ink, date, max(11, (11 * k).roundToInt()), 1)
+        cancellation(s, box.left + (m * 0.17f).toInt(), box.top + (m * 0.15f).toInt(), (m * 0.16f).toInt(), date, ink, seed)
+        perforate(s)
+        return s
+    }
+
+    /** Circular date cancellation with wavy lines; white ink on dark photos. */
+    private fun cancellation(s: Surface, cx: Int, cy: Int, r: Int, date: String, ink: Int, seed: Int) {
+        val x0 = max(0, cx - r)
+        val y0 = max(0, cy - r)
+        val x1 = min(s.w, (cx + r * 2.6f).toInt())
+        val y1 = min(s.h, cy + r)
+        var sum = 0f
+        var n = 0
+        for (y in y0 until y1 step 2) for (x in x0 until x1 step 2) {
+            sum += luma(
+                s.bitmap.getPixel(
+                    (x * s.scale).toInt().coerceAtMost(s.bitmap.width - 1),
+                    (y * s.scale).toInt().coerceAtMost(s.bitmap.height - 1),
+                ),
+            )
+            n++
+        }
+        val base = if (n > 0 && sum / n < 55) Color.rgb(245, 244, 240) else ink
+        val col = Color.argb(217, Color.red(base), Color.green(base), Color.blue(base))
+        val layer = Surface(s.w, s.h, s.scale)
+        val c = layer.canvas
+        val (fx, fy) = cx.toFloat() to cy.toFloat()
+        c.ring(fx, fy, r.toFloat(), 3f, col)
+        c.ring(fx, fy, r * 0.7f, 2f, col)
+        val short = if (date.length == 10) date.drop(2) else date
+        c.textMid(short, fx, fy, textPaint(CardFonts.monoBold, max(10, (r * 0.38f).roundToInt()), col), 0.5f)
+
+        val label = "PHOTO POST"
+        val letter = textPaint(CardFonts.monoBold, max(8, (r * 0.25f).roundToInt()), col)
+        label.forEachIndexed { i, ch ->
+            val deg = -90f - 60f + 120f * i / (label.length - 1)
+            val a = Math.toRadians(deg.toDouble())
+            val tx = (cx + r * 0.85 * cos(a)).toFloat()
+            val ty = (cy + r * 0.85 * sin(a)).toFloat()
+            c.save()
+            c.rotate(deg + 90f, tx, ty)
+            c.textMid(ch.toString(), tx, ty, letter, 0.5f)
+            c.restore()
+        }
+        for (line in 0 until 4) {
+            val yy = cy - r * 0.45f + line * r * 0.3f
+            val path = Path()
+            for ((i, x) in ((cx + r + 4) until (cx + r * 3.2f).toInt() step 2).withIndex()) {
+                val y = yy + sin((x - cx) / (r * 0.28f)) * r * 0.08f
+                if (i == 0) path.moveTo(x.toFloat(), y) else path.lineTo(x.toFloat(), y)
+            }
+            c.drawPath(path, stroke(col, 3f))
+        }
+        layer.speckle(share = 0.15f, low = 0.6f, seed = seed)
+        layer.drawOn(s.canvas, 0f, 0f)
+    }
+
+    /** (paper, ink) tuned to the photo: beige with a hint of its average tone, ink from its darker hues. */
+    private fun palette(img: Bitmap): Pair<Int, Int> {
+        val small = Bitmap.createScaledBitmap(img, 48, 48, true)
+        val px = IntArray(48 * 48)
+        small.getPixels(px, 0, 48, 0, 0, 48, 48)
+        fun mean(p: List<Int>) = Color.rgb(
+            p.sumOf { Color.red(it) } / p.size, p.sumOf { Color.green(it) } / p.size, p.sumOf { Color.blue(it) } / p.size,
+        )
+        val avg = mean(px.toList())
+        val channels = listOf<(Int) -> Int>(Color::red, Color::green, Color::blue)
+        fun spread(b: List<Int>, ch: (Int) -> Int) = b.maxOf(ch) - b.minOf(ch)
+        val boxes = mutableListOf(px.toList())
+        while (boxes.size < 6) { // median cut
+            val b = boxes.maxByOrNull { x -> channels.maxOf { spread(x, it) } * x.size.toLong() } ?: break
+            val ch = channels.maxByOrNull { spread(b, it) } ?: break
+            if (spread(b, ch) == 0) break
+            boxes.remove(b)
+            val sorted = b.sortedBy(ch)
+            boxes += sorted.take(sorted.size / 2)
+            boxes += sorted.drop(sorted.size / 2)
+        }
+        val base = boxes.map { mean(it) }.filter { luma(it) > 35 && luma(it) < 150 }.minByOrNull { luma(it) } ?: avg
+        val f = 70f / max(1f, luma(base))
+        fun ch(v: Int) = (v * f).toInt().coerceIn(2, 120)
+        return mix(Color.rgb(247, 242, 231), avg, 0.12f) to Color.rgb(ch(Color.red(base)), ch(Color.green(base)), ch(Color.blue(base)))
+    }
+
+    private fun airmail(s: Surface, img: Bitmap, date: String): Surface {
+        val (w, h) = s.w to s.h
+        val m = min(w, h)
+        val band = max(10, (m * 0.06f).toInt())
         val cream = Color.rgb(248, 244, 236)
         val colors = intArrayOf(Color.rgb(200, 40, 50), cream, Color.rgb(30, 70, 150), cream)
         val stripe = band * 1.6f
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
+        val c = s.canvas
         c.drawColor(cream)
         var x = -(w + h).toFloat()
-        var idx = 0
-        val stripeP = Paint(Paint.ANTI_ALIAS_FLAG)
+        var i = 0
         while (x < w + h) {
-            stripeP.color = colors[idx % 4]
-            val path = Path().apply {
-                moveTo(x, 0f)
-                lineTo(x + stripe, 0f)
-                lineTo(x + stripe + h, h.toFloat())
-                lineTo(x + h, h.toFloat())
-                close()
-            }
-            c.drawPath(path, stripeP)
+            c.drawPath(
+                Path().apply {
+                    moveTo(x, 0f); lineTo(x + stripe, 0f); lineTo(x + stripe + h, h.toFloat()); lineTo(x + h, h.toFloat()); close()
+                },
+                fill(colors[i % 4]),
+            )
             x += stripe
-            idx++
+            i++
         }
-        c.drawRect(band, band, w - band, h - band, Paint().apply { color = cream })
-
-        val pad = (band + max(6f, s * 0.035f)).roundToInt()
-        val capH = (s * 0.09f).roundToInt()
-        val box = Rect(pad, pad, w - pad, h - pad - capH)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, box.width(), box.height()), box, Paint(Paint.FILTER_BITMAP_FLAG))
-
-        val ink = Color.rgb(30, 60, 130)
-        drawLeftMiddleText(c, "AIR MAIL · ✈", pad.toFloat(), h - band - capH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ink
-            textSize = px(10f, k, 9).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        drawRightMiddleText(c, date, (w - pad).toFloat(), h - band - capH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ink
-            textSize = px(10f, k, 9).toFloat()
-            typeface = Typeface.MONOSPACE
-        })
-        return roundClip(out, px(12f, k, 8).toFloat())
+        c.drawRect(band.toFloat(), band.toFloat(), (w - band).toFloat(), (h - band).toFloat(), fill(cream))
+        val pad = band + max(6, (m * 0.035f).toInt())
+        val box = Rect(pad, pad, w - pad, h - pad - (m * 0.09f).toInt())
+        c.photo(img, box)
+        val ink = Color.rgb(30, 70, 150)
+        val cy = ((box.bottom + h - band) / 2).toFloat()
+        c.textMid("PAR AVION", box.left.toFloat(), cy, textPaint(CardFonts.serifBold, max(9, (m * 0.052f).toInt()), ink))
+        c.textMid(date, box.right.toFloat(), cy, textPaint(CardFonts.serifItalic, max(9, (m * 0.048f).toInt()), ink), 1f)
+        return s.rounded(max(8, (m * 0.04f).toInt()))
     }
 
-    private fun renderTicket(photo: Bitmap, w: Int, h: Int, date: String, index: Int): Bitmap {
-        val k = scaleFactor(w, h)
-        val pad = px(15f, k, 10)
-        val stubW = px(40f, k, 28)
-        val notchR = px(9f, k, 6).toFloat()
-        val radius = px(8f, k, 5).toFloat()
-        val paper = Color.rgb(246, 240, 226)
+    // ------------------------------------------------------------------ craft_frames.py
+    private fun ticket(s: Surface, img: Bitmap, date: String, index: Int): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        val pad = px(15, k, 10)
+        val stubW = px(40, k, 28)
+        val notch = px(9, k, 6)
         val ink = Color.rgb(36, 92, 98)
-
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawColor(paper)
         val stubX = w - stubW
+        val c = s.canvas
+        c.drawColor(paper(Color.rgb(246, 240, 226)))
         val box = Rect(pad, pad, stubX - pad / 2, h - pad)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, box.width(), box.height()), box, Paint(Paint.FILTER_BITMAP_FLAG))
-
-        val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ink
-            strokeWidth = px(1f, k, 1).toFloat()
-            pathEffect = DashPathEffect(floatArrayOf(px(5f, k, 3).toFloat(), px(4f, k, 3).toFloat()), 0f)
+        c.photo(img, box)
+        c.frame(box, Color.rgb(214, 204, 182))
+        val dash = px(5, k, 3)
+        val gap = px(4, k, 3)
+        var y = notch + gap
+        while (y < h - notch - gap) {
+            c.drawRect(stubX.toFloat(), y.toFloat(), stubX + 1f, min(y + dash, h - notch - gap) + 1f, Paint().apply { color = ink })
+            y += dash + gap
         }
-        c.drawLine(stubX.toFloat(), notchR + 4f, stubX.toFloat(), h - notchR - 4f, dash)
-
-        c.save()
-        c.rotate(-90f, stubX + stubW / 2f, h / 2f)
-        drawCenteredText(c, String.format(Locale.US, "No.%02d · %s", index, date), stubX + stubW / 2f, h / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ink
-            textSize = px(11f, k, 9).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        c.restore()
-
-        val out = roundClip(raw, radius)
-        val maskC = Canvas(out)
-        val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
-        maskC.drawCircle(stubX.toFloat(), 0f, notchR, clear)
-        maskC.drawCircle(stubX.toFloat(), h.toFloat(), notchR, clear)
-        return out
+        val label = String.format(Locale.US, "No.%02d  ·  %s", index, date)
+        val p = textPaint(CardFonts.din, px(11, k, 9), ink)
+        if (p.measureText(label) + 4 <= h - 2 * notch) {
+            val cx = stubX + stubW / 2f
+            c.save()
+            c.rotate(-90f, cx, h / 2f)
+            c.textMid(label, cx, h / 2f, p, 0.5f)
+            c.restore()
+        }
+        return s.rounded(px(8, k, 5)) {
+            drawCircle(stubX.toFloat(), 0f, notch.toFloat(), CLEAR)
+            drawCircle(stubX.toFloat(), h.toFloat(), notch.toFloat(), CLEAR)
+        }
     }
 
-    private fun renderTape(photo: Bitmap, w: Int, h: Int, date: String, index: Int): Bitmap {
-        val k = scaleFactor(w, h)
-        val inset = px(9f, k, 6)
-        val pad = px(10f, k, 7)
-        val bottom = px(19f, k, 14)
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawRect(inset.toFloat(), inset.toFloat(), (w - inset).toFloat(), (h - inset).toFloat(), Paint().apply { color = Color.rgb(250, 250, 247) })
+    private fun tapePath(cx: Float, cy: Float, length: Float, width: Float, deg: Float, rnd: Random) = Path().apply {
+        val a = Math.toRadians(deg.toDouble())
+        val ux = cos(a).toFloat()
+        val uy = sin(a).toFloat()
+        val teeth = 5
+        fun at(u: Float, v: Float) = (cx + ux * u - uy * v) to (cy + uy * u + ux * v)
+        fun tooth(i: Int) = (rnd.nextFloat() * 4f - 2f) * if (i % 2 == 1) 1 else -1
+        val pts = mutableListOf(at(-length / 2, -width / 2), at(length / 2, -width / 2))
+        for (i in 1 until teeth) pts += at(length / 2 + tooth(i), -width / 2 + width * i / teeth)
+        pts += at(length / 2, width / 2)
+        pts += at(-length / 2, width / 2)
+        for (i in teeth - 1 downTo 1) pts += at(-length / 2 + tooth(i), -width / 2 + width * i / teeth)
+        pts.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x, y) else lineTo(x, y) }
+        close()
+    }
+
+    private fun tape(s: Surface, img: Bitmap, date: String, seed: Int): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        val rnd = Random(seed)
+        val inset = px(9, k, 6)
+        val pad = px(10, k, 7)
+        val bottom = px(19, k, 14)
+        val c = s.canvas
+        val sheet = RectF(inset.toFloat(), inset.toFloat(), (w - inset).toFloat(), (h - inset).toFloat())
+        c.drawRect(sheet, fill(paper(Color.rgb(250, 250, 247))))
         val box = Rect(inset + pad, inset + pad, w - inset - pad, h - inset - bottom)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, box.width(), box.height()), box, Paint(Paint.FILTER_BITMAP_FLAG))
-        drawRightMiddleText(c, date, (w - inset - pad).toFloat(), (box.bottom + h - inset) / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(90, 90, 96)
-            textSize = px(10f, k, 9).toFloat()
-        })
-
-        val tapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 236, 218, 168) }
-        val tl = px(58f, k, 36).toFloat()
-        val tw = px(18f, k, 12).toFloat()
-        c.save()
-        c.translate(inset + tl * 0.25f, inset + tl * 0.14f)
-        c.rotate(-36f + (index % 3) * 2f)
-        c.drawRect(-tl / 2f, -tw / 2f, tl / 2f, tw / 2f, tapePaint)
-        c.restore()
-        c.save()
-        c.translate(w - inset - tl * 0.25f, inset + tl * 0.14f)
-        c.rotate(36f - (index % 3) * 2f)
-        c.drawRect(-tl / 2f, -tw / 2f, tl / 2f, tw / 2f, tapePaint)
-        c.restore()
-        return raw
-    }
-
-    private fun renderTag(photo: Bitmap, w: Int, h: Int, date: String): Bitmap {
-        val k = scaleFactor(w, h)
-        val pad = px(15f, k, 10)
-        val bottom = px(19f, k, 14)
-        val leftW = px(38f, k, 26)
-        val chamfer = px(26f, k, 18).toFloat()
-        val holeR = px(7f, k, 5).toFloat()
-
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawColor(Color.rgb(206, 174, 130))
-        val box = Rect(leftW, pad, w - pad, h - bottom)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, box.width(), box.height()), box, Paint(Paint.FILTER_BITMAP_FLAG))
-        drawRightMiddleText(c, date, box.right.toFloat(), (box.bottom + h) / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(78, 52, 30)
-            textSize = px(10f, k, 9).toFloat()
-            typeface = Typeface.MONOSPACE
-        })
-
-        val hx = leftW / 2f + 1f
-        val hy = h / 2f
-        c.drawCircle(hx, hy, holeR + px(4f, k, 3), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(232, 214, 184) })
-
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val oc = Canvas(out)
-        val path = Path().apply {
-            moveTo(chamfer, 0f)
-            lineTo(w.toFloat(), 0f)
-            lineTo(w.toFloat(), h.toFloat())
-            lineTo(chamfer, h.toFloat())
-            lineTo(0f, h - chamfer)
-            lineTo(0f, chamfer)
-            close()
-        }
-        oc.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-        oc.drawCircle(hx, hy, holeR, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
-        oc.drawBitmap(raw, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) })
-        return out
-    }
-
-    private fun renderTravelCard(photo: Bitmap, w: Int, h: Int, dt: Date?, day: Int): Bitmap {
-        val k = scaleFactor(w, h)
-        val pad = px(16f, k, 12).toFloat()
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, w, h), Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
-        drawBottomScrim(c, w, h)
-
-        val cal = java.util.Calendar.getInstance().apply { if (dt != null) time = dt }
-        val month = cal.get(java.util.Calendar.MONTH) + 1
-        val dom = cal.get(java.util.Calendar.DAY_OF_MONTH)
-        val year = cal.get(java.util.Calendar.YEAR)
-        val dow = WEEKDAY_KO[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1]
-
-        c.drawText("${month}월 ${dom}일", pad, h - pad - px(18f, k, 14), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = px(22f, k, 16).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        c.drawText("$year · ${dow}요일", pad, h - pad, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(225, 230, 238)
-            textSize = px(11f, k, 9).toFloat()
-        })
-
-        val chip = "DAY $day"
-        val chipP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(20, 24, 32)
-            textSize = px(10f, k, 9).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val ch = px(22f, k, 18).toFloat()
-        val cw = chipP.measureText(chip) + ch * 0.8f
-        c.drawRoundRect(RectF(pad, pad, pad + cw, pad + ch), ch / 2f, ch / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-        drawCenteredText(c, chip, pad + cw / 2f, pad + ch / 2f, chipP)
-        return roundClip(raw, px(22f, k, 14).toFloat())
-    }
-
-    private fun renderBoarding(photo: Bitmap, w: Int, h: Int, dt: Date?, day: Int): Bitmap {
-        val k = scaleFactor(w, h)
-        val stub = px(62f, k, 48)
-        val side = px(18f, k, 12).toFloat()
-        val ph = (h - stub).coerceAtLeast(1)
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawColor(Color.WHITE)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, w, ph), Rect(0, 0, w, ph), Paint(Paint.FILTER_BITMAP_FLAG))
-
-        val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(200, 205, 214)
-            strokeWidth = 1.5f
-            pathEffect = DashPathEffect(floatArrayOf(px(4f, k, 3).toFloat(), px(5f, k, 3).toFloat()), 0f)
-        }
-        c.drawLine(px(14f, k, 10).toFloat(), ph.toFloat(), w - px(14f, k, 10).toFloat(), ph.toFloat(), dash)
-
-        val cal = java.util.Calendar.getInstance().apply { if (dt != null) time = dt }
-        val leftVal = String.format(Locale.US, "%02d.%02d", cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH))
-        val rightVal = String.format(Locale.US, "%02d", day)
-        val smallP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(130, 138, 150)
-            textSize = px(8f, k, 7).toFloat()
-        }
-        val bigP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(22, 28, 40)
-            textSize = px(22f, k, 16).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val labelY = ph + px(12f, k, 9).toFloat()
-        val valueY = ph + px(31f, k, 24).toFloat()
-        drawLeftMiddleText(c, "DATE", side, labelY, smallP)
-        drawLeftMiddleText(c, leftVal, side, valueY, bigP)
-        drawRightMiddleText(c, "DAY", w - side, labelY, smallP)
-        drawRightMiddleText(c, rightVal, w - side, valueY, bigP)
-
-        val lx0 = side + bigP.measureText(leftVal) + px(12f, k, 8)
-        val lx1 = w - side - bigP.measureText(rightVal) - px(12f, k, 8)
-        if (lx1 > lx0 + 10) {
-            c.drawLine(lx0, valueY, lx1, valueY, dash)
-            drawCenteredText(c, "✈", (lx0 + lx1) / 2f, valueY - 1f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(37, 99, 235)
-                textSize = px(16f, k, 12).toFloat()
-            })
-        }
-
-        val footY = h - px(11f, k, 8).toFloat()
-        val dow = WEEKDAY_EN[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1]
-        drawLeftMiddleText(c, "${cal.get(java.util.Calendar.YEAR)} · $dow", side, footY, smallP)
-        drawRightMiddleText(c, "BOARDING PASS", w - side, footY, smallP)
-
-        val out = roundClip(raw, px(16f, k, 10).toFloat())
-        val notchR = px(9f, k, 6).toFloat()
-        val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
-        Canvas(out).apply {
-            drawCircle(0f, ph.toFloat(), notchR, clear)
-            drawCircle(w.toFloat(), ph.toFloat(), notchR, clear)
-        }
-        return out
-    }
-
-    private fun renderGlass(photo: Bitmap, w: Int, h: Int, dt: Date?): Bitmap {
-        val k = scaleFactor(w, h)
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, w, h), Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
-
-        val cal = java.util.Calendar.getInstance().apply { if (dt != null) time = dt }
-        val text = String.format(
-            Locale.US,
-            "%d.%02d.%02d · %s요일",
-            cal.get(java.util.Calendar.YEAR),
-            cal.get(java.util.Calendar.MONTH) + 1,
-            cal.get(java.util.Calendar.DAY_OF_MONTH),
-            WEEKDAY_KO[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1],
+        c.photo(img, box)
+        c.textMid(
+            date, (w - inset - pad).toFloat(), (box.bottom + h - inset) / 2f,
+            textPaint(CardFonts.hand, px(10, k, 9), Color.rgb(90, 90, 96)), 1f,
         )
-        val m = px(12f, k, 8).toFloat()
-        val bh = px(30f, k, 22).toFloat()
-        val f = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = px(11f, k, 9).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val tw = f.measureText(text)
-        val box = RectF(m, h - m - bh, m + tw + px(28f, k, 20), h - m)
-        c.drawRoundRect(box, bh / 2f, bh / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(140, 20, 24, 34) })
-        c.drawRoundRect(
-            box,
-            bh / 2f,
-            bh / 2f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(200, 255, 255, 255)
-                style = Paint.Style.STROKE
-                strokeWidth = 1.5f
-            },
+        val tl = px(64, k, 40).toFloat()
+        val tw = px(18, k, 12).toFloat()
+        val strips = listOf(
+            tapePath(inset + tl * 0.22f, inset + tl * 0.12f, tl, tw, -38f + rnd.nextFloat() * 10f - 5f, rnd),
+            tapePath(w - inset - tl * 0.22f, inset + tl * 0.12f, tl, tw, 38f + rnd.nextFloat() * 10f - 5f, rnd),
         )
-        drawCenteredText(c, text, box.centerX(), box.centerY(), f)
-        return roundClip(raw, px(22f, k, 14).toFloat())
+        // Translucent over the paper, opaque where it hangs over the edge.
+        for (p in strips) {
+            c.save()
+            c.clipRect(sheet)
+            c.drawPath(p, fill(Color.argb(184, 236, 218, 168)))
+            c.restore()
+            c.save()
+            c.clipOutRect(sheet)
+            c.drawPath(p, fill(Color.rgb(236, 218, 168)))
+            c.restore()
+        }
+        return s
     }
 
-    private fun renderFilmDate(photo: Bitmap, w: Int, h: Int, dt: Date?): Bitmap {
-        val k = scaleFactor(w, h)
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, w, h), Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { color = Color.argb(28, 255, 160, 60) })
-
-        val cal = java.util.Calendar.getInstance().apply { if (dt != null) time = dt }
-        val stamp = String.format(
-            Locale.US,
-            "'%02d %02d %02d",
-            cal.get(java.util.Calendar.YEAR) % 100,
-            cal.get(java.util.Calendar.MONTH) + 1,
-            cal.get(java.util.Calendar.DAY_OF_MONTH),
-        )
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 140, 40)
-            textSize = px(15f, k, 11).toFloat()
-            typeface = Typeface.MONOSPACE
-            textAlign = Paint.Align.RIGHT
-            setShadowLayer(4f * k, 0f, 0f, Color.rgb(255, 120, 20))
+    private fun tag(s: Surface, img: Bitmap, date: String): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        val pad = px(15, k, 10)
+        val leftW = px(38, k, 26)
+        val chamfer = px(26, k, 18).toFloat()
+        val hole = px(7, k, 5).toFloat()
+        val edge = Color.rgb(170, 138, 98)
+        val c = s.canvas
+        c.drawColor(paper(Color.rgb(206, 174, 130)))
+        val box = Rect(leftW, pad, w - pad, h - px(19, k, 14))
+        c.photo(img, box)
+        c.frame(box, edge)
+        c.textMid(date, box.right.toFloat(), ((box.bottom + h) / 2).toFloat(), textPaint(CardFonts.monoBold, px(10, k, 9), Color.rgb(78, 52, 30)), 1f)
+        val hx = leftW / 2 + 1f
+        val hy = (h / 2).toFloat()
+        val ring = hole + px(4, k, 3)
+        c.drawCircle(hx, hy, ring, fill(Color.rgb(232, 214, 184)))
+        c.ring(hx, hy, ring, 1f, edge)
+        return s.masked { p ->
+            drawPath(
+                Path().apply {
+                    moveTo(chamfer, 0f); lineTo(w.toFloat(), 0f); lineTo(w.toFloat(), h.toFloat())
+                    lineTo(chamfer, h.toFloat()); lineTo(0f, h - chamfer); lineTo(0f, chamfer); close()
+                },
+                p,
+            )
+            drawCircle(hx, hy, hole, CLEAR)
         }
-        c.drawText(stamp, w - px(16f, k, 10).toFloat(), h - px(14f, k, 9).toFloat(), p)
-        return roundClip(raw, px(18f, k, 12).toFloat())
     }
 
-    private fun renderPassport(photo: Bitmap, w: Int, h: Int, dt: Date?): Bitmap {
-        val k = scaleFactor(w, h)
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawBitmap(photo, centerCropRect(photo.width, photo.height, w, h), Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
-
-        val sw = px(100f, k, 76).toFloat()
-        val sh = px(58f, k, 44).toFloat()
-        val cx = w - sw * 0.62f
-        val cy = h - sh * 0.72f
-        val col = Color.argb(230, 176, 30, 60)
-
-        c.save()
-        c.rotate(-12f, cx, cy)
-        val rect = RectF(cx - sw / 2f, cy - sh / 2f, cx + sw / 2f, cy + sh / 2f)
-        c.drawRoundRect(rect, px(10f, k, 7).toFloat(), px(10f, k, 7).toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = col
-            style = Paint.Style.STROKE
-            strokeWidth = px(3f, k, 2).toFloat()
+    // ------------------------------------------------------------------ travel_frames.py
+    private fun travelCard(s: Surface, img: Bitmap, dt: LocalDate?, day: Int): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        val pad = px(16, k, 12).toFloat()
+        val c = s.canvas
+        c.photo(img, Rect(0, 0, w, h))
+        val stops = 17
+        c.drawRect(0f, h * 0.5f, w.toFloat(), h.toFloat(), Paint().apply {
+            shader = LinearGradient(
+                0f, h * 0.5f, 0f, h.toFloat(),
+                IntArray(stops) { Color.argb(((it / (stops - 1f)).pow(1.6f) * 210).toInt(), 8, 12, 20) }, null, Shader.TileMode.CLAMP,
+            )
         })
-        val inset = px(5f, k, 3).toFloat()
-        c.drawRoundRect(
-            RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset),
-            px(7f, k, 5).toFloat(),
-            px(7f, k, 5).toFloat(),
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = col
-                style = Paint.Style.STROKE
-                strokeWidth = 1.5f
-            },
-        )
-        val cal = java.util.Calendar.getInstance().apply { if (dt != null) time = dt }
-        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = col
-            textSize = px(9f, k, 7).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val mid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = col
-            textSize = px(16f, k, 12).toFloat()
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        drawCenteredText(c, "ARRIVED", cx, rect.top + sh * 0.25f, small)
-        drawCenteredText(
-            c,
-            String.format(Locale.US, "%02d %s", cal.get(java.util.Calendar.DAY_OF_MONTH), MONTH_EN[cal.get(java.util.Calendar.MONTH)]),
-            cx,
-            rect.top + sh * 0.53f,
-            mid,
-        )
-        drawCenteredText(c, cal.get(java.util.Calendar.YEAR).toString(), cx, rect.top + sh * 0.80f, small)
-        c.restore()
-        return roundClip(raw, px(20f, k, 12).toFloat())
-    }
-
-    private fun renderStrip(photos: List<Bitmap>, w: Int, h: Int, dt: Date?): Bitmap {
-        val k = scaleFactor(w, h)
-        val pad = px(9f, k, 6)
-        val gap = px(6f, k, 4)
-        val foot = px(22f, k, 16)
-        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(raw)
-        c.drawColor(Color.rgb(24, 24, 28))
-
-        val cw = (w - 2 * pad - 2 * gap) / 3
-        val ch = (h - 2 * pad - foot).coerceAtLeast(1)
-        val r = px(8f, k, 5).toFloat()
-        for (i in 0 until 3) {
-            val bmp = photos.getOrElse(i) { photos.first() }
-            val left = pad + i * (cw + gap)
-            val cell = roundClip(centerCropBitmap(bmp, cw, ch), r)
-            c.drawBitmap(cell, left.toFloat(), pad.toFloat(), null)
-        }
-        val cal = java.util.Calendar.getInstance().apply { if (dt != null) time = dt }
-        val footText = String.format(
-            Locale.US,
-            "%d.%02d.%02d",
-            cal.get(java.util.Calendar.YEAR),
-            cal.get(java.util.Calendar.MONTH) + 1,
-            cal.get(java.util.Calendar.DAY_OF_MONTH),
-        )
-        drawRightMiddleText(c, footText, (w - pad).toFloat(), h - foot / 2f - 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(175, 180, 190)
-            textSize = px(9f, k, 7).toFloat()
-            typeface = Typeface.MONOSPACE
-        })
-        return roundClip(raw, px(16f, k, 10).toFloat())
-    }
-
-    private fun drawBottomScrim(c: Canvas, w: Int, h: Int) {
-        val start = h * 0.5f
-        val p = Paint().apply {
-            shader = android.graphics.LinearGradient(
-                0f, start, 0f, h.toFloat(),
-                Color.argb(0, 8, 12, 20),
-                Color.argb(210, 8, 12, 20),
-                android.graphics.Shader.TileMode.CLAMP,
+        if (dt != null) {
+            c.drawText(
+                "${dt.monthValue}월 ${dt.dayOfMonth}일", pad, h - pad - px(18, k, 14),
+                textPaint(CardFonts.koBold, px(22, k, 16), Color.WHITE),
+            )
+            c.drawText(
+                "${dt.year} · ${WEEKDAY_KO[dt.dayOfWeek.value - 1]}요일", pad, h - pad,
+                textPaint(CardFonts.ko, px(11, k, 9), Color.rgb(225, 230, 238)),
             )
         }
-        c.drawRect(0f, start, w.toFloat(), h.toFloat(), p)
+        val p = textPaint(CardFonts.koBold, px(10, k, 9), Color.rgb(20, 24, 32))
+        val ch = px(22, k, 18).toFloat()
+        val cw = p.measureText("DAY $day") + ch * 0.8f
+        c.drawRoundRect(RectF(pad, pad, pad + cw, pad + ch), ch / 2, ch / 2, fill(Color.WHITE))
+        c.textMid("DAY $day", pad + cw / 2, pad + ch / 2, p, 0.5f)
+        return s.rounded(px(22, k, 14))
     }
 
-    private fun roundClip(src: Bitmap, radius: Float): Bitmap {
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        c.drawRoundRect(
-            RectF(0f, 0f, src.width.toFloat(), src.height.toFloat()),
-            radius,
-            radius,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE },
-        )
-        c.drawBitmap(src, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+    private fun boarding(s: Surface, img: Bitmap, dt: LocalDate?, day: Int): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        val side = px(18, k, 12).toFloat()
+        val ph = h - px(62, k, 48)
+        val c = s.canvas
+        c.drawColor(Color.WHITE)
+        c.photo(img, Rect(0, 0, w, ph))
+        val m = px(14, k, 10)
+        c.hDashes(m.toFloat(), (w - m).toFloat(), ph.toFloat(), Color.rgb(200, 205, 214), px(4, k, 3), px(5, k, 3))
+        val small = textPaint(CardFonts.din, px(8, k, 7), Color.rgb(130, 138, 150))
+        val big = textPaint(CardFonts.din, px(24, k, 17), Color.rgb(22, 28, 40))
+        val labelY = ph + px(12, k, 9).toFloat()
+        val valueY = ph + px(31, k, 24).toFloat()
+        val left = dt?.let { String.format(Locale.US, "%02d.%02d", it.monthValue, it.dayOfMonth) } ?: "--.--"
+        val right = String.format(Locale.US, "%02d", day)
+        c.textMid("DATE", side, labelY, small)
+        c.textMid(left, side, valueY, big)
+        c.textMid("DAY", w - side, labelY, small, 1f)
+        c.textMid(right, w - side, valueY, big, 1f)
+        val lx0 = side + big.measureText(left) + px(12, k, 8)
+        val lx1 = w - side - big.measureText(right) - px(12, k, 8)
+        val on = px(3, k, 2)
+        c.hDashes(lx0, lx1, valueY, Color.rgb(170, 178, 190), on, px(6, k, 4) - on)
+        c.textMid("✈", (lx0 + lx1) / 2, valueY - 1, textPaint(CardFonts.symbol, px(16, k, 12), Color.rgb(37, 99, 235)), 0.5f)
+        val footY = h - px(11, k, 8).toFloat()
+        if (dt != null) c.textMid("${dt.year} · ${WEEKDAY_EN[dt.dayOfWeek.value - 1]}", side, footY, small)
+        c.textMid("BOARDING PASS", w - side, footY, small, 1f)
+        val r = px(9, k, 6).toFloat()
+        return s.rounded(px(16, k, 10)) {
+            drawCircle(0f, ph.toFloat(), r, CLEAR)
+            drawCircle(w.toFloat(), ph.toFloat(), r, CLEAR)
+        }
+    }
+
+    private fun glass(s: Surface, img: Bitmap, dt: LocalDate?): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        s.canvas.photo(img, Rect(0, 0, w, h))
+        if (dt != null) {
+            val m = px(12, k, 8)
+            val bh = px(30, k, 22)
+            val text = "${dt.format(DATE)} · ${WEEKDAY_KO[dt.dayOfWeek.value - 1]}요일"
+            val p = textPaint(CardFonts.koBold, px(11, k, 9), Color.WHITE)
+            val box = Rect(m, h - m - bh, min(w, (m + p.measureText(text) + px(28, k, 20)).toInt()), h - m)
+            val r = (bh / 2).toFloat()
+            val mean = s.glass(box, r, px(14, k, 8).toFloat(), Color.WHITE, 0.32f)
+            s.canvas.outline(box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat(), r, 1f, Color.WHITE)
+            if (mean > 150) p.color = Color.rgb(20, 24, 32)
+            s.canvas.textMid(text, box.exactCenterX(), box.exactCenterY(), p, 0.5f)
+        }
+        return s.rounded(px(22, k, 14))
+    }
+
+    private fun filmDate(s: Surface, img: Bitmap, dt: LocalDate?): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        val c = s.canvas
+        c.photo(img, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setScale(1.05f, 1f, 0.93f, 1f) })
         })
-        return out
-    }
-
-    private fun flowerPath(w: Int, h: Int, steps: Int = 60, margin: Float = 4f): Path {
-        val cx = w / 2f
-        val cy = h / 2f
-        val rx = w / 2f - margin
-        val ry = h / 2f - margin
-        return Path().apply {
-            for (i in 0 until steps) {
-                val ang = 2.0 * PI * i / steps
-                val scallop = 1.0 + 0.06 * cos(8.0 * ang)
-                val x = (cx + rx * scallop * cos(ang)).toFloat()
-                val y = (cy + ry * scallop * sin(ang)).toFloat()
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
-            close()
+        vignette(c, w, h, px(40, k, 20).toFloat())
+        c.drawColor(Color.argb(13, 128, 128, 128)) // faded film base
+        if (dt != null) {
+            val text = String.format(Locale.US, "'%02d %02d %02d", dt.year % 100, dt.monthValue, dt.dayOfMonth)
+            val p = textPaint(CardFonts.monoBold, px(15, k, 11), Color.rgb(255, 140, 40))
+            val x = w - px(16, k, 10) - p.measureText(text)
+            val y = (h - px(14, k, 9)).toFloat()
+            val glow = Paint(p).apply { maskFilter = BlurMaskFilter(2.2f * k / 0.577f, BlurMaskFilter.Blur.NORMAL) }
+            repeat(2) { c.drawText(text, x, y, glow) }
+            c.drawText(text, x, y, p)
         }
+        return s.rounded(px(18, k, 12))
     }
 
-    private fun hexagonPath(w: Int, h: Int, margin: Float = 4f): Path {
-        val dx = max(16f, (w - 2 * margin) * 0.24f)
-        return Path().apply {
-            moveTo(margin + dx, margin)
-            lineTo(w - margin - dx, margin)
-            lineTo(w - margin, h / 2f)
-            lineTo(w - margin - dx, h - margin)
-            lineTo(margin + dx, h - margin)
-            lineTo(margin, h / 2f)
-            close()
+    private fun vignette(c: Canvas, w: Int, h: Int, sigma: Float) {
+        val mw = max(1, w / 4)
+        val mh = max(1, h / 4)
+        val m = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
+        Canvas(m).drawOval(RectF(-mw * 0.25f, -mh * 0.25f, mw * 1.25f, mh * 1.25f), fill(Color.WHITE))
+        val px = IntArray(mw * mh)
+        m.getPixels(px, 0, mw, 0, 0, mw, mh)
+        blur(px, mw, mh, sigma / 4)
+        for (i in px.indices) px[i] = Color.argb(((255 - (px[i] ushr 24)) * 0.45f).toInt(), 10, 8, 6)
+        c.drawBitmap(
+            Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888), null,
+            RectF(0f, 0f, w.toFloat(), h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+    }
+
+    private fun passport(s: Surface, img: Bitmap, dt: LocalDate?, seed: Int): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        s.canvas.photo(img, Rect(0, 0, w, h))
+        val sw = px(100, k, 76)
+        val sh = px(58, k, 44)
+        val m = px(10, k, 8)
+        val col = Color.argb(235, 176, 30, 60)
+        val layer = Surface(sw + 2 * m, sh + 2 * m, s.scale)
+        val c = layer.canvas
+        val (l, t, r, b) = floatArrayOf(m.toFloat(), m.toFloat(), (m + sw).toFloat(), (m + sh).toFloat())
+        c.outline(l, t, r, b, px(10, k, 7).toFloat(), px(3, k, 2).toFloat(), col)
+        val i = px(5, k, 3)
+        c.outline(l + i, t + i, r - i, b - i, px(7, k, 5).toFloat(), 1f, col)
+        val cx = m + sw / 2f
+        val small = textPaint(CardFonts.din, px(9, k, 7), col)
+        c.textMid("ARRIVED", cx, m + sh * 0.25f, small, 0.5f)
+        if (dt != null) {
+            c.textMid(
+                String.format(Locale.US, "%02d %s", dt.dayOfMonth, MONTH_EN[dt.monthValue - 1]), cx, m + sh * 0.53f,
+                textPaint(CardFonts.din, px(17, k, 12), col), 0.5f,
+            )
+            c.textMid(dt.year.toString(), cx, m + sh * 0.80f, small, 0.5f)
         }
+        layer.speckle(share = 0.166f, low = 1 / 3f, seed = seed)
+        val a = Math.toRadians(12.0)
+        val rw = (abs(layer.w * cos(a)) + abs(layer.h * sin(a))).toFloat()
+        val rh = (abs(layer.w * sin(a)) + abs(layer.h * cos(a))).toFloat()
+        val x = w - px(4, k, 2) - rw / 2
+        val y = h - px(2, k, 1) - rh / 2
+        s.canvas.save()
+        s.canvas.rotate(12f, x, y)
+        layer.drawOn(s.canvas, x - layer.w / 2f, y - layer.h / 2f)
+        s.canvas.restore()
+        return s.rounded(px(20, k, 12))
     }
 
-    private fun centerCropBitmap(src: Bitmap, dstW: Int, dstH: Int): Bitmap {
-        val out = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        c.drawBitmap(src, centerCropRect(src.width, src.height, dstW, dstH), Rect(0, 0, dstW, dstH), Paint(Paint.FILTER_BITMAP_FLAG))
-        return out
-    }
-
-    private fun centerCropRect(srcW: Int, srcH: Int, dstW: Int, dstH: Int): Rect {
-        val srcRatio = srcW.toFloat() / srcH
-        val dstRatio = dstW.toFloat() / dstH
-        return if (srcRatio > dstRatio) {
-            val newW = (srcH * dstRatio).roundToInt()
-            val left = (srcW - newW) / 2
-            Rect(left, 0, left + newW, srcH)
-        } else {
-            val newH = (srcW / dstRatio).roundToInt()
-            val top = (srcH - newH) / 2
-            Rect(0, top, srcW, top + newH)
+    private fun strip(s: Surface, photos: List<Bitmap>, dt: LocalDate?): Surface {
+        val (w, h) = s.w to s.h
+        val k = scaleOf(w, h)
+        val pad = px(9, k, 6)
+        val gap = px(6, k, 4)
+        val foot = px(22, k, 16)
+        val c = s.canvas
+        c.drawColor(Color.rgb(24, 24, 28))
+        val cw = (w - 2 * pad - 2 * gap) / 3
+        val ch = h - 2 * pad - foot
+        val r = px(8, k, 5).toFloat()
+        for (i in 0 until 3) {
+            val x = pad + i * (cw + gap)
+            val img = shrinkFor(photos.getOrElse(i) { photos.first() }, (cw * s.scale).toInt(), (ch * s.scale).toInt())
+            val cell = Surface(cw, ch, s.scale)
+            cell.canvas.photo(img, Rect(0, 0, cw, ch))
+            cell.rounded(r.toInt()).drawOn(c, x.toFloat(), pad.toFloat())
         }
-    }
-
-    private fun parseDate(date: String): Date? = runCatching {
-        SimpleDateFormat("yyyy.MM.dd", Locale.US).parse(date)
-    }.getOrNull()
-
-    private fun drawCenteredText(canvas: Canvas, text: String, cx: Float, cy: Float, paint: Paint) {
-        val oldAlign = paint.textAlign
-        paint.textAlign = Paint.Align.CENTER
-        val fm = paint.fontMetrics
-        canvas.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, paint)
-        paint.textAlign = oldAlign
-    }
-
-    private fun drawLeftMiddleText(canvas: Canvas, text: String, x: Float, cy: Float, paint: Paint) {
-        val oldAlign = paint.textAlign
-        paint.textAlign = Paint.Align.LEFT
-        val fm = paint.fontMetrics
-        canvas.drawText(text, x, cy - (fm.ascent + fm.descent) / 2f, paint)
-        paint.textAlign = oldAlign
-    }
-
-    private fun drawRightMiddleText(canvas: Canvas, text: String, x: Float, cy: Float, paint: Paint) {
-        val oldAlign = paint.textAlign
-        paint.textAlign = Paint.Align.RIGHT
-        val fm = paint.fontMetrics
-        canvas.drawText(text, x, cy - (fm.ascent + fm.descent) / 2f, paint)
-        paint.textAlign = oldAlign
+        val cy = h - pad - foot / 2f + 2
+        if (dt != null) {
+            c.textMid(
+                String.format(Locale.US, "%d.%02d", dt.year, dt.monthValue), pad + 2f, cy,
+                textPaint(CardFonts.din, px(10, k, 8), Color.rgb(230, 230, 236)),
+            )
+        }
+        c.textMid("● ● ●", w - pad - 2f, cy, textPaint(CardFonts.symbol, px(7, k, 6), Color.rgb(120, 120, 130)), 1f)
+        return s.rounded(px(16, k, 10))
     }
 }

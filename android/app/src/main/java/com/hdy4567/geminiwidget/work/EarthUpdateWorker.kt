@@ -1,72 +1,34 @@
 package com.hdy4567.geminiwidget.work
 
 import android.content.Context
-import androidx.glance.appwidget.updateAll
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.hdy4567.geminiwidget.core.cache.WidgetCacheManager
-import com.hdy4567.geminiwidget.core.earth.EarthCardRenderer
-import com.hdy4567.geminiwidget.core.earth.EarthItem
+import com.hdy4567.geminiwidget.core.earth.EarthCardComposer
 import com.hdy4567.geminiwidget.core.earth.EarthRepository
-import com.hdy4567.geminiwidget.core.earth.EarthStubStyle
 import com.hdy4567.geminiwidget.core.settings.WidgetSettingsStore
 import com.hdy4567.geminiwidget.widget.earth.EarthGlanceWidget
+import com.hdy4567.geminiwidget.widget.refreshAll
 
-class EarthUpdateWorker(
-    appContext: Context,
-    params: WorkerParameters,
-) : CoroutineWorker(appContext, params) {
-
+/** Picks the next place. With [KEY_RERENDER_ONLY] it keeps the place and only redraws the card. */
+class EarthUpdateWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        val store = WidgetSettingsStore(applicationContext)
-        val cache = WidgetCacheManager(applicationContext)
-        val repo = EarthRepository(cache)
-
-        val rerenderOnly = inputData.getBoolean(KEY_RERENDER_ONLY, false)
-        val worldMap = runCatching { repo.getOrFetchWorldMap() }.getOrNull()
-
-        val item: EarthItem = if (rerenderOnly && store.earthLastPlaceName.isNotEmpty()) {
-            val cachedCardSat = cache.loadBitmap(cache.earthCurrentCardFile)
-            EarthItem(
-                name = store.earthLastPlaceName,
-                lat = store.earthLastLat,
-                lon = store.earthLastLon,
-                zoom = 12,
-                country = store.earthLastCountry,
-                countryCode = store.earthLastCountryCode,
-                image = cachedCardSat,
-            )
-        } else {
-            runCatching { repo.fetchNextEarthItem(CARD_W, CARD_H) }
-                .getOrElse { repo.curatedItem() }
+        val repo = EarthRepository(WidgetCacheManager(applicationContext))
+        val keep = inputData.getBoolean(KEY_RERENDER_ONLY, false) &&
+            WidgetSettingsStore(applicationContext).earthLastPlaceName.isNotEmpty()
+        runCatching { repo.getOrFetchWorldMap() }
+        if (!keep) {
+            val item = repo.fetchNextEarthItem()
+            // Offline: keep the last good card instead of replacing it with an empty photo.
+            if (item.image != null || !WidgetCacheManager(applicationContext).earthSatelliteFile.exists()) {
+                EarthCardComposer(applicationContext).save(item)
+            }
         }
-
-        if (!rerenderOnly || store.earthLastPlaceName.isEmpty()) {
-            store.earthLastPlaceName = item.name
-            store.earthLastCountry = item.country
-            store.earthLastCountryCode = item.countryCode
-            store.earthLastLat = item.lat
-            store.earthLastLon = item.lon
-        }
-
-        val rendered = EarthCardRenderer.renderCard(
-            item = item,
-            width = CARD_W,
-            height = CARD_H,
-            homeLat = store.earthHomeLat,
-            homeLon = store.earthHomeLon,
-            homeCode = store.earthHomeCode,
-            worldMap = worldMap,
-            stubStyle = EarthStubStyle.fromKey(store.earthStubStyle),
-        )
-        cache.savePng(cache.earthCurrentCardFile, rendered)
-        EarthGlanceWidget().updateAll(applicationContext)
+        EarthGlanceWidget().refreshAll(applicationContext)
         return Result.success()
     }
 
     companion object {
         const val KEY_RERENDER_ONLY = "rerender_only"
-        const val CARD_W = 640
-        const val CARD_H = 568
     }
 }

@@ -55,34 +55,32 @@ object EarthGeo {
         doubleArrayOf(-38.0, -15.0, 115.0, 152.0),  // Australia
     )
 
-    private val COUNTRY_DEFAULT_ZONES = mapOf(
-        "KR" to "Asia/Seoul",
-        "JP" to "Asia/Tokyo",
-        "CN" to "Asia/Shanghai",
-        "VN" to "Asia/Ho_Chi_Minh",
-        "KH" to "Asia/Phnom_Penh",
-        "TH" to "Asia/Bangkok",
-        "SG" to "Asia/Singapore",
-        "MV" to "Indian/Maldives",
-        "AE" to "Asia/Dubai",
-        "JO" to "Asia/Amman",
-        "EG" to "Africa/Cairo",
-        "MR" to "Africa/Nouakchott",
-        "GR" to "Europe/Athens",
-        "IT" to "Europe/Rome",
-        "FR" to "Europe/Paris",
-        "DE" to "Europe/Berlin",
-        "GB" to "Europe/London",
-        "ES" to "Europe/Madrid",
-        "PT" to "Europe/Lisbon",
-        "CH" to "Europe/Zurich",
-        "PE" to "America/Lima",
-        "BR" to "America/Sao_Paulo",
-        "AR" to "America/Argentina/Buenos_Aires",
-        "PF" to "Pacific/Tahiti",
-        "AU" to "Australia/Sydney",
-        "NZ" to "Pacific/Auckland",
-    )
+    private class Zone(val country: String, val lat: Double, val lon: Double, val id: String)
+
+    /** tzdata's zone.tab: the reference city of every time zone. */
+    private val zones: List<Zone> by lazy {
+        val text = runCatching {
+            EarthGeo::class.java.classLoader?.getResourceAsStream("geo/zone.tab")?.bufferedReader()?.use { it.readText() }
+        }.getOrNull().orEmpty()
+        text.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }.mapNotNull { line ->
+            val f = line.split('\t')
+            val split = f[1].indexOfLast { it == '+' || it == '-' }
+            runCatching { Zone(f[0], iso6709(f[1].substring(0, split), 2), iso6709(f[1].substring(split), 3), f[2]) }.getOrNull()
+        }.toList()
+    }
+
+    private fun iso6709(s: String, degDigits: Int): Double {
+        val v = s.substring(1, 1 + degDigits).toInt() + s.substring(1 + degDigits, 3 + degDigits).toInt() / 60.0 +
+            (s.substring(3 + degDigits).toIntOrNull() ?: 0) / 3600.0
+        return if (s[0] == '-') -v else v
+    }
+
+    /** Time zone of the nearest reference city, within the country when it is known. */
+    fun nearestZone(lat: Double, lon: Double, countryCode: String = ""): ZoneId? {
+        val same = zones.filter { it.country == countryCode.uppercase() }
+        return same.ifEmpty { zones }.minByOrNull { haversineKm(lat, lon, it.lat, it.lon) }
+            ?.let { runCatching { ZoneId.of(it.id) }.getOrNull() }
+    }
 
     fun worldPx(lat: Double, lon: Double, zoom: Int): Pair<Double, Double> {
         val clampedLat = lat.coerceIn(-85.05112878, 85.05112878)
@@ -154,16 +152,8 @@ object EarthGeo {
         return Triple(lat, lon, zoom)
     }
 
-    fun localTime(lon: Double, countryCode: String = "", now: Instant = Instant.now()): ZonedDateTime {
-        val zoneId = COUNTRY_DEFAULT_ZONES[countryCode.uppercase()]?.let {
-            runCatching { ZoneId.of(it) }.getOrNull()
-        }
-        if (zoneId != null && countryCode.uppercase() !in setOf("US", "CA", "RU", "BR", "AU")) {
-            return now.atZone(zoneId)
-        }
-        val offsetHours = (lon / 15.0).roundToInt().coerceIn(-12, 14)
-        return now.atZone(ZoneOffset.ofHours(offsetHours))
-    }
+    fun localTime(lat: Double, lon: Double, countryCode: String = "", now: Instant = Instant.now()): ZonedDateTime =
+        now.atZone(nearestZone(lat, lon, countryCode) ?: ZoneOffset.ofHours((lon / 15.0).roundToInt().coerceIn(-12, 14)))
 
     fun isDaytime(lon: Double, now: Instant = Instant.now()): Boolean {
         val utc = now.atZone(ZoneOffset.UTC)

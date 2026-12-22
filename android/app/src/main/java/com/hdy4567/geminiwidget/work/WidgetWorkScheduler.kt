@@ -17,6 +17,12 @@ object WidgetWorkScheduler {
     private const val EARTH_IMMEDIATE_WORK = "earth_widget_immediate_update"
     private const val PHOTO_PERIODIC_WORK = "photo_widget_periodic_update"
     private const val PHOTO_IMMEDIATE_WORK = "photo_widget_immediate_update"
+    private const val HIDE_CONTROLS_WORK = "hide_widget_controls"
+
+    fun hideControlsLater(context: Context) {
+        val req = OneTimeWorkRequestBuilder<HideControlsWorker>().setInitialDelay(6, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(HIDE_CONTROLS_WORK, ExistingWorkPolicy.REPLACE, req)
+    }
 
     fun ensurePeriodicSchedules(context: Context, store: WidgetSettingsStore) {
         scheduleEarthPeriodic(context, store.earthIntervalMinutes)
@@ -65,7 +71,7 @@ object WidgetWorkScheduler {
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             PHOTO_IMMEDIATE_WORK,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             req,
         )
     }

@@ -55,4 +55,15 @@ class EarthGeoTest {
             EarthGeo.buildSkyscannerUrl("SEL", "KR"),
         )
     }
+
+    @Test
+    fun localTimeUsesTheNearestReferenceCity() {
+        val summer = Instant.parse("2026-07-01T03:00:00Z")
+        val winter = Instant.parse("2026-12-22T03:00:00Z")
+        fun offset(lat: Double, lon: Double, cc: String, at: Instant) = EarthGeo.localTime(lat, lon, cc, at).offset.id
+        assertEquals("-06:00", offset(44.4280, -110.5885, "US", summer)) // Yellowstone, daylight saving
+        assertEquals("+11:00", offset(-33.87, 151.21, "AU", winter))     // Sydney, daylight saving
+        assertEquals("+05:30", offset(28.61, 77.21, "IN", winter))       // Delhi, half-hour zone
+        assertEquals("+09:00", offset(37.5665, 126.9780, "KR", winter))
+    }
 }

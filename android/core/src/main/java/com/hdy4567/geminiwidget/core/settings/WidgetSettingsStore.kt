@@ -39,7 +39,7 @@ class WidgetSettingsStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAST_RESPONSE, value).apply()
 
     var lastStatus: String
-        get() = prefs.getString(KEY_LAST_STATUS, "탭하여 Gemini에게 질문하세요").orEmpty()
+        get() = prefs.getString(KEY_LAST_STATUS, "질문을 작성하고 Enter를 누르세요").orEmpty()
         set(value) = prefs.edit().putString(KEY_LAST_STATUS, value).apply()
 
     var taskMemos: List<String>
@@ -123,6 +123,16 @@ class WidgetSettingsStore(context: Context) {
         )
         set(value) = prefs.edit().putLong(KEY_EARTH_LAST_LON, java.lang.Double.doubleToRawLongBits(value)).apply()
 
+    var earthLastTempC: Double?
+        get() = if (prefs.contains(KEY_EARTH_LAST_TEMP)) prefs.getFloat(KEY_EARTH_LAST_TEMP, 0f).toDouble() else null
+        set(value) = prefs.edit().apply {
+            if (value == null) remove(KEY_EARTH_LAST_TEMP) else putFloat(KEY_EARTH_LAST_TEMP, value.toFloat())
+        }.apply()
+
+    var earthLastUnesco: Boolean
+        get() = prefs.getBoolean(KEY_EARTH_LAST_UNESCO, false)
+        set(value) = prefs.edit().putBoolean(KEY_EARTH_LAST_UNESCO, value).apply()
+
     // --- Photo Widget ---
     var photoFrameStyle: String
         get() = prefs.getString(KEY_PHOTO_FRAME_STYLE, "rounded") ?: "rounded"
@@ -160,6 +170,8 @@ class WidgetSettingsStore(context: Context) {
         private const val KEY_EARTH_LAST_CC = "earth_last_cc"
         private const val KEY_EARTH_LAST_LAT = "earth_last_lat"
         private const val KEY_EARTH_LAST_LON = "earth_last_lon"
+        private const val KEY_EARTH_LAST_TEMP = "earth_last_temp"
+        private const val KEY_EARTH_LAST_UNESCO = "earth_last_unesco"
 
         private const val KEY_PHOTO_FRAME_STYLE = "photo_frame_style"
         private const val KEY_PHOTO_CURRENT_INDEX = "photo_current_index"

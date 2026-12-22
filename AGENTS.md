@@ -30,10 +30,9 @@ ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skil
 - NotebookLM의 소스·노트·라벨은 사용자가 지정해 요청하지 않는 한 삭제하지 않는다.
 - 로그인 정보(`%USERPROFILE%\.notebooklm-mcp-cli\profiles`), `credentials.json`, `photo_token.json`은 커밋하지 않는다.
 
-## 사용자 로컬 환경 (구글북 / Chromebook)
-- 사용자의 현재 로컬 기기는 **구글북(Chromebook / ChromeOS)** 이다.
-- 로컬 환경 안내 및 대처 시 Windows/macOS 전용 명령(`.bat`, `.ps1`, `%APPDATA%`) 대신 ChromeOS 기준으로 안내한다:
-  - **빌드·Git**: ChromeOS Linux 개발 환경(Crostini) 터미널에서 `git pull`, `cd android && ./gradlew assembleDebug` 실행.
-  - **APK 설치·실행**: ChromeOS 내장 Android(ARCVM)에서 Linux 개발자 모드 ADB 디버깅(`adb connect arc` 등)으로 설치하거나, ChromeOS `내 파일`/`공유 폴더`로 `app-debug.apk`를 옮겨 실행.
-  - **원격 VM과의 파일 교환**: 원격 클라우드 VM에서는 구글북 로컬 폴더에 직접 접근할 수 없으므로, `main` 브랜치 머지 후 `git pull` 또는 GitHub Release 첨부를 통해 전달한다.
-
+## 사용자 로컬 환경 (Googlebook)
+- 사용자의 로컬 기기는 **Googlebook**(Android 기반 노트북)이다. Chromebook/ChromeOS가 아니므로 `adb connect arc`나 Crostini 안내를 하지 않는다.
+- Windows/macOS 전용 명령(`.bat`, `.ps1`, `%APPDATA%`)도 로컬 안내에 쓰지 않는다.
+  - **APK 받기**: main에 병합되면 GitHub Actions가 빌드해 Releases의 `android-latest`에 `app-debug.apk`를 올린다.
+  - **APK 설치**: 내려받은 파일을 열어 설치하거나, 무선 디버깅으로 `adb pair <IP>:<페어링포트>` → `adb connect <IP>:<연결포트>` → `adb install -r app-debug.apk`.
+  - **원격 VM과의 파일 교환**: 원격 VM은 로컬 폴더에 접근할 수 없으므로 main 병합 또는 GitHub Release로 전달한다.

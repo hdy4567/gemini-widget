@@ -7,8 +7,8 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Manages disk caches for Earth satellite/card bitmaps and Photo frame bitmaps
- * inside app-private filesDir/cacheDir so Glance widgets load rendered frames instantly.
+ * Disk cache for the Earth satellite photo, the world map and the picked photos
+ * inside app-private filesDir.
  */
 class WidgetCacheManager(context: Context) {
     private val appContext = context.applicationContext
@@ -16,12 +16,11 @@ class WidgetCacheManager(context: Context) {
     val rootDir: File = File(appContext.filesDir, "widget_cache").apply { mkdirs() }
     val earthDir: File = File(rootDir, "earth").apply { mkdirs() }
     val photosRawDir: File = File(rootDir, "photos_raw").apply { mkdirs() }
-    val photosRenderedDir: File = File(rootDir, "photos_rendered").apply { mkdirs() }
 
     val earthWorldMapFile: File = File(earthDir, "earth_world.png")
-    val earthCurrentCardFile: File = File(earthDir, "earth_current_card.png")
-    val earthCurrentMetaFile: File = File(earthDir, "earth_current_meta.json")
-    val photoCurrentRenderedFile: File = File(photosRenderedDir, "photo_current_card.png")
+
+    /** Raw satellite photo without any artwork; cards are drawn from it at the widget's size. */
+    val earthSatelliteFile: File = File(earthDir, "earth_satellite.png")
 
     fun savePng(file: File, bitmap: Bitmap): File {
         file.parentFile?.mkdirs()
@@ -50,6 +49,5 @@ class WidgetCacheManager(context: Context) {
 
     fun clearRawPhotos() {
         photosRawDir.listFiles()?.forEach { it.delete() }
-        if (photoCurrentRenderedFile.exists()) photoCurrentRenderedFile.delete()
     }
 }
