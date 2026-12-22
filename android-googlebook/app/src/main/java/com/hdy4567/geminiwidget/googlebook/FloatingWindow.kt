@@ -75,6 +75,7 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
     }
 
     override val floating = true
+    private var added = false
 
     fun open(focus: Boolean) {
         saved.performRestore(null)
@@ -85,6 +86,7 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
         root.addView(ComposeView(context).apply { setContent { Panel(this@FloatingWindow) } })
         apply()
         manager.addView(root, params)
+        added = true
         registry.currentState = Lifecycle.State.RESUMED
         Windows.open[kind] = this
         if (focus) focus()
@@ -93,6 +95,7 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
     fun close() {
         registry.currentState = Lifecycle.State.DESTROYED
         viewModelStore.clear()
+        added = false
         manager.removeViewImmediate(root)
     }
 
@@ -116,7 +119,7 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
     }
 
     private fun update() {
-        if (root.isAttachedToWindow) manager.updateViewLayout(root, params)
+        if (added) manager.updateViewLayout(root, params)
     }
 
     override fun bounds() = rect
