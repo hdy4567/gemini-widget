@@ -5,15 +5,11 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,26 +19,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hdy4567.geminiwidget.core.cache.WidgetCacheManager
 import com.hdy4567.geminiwidget.core.photo.PhotoFrameShape
-import com.hdy4567.geminiwidget.core.photo.PhotoStorageManager
 import com.hdy4567.geminiwidget.core.settings.WidgetSettingsStore
-import com.hdy4567.geminiwidget.work.WidgetWorkScheduler
-import kotlinx.coroutines.launch
+import com.hdy4567.geminiwidget.widget.Widgets
+import com.hdy4567.geminiwidget.window.Kind
+import com.hdy4567.geminiwidget.window.PHOTO_INTERVALS
+import com.hdy4567.geminiwidget.window.PhotoState
 
 class PhotoConfigActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
@@ -61,31 +54,11 @@ class PhotoConfigActivity : ComponentActivity() {
         }
 
         val store = WidgetSettingsStore(this)
-        val cache = WidgetCacheManager(this)
-        val storage = PhotoStorageManager(this, cache)
 
         setContent {
             GeminiWidgetTheme {
-                val scope = rememberCoroutineScope()
                 var selectedShape by remember { mutableStateOf(PhotoFrameShape.fromKey(store.photoFrameStyle)) }
-                var intervalMin by remember { mutableLongStateOf(store.photoIntervalMinutes) }
-                var cachedCount by remember { mutableIntStateOf(storage.listCachedPhotos().size) }
-                var statusMsg by remember { mutableStateOf("현재 캐시된 사진: ${cachedCount}장") }
-
-                val pickerLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50),
-                ) { uris ->
-                    if (uris.isNotEmpty()) {
-                        statusMsg = "사진 캐싱 중..."
-                        scope.launch {
-                            val imported = storage.importUris(uris, replaceExisting = true)
-                            cachedCount = imported.size
-                            store.photoCurrentIndex = 0
-                            statusMsg = "${imported.size}장 캐시 저장 완료!"
-                            WidgetWorkScheduler.enqueuePhotoStep(this@PhotoConfigActivity, delta = 0)
-                        }
-                    }
-                }
+                var intervalSec by remember { mutableIntStateOf(store.photoIntervalSec) }
 
                 Scaffold(containerColor = GeminiPalette.BgSurface) { innerPadding ->
                     Column(
@@ -97,38 +70,11 @@ class PhotoConfigActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "🖼 Photo 위젯 설정",
+                            text = "🖼 Photo 설정",
                             color = GeminiPalette.Primary,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                         )
-
-                        Text(statusMsg, color = GeminiPalette.TextMuted, fontSize = 13.sp)
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    pickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                    )
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("📷 사진 선택 (Android Picker)")
-                            }
-                            if (cachedCount > 0) {
-                                OutlinedButton(
-                                    onClick = {
-                                        cache.clearRawPhotos()
-                                        cachedCount = 0
-                                        statusMsg = "사진 캐시 비움"
-                                        WidgetWorkScheduler.enqueuePhotoStep(this@PhotoConfigActivity, delta = 0)
-                                    },
-                                ) {
-                                    Text("비우기")
-                                }
-                            }
-                        }
 
                         Text("액자 프레임 (20종)", color = GeminiPalette.TextMain, fontWeight = FontWeight.SemiBold)
                         FlowRow(
@@ -144,12 +90,12 @@ class PhotoConfigActivity : ComponentActivity() {
                             }
                         }
 
-                        Text("WorkManager 슬라이드 주기", color = GeminiPalette.TextMain, fontWeight = FontWeight.SemiBold)
+                        Text("전환 간격", color = GeminiPalette.TextMain, fontWeight = FontWeight.SemiBold)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(15L to "15분", 30L to "30분", 60L to "1시간", 360L to "6시간").forEach { (mins, label) ->
+                            PHOTO_INTERVALS.forEach { (sec, label) ->
                                 FilterChip(
-                                    selected = intervalMin == mins,
-                                    onClick = { intervalMin = mins },
+                                    selected = intervalSec == sec,
+                                    onClick = { intervalSec = sec },
                                     label = { Text(label) },
                                 )
                             }
@@ -159,10 +105,9 @@ class PhotoConfigActivity : ComponentActivity() {
 
                         Button(
                             onClick = {
-                                store.photoFrameStyle = selectedShape.key
-                                store.photoIntervalMinutes = intervalMin
-                                WidgetWorkScheduler.schedulePhotoPeriodic(this@PhotoConfigActivity, intervalMin)
-                                WidgetWorkScheduler.enqueuePhotoStep(this@PhotoConfigActivity, delta = 0)
+                                PhotoState.setFrame(selectedShape)
+                                PhotoState.setEvery(intervalSec)
+                                Widgets.changed(Kind.PHOTO)
                                 if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                                     setResult(
                                         Activity.RESULT_OK,
@@ -173,7 +118,7 @@ class PhotoConfigActivity : ComponentActivity() {
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("저장 및 위젯에 적용")
+                            Text("저장 및 적용")
                         }
                     }
                 }

@@ -40,8 +40,10 @@ import androidx.glance.unit.ColorProvider
 import com.hdy4567.geminiwidget.R
 import com.hdy4567.geminiwidget.core.settings.WidgetSettingsStore
 import com.hdy4567.geminiwidget.ui.GeminiPalette
-import com.hdy4567.geminiwidget.ui.GeminiPromptActivity
+import com.hdy4567.geminiwidget.widget.OpenWindowActivity
 import com.hdy4567.geminiwidget.widget.REVISION
+import com.hdy4567.geminiwidget.window.Kind
+import com.hdy4567.geminiwidget.window.PanelActivity
 
 class GeminiWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = GeminiGlanceWidget()
@@ -57,7 +59,7 @@ class GeminiGlanceWidget : GlanceAppWidget() {
 
 /**
  * Same layout as widgets/widget.py. Android widgets cannot hold a text field, so the input box
- * opens the popup; window-only buttons (desktop pin, always on top, minimise, close) are left out.
+ * opens the same panel as an ordinary window.
  */
 @Composable
 private fun GeminiWidgetContent() {
@@ -65,13 +67,8 @@ private fun GeminiWidgetContent() {
     val height = LocalSize.current.height
     currentState<Preferences>()[REVISION] // re-read the settings below on every refresh
     val store = WidgetSettingsStore(context)
-    fun popup(tab: Int) = actionStartActivity(
-        // A distinct data URI per tab: otherwise the buttons would share one PendingIntent.
-        Intent(context, GeminiPromptActivity::class.java)
-            .setData(Uri.parse("geminiwidget://popup/$tab"))
-            .putExtra(GeminiPromptActivity.EXTRA_OPEN_TAB, tab),
-    )
-    val ask = popup(GeminiPromptActivity.TAB_ASK)
+    fun popup(kind: Kind) = actionStartActivity(PanelActivity.intent(context, kind))
+    val ask = popup(Kind.GEMINI)
     val web = actionStartActivity(
         Intent(Intent.ACTION_VIEW, Uri.parse(store.targetUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
@@ -88,8 +85,9 @@ private fun GeminiWidgetContent() {
                 Spacer(modifier = GlanceModifier.width(4.dp))
                 Label("Gemini", GeminiPalette.TextMain, 13.3f, bold = true)
                 Spacer(modifier = GlanceModifier.defaultWeight())
-                HeaderIcon("📝", popup(GeminiPromptActivity.TAB_MEMOS))
-                HeaderIcon("🔑", popup(GeminiPromptActivity.TAB_API_KEY))
+                HeaderIcon("🖥", actionStartActivity(OpenWindowActivity.intent(context, Kind.GEMINI)))
+                HeaderIcon("📝", popup(Kind.MEMOS))
+                HeaderIcon("🔑", popup(Kind.API_KEY))
             }
         }
 

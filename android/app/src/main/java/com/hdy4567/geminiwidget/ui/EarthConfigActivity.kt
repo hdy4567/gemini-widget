@@ -20,12 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hdy4567.geminiwidget.core.earth.EarthStubStyle
 import com.hdy4567.geminiwidget.core.settings.WidgetSettingsStore
-import com.hdy4567.geminiwidget.work.WidgetWorkScheduler
+import com.hdy4567.geminiwidget.widget.Widgets
+import com.hdy4567.geminiwidget.window.EarthState
+import com.hdy4567.geminiwidget.window.Kind
 
 class EarthConfigActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
@@ -61,7 +61,6 @@ class EarthConfigActivity : ComponentActivity() {
                 var homeCode by remember { mutableStateOf(store.earthHomeCode) }
                 var homeLat by remember { mutableStateOf(store.earthHomeLat.toString()) }
                 var homeLon by remember { mutableStateOf(store.earthHomeLon.toString()) }
-                var intervalMin by remember { mutableLongStateOf(store.earthIntervalMinutes) }
 
                 Scaffold(containerColor = GeminiPalette.BgSurface) { innerPadding ->
                     Column(
@@ -73,7 +72,7 @@ class EarthConfigActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "🌍 Earth 위젯 설정",
+                            text = "🌍 Earth 설정",
                             color = GeminiPalette.Primary,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
@@ -118,32 +117,16 @@ class EarthConfigActivity : ComponentActivity() {
                             )
                         }
 
-                        Text("WorkManager 자동 갱신 주기", color = GeminiPalette.TextMain, fontWeight = FontWeight.SemiBold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(15L to "15분", 30L to "30분", 60L to "1시간", 360L to "6시간").forEach { (mins, label) ->
-                                FilterChip(
-                                    selected = intervalMin == mins,
-                                    onClick = { intervalMin = mins },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    store.earthStubStyle = selectedStyle.key
+                                    EarthState.setStub(selectedStyle)
                                     store.earthHomeCode = homeCode
                                     homeLat.toDoubleOrNull()?.let { store.earthHomeLat = it }
                                     homeLon.toDoubleOrNull()?.let { store.earthHomeLon = it }
-                                    store.earthIntervalMinutes = intervalMin
-                                    WidgetWorkScheduler.scheduleEarthPeriodic(this@EarthConfigActivity, intervalMin)
-                                    WidgetWorkScheduler.enqueueEarthRefreshNow(
-                                        this@EarthConfigActivity,
-                                        rerenderOnly = store.earthLastPlaceName.isNotEmpty(),
-                                    )
+                                    Widgets.changed(Kind.EARTH)
                                     if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                                         setResult(
                                             Activity.RESULT_OK,
@@ -155,19 +138,6 @@ class EarthConfigActivity : ComponentActivity() {
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text("저장 및 적용")
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    store.earthStubStyle = selectedStyle.key
-                                    WidgetWorkScheduler.enqueueEarthRefreshNow(
-                                        this@EarthConfigActivity,
-                                        rerenderOnly = false,
-                                    )
-                                    finish()
-                                },
-                            ) {
-                                Text("새 위치 불러오기")
                             }
                         }
                     }
