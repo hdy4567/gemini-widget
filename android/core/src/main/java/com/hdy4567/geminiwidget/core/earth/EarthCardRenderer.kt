@@ -70,6 +70,7 @@ object EarthCardRenderer {
         scale: Float = 1f,
         satScale: Float = 1f,
         liveClock: Boolean = false,
+        flightHover: Boolean = false,
     ): Bitmap {
         val k = scaleOf(width, height)
         val pad = px(14, k, 10)
@@ -108,7 +109,7 @@ object EarthCardRenderer {
         val notch = px(5, k, 4)
         Stub(
             s, k, pad, photoH, stubH, notch, homeCode, item.countryCode.ifEmpty { "—" }.uppercase(), item.country,
-            EarthGeo.haversineKm(homeLat, homeLon, item.lat, item.lon),
+            EarthGeo.haversineKm(homeLat, homeLon, item.lat, item.lon), flightHover,
         ).draw(stubStyle)
 
         return s.rounded(px(20, k, 12)) {
@@ -244,6 +245,7 @@ object EarthCardRenderer {
     private class Stub(
         val s: Surface, val k: Float, val pad: Int, val top: Int, val stubH: Int, val notch: Int,
         val home: String, val dest: String, val country: String, val km: Double,
+        val hover: Boolean,
     ) {
         val c = s.canvas
         val w = s.w
@@ -308,7 +310,7 @@ object EarthCardRenderer {
             perforation(dash)
             val tab = p(44, 36)
             val x = w - tab
-            c.drawRect(x.toFloat(), top + 1f, w.toFloat(), h.toFloat(), fill(Color.rgb(28, 41, 68)))
+            c.drawRect(x.toFloat(), top + 1f, w.toFloat(), h.toFloat(), fill(if (hover) Color.rgb(44, 60, 94) else Color.rgb(28, 41, 68)))
             for (y in top + 3 until h - 3 step 6) {
                 c.drawRect(x.toFloat(), y.toFloat(), x + 1f, min(y + 3, h - 3) + 1f, Paint().apply { color = dash })
             }
@@ -331,9 +333,10 @@ object EarthCardRenderer {
             val t = (cy - bh / 2).toFloat()
             val b = (cy + bh / 2).toFloat()
             c.drawRoundRect(RectF(l + 3, t + 3, r + 4, b + 4), 8f, 8f, fill(Color.BLACK))
-            c.drawRoundRect(RectF(l, t, r + 1, b + 1), 8f, 8f, fill(Color.rgb(150, 240, 190)))
-            c.outline(l, t, r + 1, b + 1, 8f, 2f, Color.BLACK)
-            c.textMid("✈", (l + r) / 2, cy.toFloat(), plane(13, Color.BLACK), 0.5f)
+            val o = if (hover) 2f else 0f // pressed-in look
+            c.drawRoundRect(RectF(l + o, t + o, r + o + 1, b + o + 1), 8f, 8f, fill(if (hover) Color.rgb(120, 230, 175) else Color.rgb(150, 240, 190)))
+            c.outline(l + o, t + o, r + o + 1, b + o + 1, 8f, 2f, Color.BLACK)
+            c.textMid("✈", (l + r) / 2 + o, cy + o, plane(13, Color.BLACK), 0.5f)
             route(l - p(12, 8), bg, ink, Color.rgb(70, 60, 110), ink, ink, Color.rgb(60, 40, 120), CardFonts.black, p(15, 12), 3, 3)
         }
 
@@ -343,7 +346,12 @@ object EarthCardRenderer {
             perforation(Color.rgb(170, 120, 70))
             val tab = p(46, 38)
             val x = w - tab
-            listOf(Color.rgb(236, 120, 40), Color.rgb(200, 70, 30), Color.rgb(240, 180, 50)).forEachIndexed { i, color ->
+            val bands = if (hover) {
+                listOf(Color.rgb(248, 140, 60), Color.rgb(220, 90, 46), Color.rgb(250, 196, 70))
+            } else {
+                listOf(Color.rgb(236, 120, 40), Color.rgb(200, 70, 30), Color.rgb(240, 180, 50))
+            }
+            bands.forEachIndexed { i, color ->
                 c.drawRect(x + (i * tab / 3f).toInt().toFloat(), top + 1f, w.toFloat(), h.toFloat(), Paint().apply { this.color = color })
             }
             c.textMid("✈", x + tab / 2f, cy.toFloat(), plane(14, Color.WHITE), 0.5f)
@@ -370,10 +378,10 @@ object EarthCardRenderer {
                 c.textMid(fitText(text, tiny, w - pad * 2 - 50f), pad.toFloat(), (cy + p(12, 9)).toFloat(), tiny)
             }
             val size = p(40, 32)
-            val red = Color.argb(225, 186, 36, 36)
+            val red = if (hover) Color.argb(245, 210, 40, 40) else Color.argb(225, 186, 36, 36)
             val x = w - pad - size / 2f - 2
             c.save()
-            c.rotate(14f, x, cy.toFloat())
+            c.rotate(if (hover) 4f else 14f, x, cy.toFloat())
             c.ring(x, cy.toFloat(), size / 2f - 2, 2f, red)
             c.textMid("✈", x, cy.toFloat(), plane(15, red), 0.5f)
             c.restore()
@@ -388,6 +396,7 @@ object EarthCardRenderer {
             }
             val r = p(15, 12)
             val x = (w - pad - r).toFloat()
+            if (hover) c.drawCircle(x, cy.toFloat(), r + 2.5f, fill(Color.argb(120, 255, 255, 255)))
             c.drawCircle(x, cy.toFloat(), r + 0.5f, fill(Color.WHITE))
             c.textMid("✈", x, cy.toFloat(), plane(13, Color.rgb(230, 90, 120)), 0.5f)
             route(
@@ -404,9 +413,14 @@ object EarthCardRenderer {
             val r = w - pad + 2f
             val l = r - p(38, 30)
             val t = cy - bh / 2 - 1f
-            c.outline(l, t, r + 1, cy + bh / 2f, 4f, 1f, red)
-            c.hDashes(l + 4, r - 4, t + 4, red)
-            c.textMid("✈", (l + r) / 2, cy + 2f, plane(13, red), 0.5f)
+            val fg = if (hover) bg else red
+            if (hover) {
+                c.drawRoundRect(RectF(l, t, r + 1, cy + bh / 2f), 4f, 4f, fill(red))
+            } else {
+                c.outline(l, t, r + 1, cy + bh / 2f, 4f, 1f, red)
+            }
+            c.hDashes(l + 4, r - 4, t + 4, fg)
+            c.textMid("✈", (l + r) / 2, cy + 2f, plane(13, fg), 0.5f)
             route(
                 l - p(12, 8), bg, red, Color.rgb(190, 120, 90), Color.rgb(220, 150, 120), red, Color.rgb(170, 70, 50),
                 CardFonts.dinBold, p(19, 15),
@@ -422,7 +436,7 @@ object EarthCardRenderer {
             val blob = Surface(tab, stubH, 1f)
             blob.canvas.drawColor(Color.rgb(60, 40, 140))
             blob.canvas.drawOval(RectF(-10f, -10f, 31f, 31f), fill(Color.rgb(40, 220, 200)))
-            blob.canvas.drawOval(RectF(14f, 14f, 61f, 61f), fill(Color.rgb(200, 80, 220)))
+            blob.canvas.drawOval(RectF(14f, 14f, 61f, 61f), fill(if (hover) Color.rgb(230, 100, 240) else Color.rgb(200, 80, 220)))
             val px = IntArray(tab * stubH)
             blob.bitmap.getPixels(px, 0, tab, 0, 0, tab, stubH)
             blur(px, tab, stubH, 9f)
