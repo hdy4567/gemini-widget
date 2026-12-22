@@ -1,0 +1,15 @@
+Loading local repository...                                                     [=========                              ] 25% Loading local repository...       Auto-selecting single ABI x86_64
+device
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+
+t.GbTest:.
+
+Time: 112.422
+
+OK (1 test)
+
+
+/sdcard/Android/data/com.hdy4567.geminiwidget.googlebook/files/: 15 files pulled, 0 skipped. 16.6 MB/s (2654235 bytes in 0.153s)

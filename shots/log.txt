@@ -1,0 +1,18 @@
+canFloat=true screen=(1706, 1066) density=1.5
+open=[GEMINI, PHOTO, EARTH] bounds=[Bounds(x=1335, y=375, w=320, h=240), Bounds(x=851, y=8, w=457, h=342), Bounds(x=1335, y=40, w=345, h=315)] top=36
+photo open after esc on menu=true
+photo dragged Bounds(x=851, y=8, w=457, h=342) -> Bounds(x=791, y=48, w=457, h=342)
+photo resized Bounds(x=791, y=48, w=457, h=342) -> Bounds(x=791, y=48, w=377, h=282)
+photo buttons should go away when the mouse moves on
+refresh 옐로스톤 -> 베네치아 image=true steps+1
+typed=start\nline0\nline1\nline2\nline3\nline4\nline5\nline6\nline7
+after enter input='' status | ❌ API key not valid. Please pass a valid API key.
+memo bounds Bounds(x=1045, y=375, w=280, h=240) windowFocus=[GEMINI:false, PHOTO:false, MEMOS:true, EARTH:false]
+memos=[memo one, memo two]
+gemini dragged Bounds(x=1335, y=375, w=320, h=240) -> Bounds(x=1235, y=425, w=320, h=240)
+gemini reset -> Bounds(x=1335, y=375, w=320, h=240)
+gemini hidden by esc=true
+locked photo Bounds(x=791, y=48, w=377, h=282) -> Bounds(x=791, y=48, w=377, h=282)
+5s interval took 5061 ms
+photo floating=false
+open after quit=0
