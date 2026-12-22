@@ -107,7 +107,7 @@ private fun PhotoWidgetContent() {
                         modifier = GlanceModifier.padding(horizontal = 6.dp),
                     )
                     PillButton("◀", actionRunCallback<PrevPhotoAction>())
-                    PillButton(if (store.photoPaused) "▶" else "⏸", actionRunCallback<TogglePausePhotoAction>())
+                    PillButton(if (store.photoPaused) "▶" else "⏸\uFE0E", actionRunCallback<TogglePausePhotoAction>())
                     PillButton("▶", actionRunCallback<NextPhotoAction>())
                 }
             }

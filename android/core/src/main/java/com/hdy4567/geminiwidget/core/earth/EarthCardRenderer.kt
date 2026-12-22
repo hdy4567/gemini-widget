@@ -37,9 +37,7 @@ import kotlin.math.roundToInt
 /** Where a live clock view has to sit on a card rendered with `liveClock = true` (logical pixels). */
 data class ClockSlot(
     val left: Float,
-    val top: Float,
-    val width: Float,
-    val height: Float,
+    val textTop: Float,
     val textSize: Float,
     val zoneId: String,
 )
@@ -119,7 +117,8 @@ object EarthCardRenderer {
 
     fun clockSlot(item: EarthItem, width: Int, height: Int, now: Instant = Instant.now()): ClockSlot {
         val p = pill(item, width, height, now, live = true)
-        return ClockSlot(p.clockX, p.top, p.clockW, p.height, p.clock.textSize, EarthGeo.localTime(item.lat, item.lon, item.countryCode, now).zone.id)
+        val fm = p.clock.fontMetrics
+        return ClockSlot(p.clockX, p.top + (p.height - (fm.descent - fm.ascent)) / 2, p.clock.textSize, EarthGeo.localTime(item.lat, item.lon, item.countryCode, now).zone.id)
     }
 
     /** One satellite pixel is 1/[satScale] widget pixels, i.e. the photo is cropped, not zoomed. */

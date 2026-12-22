@@ -34,7 +34,6 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.size
 import androidx.datastore.preferences.core.Preferences
 import com.hdy4567.geminiwidget.R
 import com.hdy4567.geminiwidget.core.cache.WidgetCacheManager
@@ -89,15 +88,15 @@ private fun EarthWidgetContent() {
 
         // Live local time in the gap the card leaves for it.
         val slot = card.clock
-        Box(modifier = GlanceModifier.padding(start = slot.left.dp, top = slot.top.dp)) {
-            AndroidRemoteViews(
-                remoteViews = RemoteViews(context.packageName, R.layout.earth_clock).apply {
-                    setString(R.id.earth_clock, "setTimeZone", slot.zoneId)
-                    setTextViewTextSize(R.id.earth_clock, TypedValue.COMPLEX_UNIT_DIP, slot.textSize)
-                },
-                modifier = GlanceModifier.size(slot.width.dp, slot.height.dp),
-            )
-        }
+        val density = context.resources.displayMetrics.density
+        AndroidRemoteViews(
+            remoteViews = RemoteViews(context.packageName, R.layout.earth_clock).apply {
+                setString(R.id.earth_clock, "setTimeZone", slot.zoneId)
+                setTextViewTextSize(R.id.earth_clock, TypedValue.COMPLEX_UNIT_DIP, slot.textSize)
+                setViewPadding(R.id.earth_clock, (slot.left * density).toInt(), (slot.textTop * density).toInt(), 0, 0)
+            },
+            modifier = GlanceModifier.fillMaxSize(),
+        )
 
         // The whole boarding-pass stub opens the flight search.
         Column(modifier = GlanceModifier.fillMaxSize()) {
