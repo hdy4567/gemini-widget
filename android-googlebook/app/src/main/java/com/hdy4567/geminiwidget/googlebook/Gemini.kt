@@ -162,7 +162,11 @@ private fun Field(
     value = value, onValueChange = onChange, singleLine = true,
     textStyle = TextStyle(color = fg, fontSize = pt(size)), cursorBrush = SolidColor(cursor),
     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { onEnter() }),
-    modifier = modifier.background(bg).padding(horizontal = pad.dp, vertical = pad.dp),
+    modifier = modifier.background(bg).onPreviewKeyEvent { e ->
+        val enter = e.key == Key.Enter || e.key == Key.NumPadEnter
+        if (enter && e.type == KeyEventType.KeyDown) onEnter()
+        enter
+    }.padding(horizontal = pad.dp, vertical = pad.dp),
 )
 
 @Composable
@@ -292,6 +296,8 @@ fun AnswerPanel(host: WindowHost) = Column(Modifier.fillMaxSize().background(Dar
 fun MemoPanel(host: WindowHost) = Box(Modifier.fillMaxSize().background(Surface)) {
     val s = GeminiState
     var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     fun add() {
         if (text.isNotBlank()) s.saveMemos(s.memos + text.trim())
         text = ""
@@ -299,7 +305,7 @@ fun MemoPanel(host: WindowHost) = Box(Modifier.fillMaxSize().background(Surface)
     Column(Modifier.fillMaxSize()) {
         TitleBar(host, "📝 Task 메모 (클릭 시 즉시 전송)", Surface, Primary)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Field(text, { text = it }, Modifier.weight(1f), Card, TextMain, Primary, 9, ::add)
+            Field(text, { text = it }, Modifier.weight(1f).focusRequester(focus), Card, TextMain, Primary, 9, ::add)
             Spacer(Modifier.width(4.dp))
             FlatButton("+", Primary, OnPrimary, 9, bold = true) { add() }
         }
