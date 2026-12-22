@@ -42,5 +42,10 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
 
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.kotlinx.coroutines.android)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui)
+    androidTestImplementation("androidx.test:runner:1.6.2")
     testImplementation(libs.junit)
 }

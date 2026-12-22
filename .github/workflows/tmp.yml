@@ -1,0 +1,39 @@
+name: tmp emulator check
+on: { push: { branches: ["tmp/render-check"] } }
+permissions: { contents: write }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17", cache: gradle }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - run: |
+          set +e
+          S=$ANDROID_HOME; export PATH=$S/cmdline-tools/latest/bin:$S/emulator:$S/platform-tools:$PATH
+          O=/tmp/o; mkdir $O; export ANDROID_AVD_HOME=/tmp/avd; mkdir -p /tmp/avd
+          (cd android-googlebook && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest --continue --no-daemon --console=plain) > $O/build.log 2>&1; grep -E '^e: |^w: .*googlebook|FAILED|went wrong|ERROR' -A3 $O/build.log > $O/errors.txt
+          APK=android-googlebook/app/build/outputs/apk; [ -f $APK/androidTest/debug/app-debug-androidTest.apk ] || exit 0
+          yes | sdkmanager "emulator" "system-images;android-35;google_apis;x86_64" > /dev/null 2>&1
+          echo no | avdmanager create avd -n t -k "system-images;android-35;google_apis;x86_64" -d pixel_tablet >> $O/run.txt 2>&1
+          emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > $O/emu.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb get-state >> $O/run.txt 2>&1 || exit 0
+          sleep 20; adb shell wm density 240; sleep 5
+          P=com.hdy4567.geminiwidget.googlebook
+          adb install -r $APK/debug/app-debug.apk >> $O/run.txt 2>&1
+          adb install -r $APK/androidTest/debug/app-debug-androidTest.apk >> $O/run.txt 2>&1
+          adb shell appops set $P SYSTEM_ALERT_WINDOW allow; adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+          adb logcat -c
+          timeout 420 adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner >> $O/run.txt 2>&1
+          adb pull /sdcard/Android/data/$P/files $O/shots >> $O/run.txt 2>&1
+          timeout 30 adb logcat -d | grep -iE 'geminiwidget|AndroidRuntime|GBTEST|FATAL' | tail -400 > $O/logcat.txt; adb emu kill; true
+      - if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd /tmp/o && git init -q -b tmp/render-output && git add -A && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "$GITHUB_SHA"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" tmp/render-output
