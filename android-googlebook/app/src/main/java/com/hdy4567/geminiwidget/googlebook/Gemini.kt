@@ -2,6 +2,7 @@ package com.hdy4567.geminiwidget.googlebook
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,7 +49,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -188,6 +189,8 @@ fun GeminiPanel(host: WindowHost) {
     val focus = remember { FocusRequester() }
     var url by remember { mutableStateOf(Prefs.store.targetUrl) }
     var focused by remember { mutableStateOf(false) }
+    var newline by remember { mutableStateOf(false) }
+    val view = LocalView.current
 
     fun lock() = s.flash(t.toggleLock(), Primary, 1800)
     fun pin() {
@@ -248,11 +251,16 @@ fun GeminiPanel(host: WindowHost) {
                         inner()
                     },
                     modifier = Modifier.fillMaxSize().focusRequester(focus).onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { e ->
-                        if (e.key != Key.Enter && e.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+                        if (newline || (e.key != Key.Enter && e.key != Key.NumPadEnter)) return@onPreviewKeyEvent false
                         if (e.type == KeyEventType.KeyDown) {
                             if (e.isShiftPressed) {
-                                val v = s.input
-                                s.input = TextFieldValue(v.text.replaceRange(v.selection.min, v.selection.max, "\n"), TextRange(v.selection.min + 1))
+                                // The field itself has to insert the line break: replacing its text from
+                                // outside restarts the keyboard, which swallows the next letter.
+                                newline = true
+                                for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                                    view.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_ENTER))
+                                }
+                                newline = false
                             } else {
                                 s.submit()
                             }
