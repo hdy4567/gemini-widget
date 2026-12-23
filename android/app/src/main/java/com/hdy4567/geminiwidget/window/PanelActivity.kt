@@ -66,4 +66,5 @@ class PanelActivity : ComponentActivity(), WindowHost {
     override fun moveTo(x: Int, y: Int) = Unit
     override fun resizeTo(w: Int, h: Int) = Unit
     override fun settle() = Unit
+    override fun dismiss() = finishAndRemoveTask()
 }
