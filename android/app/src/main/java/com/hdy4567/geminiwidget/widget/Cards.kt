@@ -3,6 +3,7 @@ package com.hdy4567.geminiwidget.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.util.SizeF
+import android.view.WindowManager
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -41,7 +42,8 @@ fun flipper(context: Context, cards: List<RemoteViews>, everySec: Int) =
  * 1.5 screens; Glance sends one set for every size the launcher asks for.
  */
 fun cardBudget(context: Context, id: GlanceId, card: CardSize): Int {
-    val screen = context.resources.displayMetrics.let { it.widthPixels.toLong() * it.heightPixels }
+    // Not displayMetrics: while the app has a small window open, those describe that window.
+    val screen = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.let { it.width().toLong() * it.height() }
     val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(GlanceAppWidgetManager(context).getAppWidgetId(id))
     @Suppress("DEPRECATION")
     val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)?.size?.coerceAtLeast(1) ?: 2
