@@ -21,6 +21,9 @@ interface WindowHost {
     fun moveTo(x: Int, y: Int)
     fun resizeTo(w: Int, h: Int)
     fun settle()
+
+    /** Takes the window off the screen. Use [Windows.hide] to close one. */
+    fun dismiss()
 }
 
 /** Opens, hides and switches windows. */
@@ -83,8 +86,13 @@ object Windows {
         if (kind == Kind.PHOTO) PhotoState.resume()
     }
 
+    /** The newest window of a kind replaces the one before: a widget's popup and a floating window never show side by side. */
     fun opened(host: WindowHost) {
-        open[host.kind] = host
+        val before = open.put(host.kind, host)
+        if (before != null && before !== host) {
+            before.dismiss()
+            if (open.values.none { it.floating }) WindowService.leave(keepNotice = true)
+        }
         if (host.kind.hasCards) Widgets.changed(host.kind)
     }
 
@@ -100,11 +108,8 @@ object Windows {
 
     fun hide(kind: Kind, toWidget: Boolean = false) {
         Kind.entries.filter { it.parent == kind }.forEach { hide(it) }
-        when (val host = open.remove(kind)) {
-            is FloatingWindow -> host.close()
-            is PanelActivity -> host.finishAndRemoveTask()
-            else -> return
-        }
+        val host = open.remove(kind) ?: return
+        host.dismiss()
         closed(kind, toWidget)
     }
 

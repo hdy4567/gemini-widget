@@ -93,7 +93,7 @@ class FloatingWindow(service: Service, override val kind: Kind) : WindowHost, Sa
         if (focus) focus()
     }
 
-    fun close() {
+    override fun dismiss() {
         registry.currentState = Lifecycle.State.DESTROYED
         viewModelStore.clear()
         added = false
