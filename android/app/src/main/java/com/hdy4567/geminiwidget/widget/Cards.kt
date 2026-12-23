@@ -46,7 +46,7 @@ fun cardBudget(context: Context, id: GlanceId, card: CardSize): Int {
     val screen = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.let { it.width().toLong() * it.height() }
     val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(GlanceAppWidgetManager(context).getAppWidgetId(id))
     @Suppress("DEPRECATION")
-    val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)?.size?.coerceAtLeast(1) ?: 2
+    val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)?.distinct()?.size?.coerceAtLeast(1) ?: 2
     return cardBudget(screen, sizes, (card.width * card.scale * card.height * card.scale).toLong())
 }
 
