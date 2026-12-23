@@ -24,11 +24,16 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      # 빌드마다 서명 키가 바뀌면 기존 앱 위에 업데이트할 수 없으므로 디버그 키를 보관한다.
-      - uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+      # 서명 키가 바뀌면 기존 앱 위에 업데이트할 수 없으므로 Secret의 키 하나로 서명한다.
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            mkdir -p ~/.android && echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::warning::ANDROID_DEBUG_KEYSTORE가 없어 임시 키로 서명합니다. 기존 앱 위에 설치되지 않습니다."
+          fi
 
       - name: Build APK and run unit tests
         working-directory: android

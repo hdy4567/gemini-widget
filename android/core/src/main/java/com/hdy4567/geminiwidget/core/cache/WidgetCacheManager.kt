@@ -19,9 +19,6 @@ class WidgetCacheManager(context: Context) {
 
     val earthWorldMapFile: File = File(earthDir, "earth_world.png")
 
-    /** Raw satellite photo without any artwork; cards are drawn from it at the widget's size. */
-    val earthSatelliteFile: File = File(earthDir, "earth_satellite.png")
-
     fun savePng(file: File, bitmap: Bitmap): File {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, "${file.name}.tmp")
@@ -32,6 +29,8 @@ class WidgetCacheManager(context: Context) {
         tmp.renameTo(file)
         return file
     }
+
+    fun saveJpeg(file: File, bitmap: Bitmap) = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
 
     fun loadBitmap(file: File): Bitmap? {
         if (!file.exists() || !file.isFile) return null

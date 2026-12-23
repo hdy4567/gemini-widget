@@ -4,75 +4,47 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
-import androidx.work.workDataOf
-import com.hdy4567.geminiwidget.core.settings.WidgetSettingsStore
+import com.hdy4567.geminiwidget.window.Kind
 import java.util.concurrent.TimeUnit
 
 object WidgetWorkScheduler {
-    private const val EARTH_PERIODIC_WORK = "earth_widget_periodic_update"
-    private const val EARTH_IMMEDIATE_WORK = "earth_widget_immediate_update"
-    private const val PHOTO_PERIODIC_WORK = "photo_widget_periodic_update"
-    private const val PHOTO_IMMEDIATE_WORK = "photo_widget_immediate_update"
     private const val HIDE_CONTROLS_WORK = "hide_widget_controls"
+    private const val EARTH_NOW_WORK = "earth_widget_now"
+    private const val EVERY_MIN = 15L // the shortest Android allows
+
+    private fun name(kind: Kind) = "${kind.name.lowercase()}_widget_periodic"
+
+    /** Only a widget that is showing its own cards gets woken up. */
+    fun schedule(context: Context, kind: Kind, live: Boolean) {
+        val worker: Class<out ListenableWorker> = when (kind) {
+            Kind.PHOTO -> PhotoUpdateWorker::class.java
+            Kind.EARTH -> EarthUpdateWorker::class.java
+            else -> return
+        }
+        val work = WorkManager.getInstance(context)
+        if (!live) {
+            work.cancelUniqueWork(name(kind))
+            return
+        }
+        val request = PeriodicWorkRequest.Builder(worker, EVERY_MIN, TimeUnit.MINUTES).setInitialDelay(EVERY_MIN, TimeUnit.MINUTES)
+        if (kind == Kind.EARTH) request.setConstraints(online())
+        work.enqueueUniquePeriodicWork(name(kind), ExistingPeriodicWorkPolicy.KEEP, request.build())
+    }
+
+    private fun online() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+    fun fetchEarthNow(context: Context) {
+        val request = OneTimeWorkRequestBuilder<EarthUpdateWorker>().setConstraints(online()).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(EARTH_NOW_WORK, ExistingWorkPolicy.KEEP, request)
+    }
 
     fun hideControlsLater(context: Context) {
-        val req = OneTimeWorkRequestBuilder<HideControlsWorker>().setInitialDelay(6, TimeUnit.SECONDS).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(HIDE_CONTROLS_WORK, ExistingWorkPolicy.REPLACE, req)
-    }
-
-    fun ensurePeriodicSchedules(context: Context, store: WidgetSettingsStore) {
-        scheduleEarthPeriodic(context, store.earthIntervalMinutes)
-        schedulePhotoPeriodic(context, store.photoIntervalMinutes)
-    }
-
-    fun scheduleEarthPeriodic(context: Context, intervalMinutes: Long) {
-        val clamped = intervalMinutes.coerceAtLeast(15L)
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val req = PeriodicWorkRequestBuilder<EarthUpdateWorker>(clamped, TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            EARTH_PERIODIC_WORK,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            req,
-        )
-    }
-
-    fun enqueueEarthRefreshNow(context: Context, rerenderOnly: Boolean = false) {
-        val req = OneTimeWorkRequestBuilder<EarthUpdateWorker>()
-            .setInputData(workDataOf(EarthUpdateWorker.KEY_RERENDER_ONLY to rerenderOnly))
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            EARTH_IMMEDIATE_WORK,
-            ExistingWorkPolicy.REPLACE,
-            req,
-        )
-    }
-
-    fun schedulePhotoPeriodic(context: Context, intervalMinutes: Long) {
-        val clamped = intervalMinutes.coerceAtLeast(15L)
-        val req = PeriodicWorkRequestBuilder<PhotoUpdateWorker>(clamped, TimeUnit.MINUTES).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            PHOTO_PERIODIC_WORK,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            req,
-        )
-    }
-
-    fun enqueuePhotoStep(context: Context, delta: Int) {
-        val req = OneTimeWorkRequestBuilder<PhotoUpdateWorker>()
-            .setInputData(workDataOf(PhotoUpdateWorker.KEY_DELTA to delta))
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            PHOTO_IMMEDIATE_WORK,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            req,
-        )
+        val request = OneTimeWorkRequestBuilder<HideControlsWorker>().setInitialDelay(6, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(HIDE_CONTROLS_WORK, ExistingWorkPolicy.REPLACE, request)
     }
 }

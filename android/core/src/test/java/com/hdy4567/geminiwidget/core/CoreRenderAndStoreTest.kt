@@ -93,9 +93,9 @@ class CoreRenderAndStoreTest {
         }
 
         val last = PhotoFrameRenderer.render(PhotoFrameShape.POLAROID, photo, 320, 240)
-        cache.savePng(cache.earthSatelliteFile, last)
-        assertTrue(cache.earthSatelliteFile.exists())
-        assertNotNull(cache.loadBitmap(cache.earthSatelliteFile))
+        cache.savePng(cache.earthWorldMapFile, last)
+        assertTrue(cache.earthWorldMapFile.exists())
+        assertNotNull(cache.loadBitmap(cache.earthWorldMapFile))
     }
 
     @Test

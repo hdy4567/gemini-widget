@@ -21,7 +21,4 @@ android/.idea/
 android/**/*.iml
 android/**/*.apk
 android/**/*.aab
-android-googlebook/.gradle/
-android-googlebook/local.properties
-android-googlebook/**/build/
 

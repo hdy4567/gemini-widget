@@ -16,10 +16,10 @@ class PhotoCardComposer(context: Context) {
         CardFonts.init(context)
     }
 
-    fun compose(width: Int, height: Int, scale: Float): Bitmap? {
+    fun compose(width: Int, height: Int, scale: Float, index: Int = store.photoCurrentIndex): Bitmap? {
         val photos = storage.listCachedPhotos()
         if (photos.isEmpty()) return null
-        val i = store.photoCurrentIndex % photos.size
+        val i = index.mod(photos.size)
         val photo = BitmapFactory.decodeFile(photos[i].absolutePath) ?: return null
         val shape = PhotoFrameShape.fromKey(store.photoFrameStyle)
         val date = storage.readPhotoDate(photos[i])

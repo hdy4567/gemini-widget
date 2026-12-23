@@ -95,43 +95,12 @@ class WidgetSettingsStore(context: Context) {
         get() = prefs.getString(KEY_EARTH_STUB_STYLE, "default") ?: "default"
         set(value) = prefs.edit().putString(KEY_EARTH_STUB_STYLE, value).apply()
 
-    var earthIntervalMinutes: Long
-        get() = prefs.getLong(KEY_EARTH_INTERVAL_MIN, 30L).coerceAtLeast(15L)
-        set(value) = prefs.edit().putLong(KEY_EARTH_INTERVAL_MIN, value.coerceAtLeast(15L)).apply()
+    /** First place on the widget, counted on the shelf. See [Rotation]. */
+    var earthIndex: Int
+        get() = prefs.getInt("earth_index", 0)
+        set(value) = prefs.edit().putInt("earth_index", value).apply()
 
-    var earthLastPlaceName: String
-        get() = prefs.getString(KEY_EARTH_LAST_NAME, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_EARTH_LAST_NAME, value).apply()
-
-    var earthLastCountry: String
-        get() = prefs.getString(KEY_EARTH_LAST_COUNTRY, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_EARTH_LAST_COUNTRY, value).apply()
-
-    var earthLastCountryCode: String
-        get() = prefs.getString(KEY_EARTH_LAST_CC, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_EARTH_LAST_CC, value).apply()
-
-    var earthLastLat: Double
-        get() = java.lang.Double.longBitsToDouble(
-            prefs.getLong(KEY_EARTH_LAST_LAT, java.lang.Double.doubleToRawLongBits(37.5665)),
-        )
-        set(value) = prefs.edit().putLong(KEY_EARTH_LAST_LAT, java.lang.Double.doubleToRawLongBits(value)).apply()
-
-    var earthLastLon: Double
-        get() = java.lang.Double.longBitsToDouble(
-            prefs.getLong(KEY_EARTH_LAST_LON, java.lang.Double.doubleToRawLongBits(126.9780)),
-        )
-        set(value) = prefs.edit().putLong(KEY_EARTH_LAST_LON, java.lang.Double.doubleToRawLongBits(value)).apply()
-
-    var earthLastTempC: Double?
-        get() = if (prefs.contains(KEY_EARTH_LAST_TEMP)) prefs.getFloat(KEY_EARTH_LAST_TEMP, 0f).toDouble() else null
-        set(value) = prefs.edit().apply {
-            if (value == null) remove(KEY_EARTH_LAST_TEMP) else putFloat(KEY_EARTH_LAST_TEMP, value.toFloat())
-        }.apply()
-
-    var earthLastUnesco: Boolean
-        get() = prefs.getBoolean(KEY_EARTH_LAST_UNESCO, false)
-        set(value) = prefs.edit().putBoolean(KEY_EARTH_LAST_UNESCO, value).apply()
+    val earthRotation = Rotation(prefs, "earth", { earthIndex }, { earthIndex = it }, { EARTH_INTERVAL_SEC })
 
     // --- Photo Widget ---
     var photoFrameStyle: String
@@ -146,11 +115,14 @@ class WidgetSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_PHOTO_PAUSED, false)
         set(value) = prefs.edit().putBoolean(KEY_PHOTO_PAUSED, value).apply()
 
-    var photoIntervalMinutes: Long
-        get() = prefs.getLong(KEY_PHOTO_INTERVAL_MIN, 15L).coerceAtLeast(15L)
-        set(value) = prefs.edit().putLong(KEY_PHOTO_INTERVAL_MIN, value.coerceAtLeast(15L)).apply()
+    var photoIntervalSec: Int
+        get() = prefs.getInt("photo_interval_sec", 10)
+        set(value) = prefs.edit().putInt("photo_interval_sec", value).apply()
+
+    val photoRotation = Rotation(prefs, "photo", { photoCurrentIndex }, { photoCurrentIndex = it }, { photoIntervalSec })
 
     companion object {
+        const val EARTH_INTERVAL_SEC = 30
         private const val PREFS_NAME = "gemini_widget_prefs"
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_GEMINI_MODEL = "gemini_model"
@@ -164,18 +136,9 @@ class WidgetSettingsStore(context: Context) {
         private const val KEY_EARTH_HOME_LAT = "earth_home_lat"
         private const val KEY_EARTH_HOME_LON = "earth_home_lon"
         private const val KEY_EARTH_STUB_STYLE = "earth_stub_style"
-        private const val KEY_EARTH_INTERVAL_MIN = "earth_interval_min"
-        private const val KEY_EARTH_LAST_NAME = "earth_last_name"
-        private const val KEY_EARTH_LAST_COUNTRY = "earth_last_country"
-        private const val KEY_EARTH_LAST_CC = "earth_last_cc"
-        private const val KEY_EARTH_LAST_LAT = "earth_last_lat"
-        private const val KEY_EARTH_LAST_LON = "earth_last_lon"
-        private const val KEY_EARTH_LAST_TEMP = "earth_last_temp"
-        private const val KEY_EARTH_LAST_UNESCO = "earth_last_unesco"
 
         private const val KEY_PHOTO_FRAME_STYLE = "photo_frame_style"
         private const val KEY_PHOTO_CURRENT_INDEX = "photo_current_index"
         private const val KEY_PHOTO_PAUSED = "photo_paused"
-        private const val KEY_PHOTO_INTERVAL_MIN = "photo_interval_min"
     }
 }
