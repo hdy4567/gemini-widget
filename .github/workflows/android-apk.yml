@@ -31,6 +31,8 @@ jobs:
         run: |
           if [ -n "$KEYSTORE" ]; then
             mkdir -p ~/.android && echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+            # 러너의 XDG_CONFIG_HOME 때문에 Gradle이 ~/.config/.android를 보지 않도록 고정한다.
+            echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
           else
             echo "::warning::ANDROID_DEBUG_KEYSTORE가 없어 임시 키로 서명합니다. 기존 앱 위에 설치되지 않습니다."
           fi
@@ -38,6 +40,13 @@ jobs:
       - name: Build APK and run unit tests
         working-directory: android
         run: ./gradlew assembleDebug testDebugUnitTest --no-daemon --console=plain
+
+      - name: Check the APK is signed with the key
+        run: |
+          [ -n "$ANDROID_USER_HOME" ] || exit 0
+          want=$(keytool -exportcert -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | tee /dev/stderr | grep -q "$want"
 
       - uses: actions/upload-artifact@v4
         if: always()
