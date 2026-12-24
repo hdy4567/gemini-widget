@@ -7,4 +7,7 @@
     <string name="earth_widget_desc">Google 위성 사진, 현지 시각 및 보딩패스 스텁 위젯</string>
     <string name="photo_widget_name">Photo 액자 위젯</string>
     <string name="photo_widget_desc">20종 프레임(우표·보딩패스·여행카드 등) 사진 위젯</string>
+    <string name="orca_widget_name">Orca 브릿지</string>
+    <string name="orca_widget_desc">Orca 보드와 AI 상태를 보고 링크를 할 일로 넣기</string>
+    <string name="orca_share">Orca 할 일</string>
 </resources>

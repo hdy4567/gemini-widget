@@ -8,11 +8,13 @@ android/            Googlebook 앱: 떠 있는 창(Compose) + 홈 화면 위젯(
 android/adbport/    Googlebook용 별도 앱: 무선 디버깅 포트 위젯 — 자세한 설명은 android/adbport/README.md
 widgets/            Windows 데스크톱 위젯 (Python/Tkinter) — 자세한 설명은 widgets/README.md
 tools/notebooklm/   NotebookLM MCP/CLI 세팅
+tools/orca-board/   Orca 홈 화면 위젯에 보드를 전하는 Linux VM 서비스 — 자세한 설명은 tools/orca-board/README.md
 ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skillsetup.ps1)
 ```
 
 ### android/
-- Gemini·Photo·Earth를 창으로 쓰다가 🖥로 홈 화면 위젯에 넘기는 앱 하나. Orca 연동은 임시 보류.
+- Gemini·Photo·Earth를 창으로 쓰다가 🖥로 홈 화면 위젯에 넘기는 앱 하나. Orca 브릿지는 창 없이 홈 화면 위젯만 있다.
+- Orca 위젯은 VM의 `tools/orca-board`(127.0.0.1:7010)하고만 통신한다. orca-web-bridge(7000·7001)에 요청을 보내면 Orca 창이 넘어가 작업이 끊길 수 있으니 테스트로도 접속하지 않는다.
 - **창이 열려 있으면 위젯은 쉬고, 창이 닫히면 위젯이 이어받는다.** 둘을 동시에 돌리는 코드를 넣지 않는다 (`widget/Widgets.kt`).
 - 리소스 기준(코어 하나): 창 평균 CPU 1% 이하, 모두 고정하거나 숨기면 앱 0%·서비스 꺼짐.
 - 빌드·테스트 (Gradle 캐시는 VM `$HOME/.cache/gradle` 사용):

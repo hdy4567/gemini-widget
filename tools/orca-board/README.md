@@ -1,0 +1,32 @@
+# orca-board
+
+Googlebook 홈 화면의 "Orca 브릿지" 위젯(`android/`)에 Orca 보드를 전하는 작은 서비스입니다. Orca가 도는 Linux VM에서 실행하고, 파이썬 표준 라이브러리만 씁니다.
+
+## 설치
+
+1. VM에서 `tools/orca-board/install.sh`를 실행합니다. 사용자 서비스 `orca-board`로 등록되고, VM이 켜질 때 함께 켜집니다. 업데이트할 때도 다시 실행하면 됩니다.
+2. Gemini Widgets 앱을 설치하고, 무선 디버깅으로 연결한 VM에서 한 번 연결합니다. 화면에 뜨는 창에서 **연결**을 누릅니다.
+   ```bash
+   adb shell am start -d "$(python3 ~/.local/share/orca-board/orca_board.py pair)"
+   ```
+3. 앱의 "Orca" 줄에서 🖥 고정을 누릅니다.
+
+`pair`가 출력하는 주소에는 키가 들어 있습니다. 공유하거나 커밋하지 마세요. 키를 바꾸려면 `~/.local/share/orca-board/key`를 지우고 1번부터 다시 합니다.
+
+## 동작
+
+- `127.0.0.1:7010`에서만 듣습니다. Android가 VM의 포트를 자기 `127.0.0.1`로 넘겨주므로 앱이 바로 닿습니다. 키가 없는 요청과 웹 페이지에서 온 요청은 거절합니다.
+- 읽기는 Orca의 유닉스 소켓, 바꾸기는 `orca` 명령을 씁니다.
+- 앱의 요청 하나를 최대 25초 열어 두고, 보드가 달라지면 바로 답합니다.
+- **Orca를 켜거나 orca-web-bridge(7000·7001)에 접속하지 않습니다.** 접속만으로 Orca 창이 넘어가 작업이 끊길 수 있습니다.
+- Orca가 꺼져 있을 때 넣은 주소는 보관했다가 켜지면 넣습니다.
+- 주소 카드의 폴더와 키는 `~/.local/share/orca-board`에 있습니다.
+
+## 확인
+
+```bash
+cd tools/orca-board && python3 -m unittest   # 테스트
+systemctl --user status orca-board           # 상태
+```
+
+지우기: `systemctl --user disable --now orca-board`

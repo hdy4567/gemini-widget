@@ -1,0 +1,234 @@
+import json
+import os
+import socket
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import orca_board as ob
+
+
+def row(key, status="todo", **more):
+    return {"worktreeId": key, "path": f"/w/{key}", "displayName": key, "workspaceStatus": status, "repoId": f"r-{key}"} | more
+
+
+class FakeOrca:
+    """Stands in for both the socket and the command."""
+    def __init__(self, *rows):
+        self.rows, self.on, self.calls, self.fail = list(rows), True, [], None
+
+    def runtime(self):
+        return {"pid": 1} if self.on else None
+
+    def close(self):
+        pass
+
+    def worktrees(self):
+        return [dict(r) for r in self.rows]
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if self.fail:
+            raise self.fail
+        if args[:2] == ("repo", "add"):
+            path = args[3]
+            self.rows.append({"worktreeId": "new", "path": path, "repoId": "new", "workspaceStatus": "in-progress"})
+            return {"repo": {"id": "new", "addedAt": time.time() * 1000}}
+        if args[:2] == ("worktree", "set"):
+            wanted = args[3]
+            found = next(r for r in self.rows if wanted in (f"id:{r['worktreeId']}", f"path:{r['path']}"))
+            found["workspaceStatus"] = args[5]
+            for extra in args[6:]:
+                if extra.startswith("--display-name="):
+                    found["displayName"] = extra.split("=", 1)[1]
+            return {"worktree": dict(found)}
+        if args[:2] == ("project", "setup-delete"):
+            self.rows = [r for r in self.rows if r["repoId"] != args[3]]
+        return {}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+
+    def board(self, *rows):
+        self.orca = FakeOrca(*rows)
+        board = ob.Board(self.dir, self.orca, self.orca)
+        board.refresh()
+        return board
+
+
+class TestRows(unittest.TestCase):
+    def test_state_of_the_agents(self):
+        busy = [{"state": "working"}, {"state": "working"}, {"state": "working", "parentPaneKey": "p"}]
+        self.assertEqual(ob.ai_of({"sidebarStatus": "working", "agents": busy}), ("working", 2))
+        self.assertEqual(ob.ai_of({"sidebarStatus": "monitoring"}), ("working", 1))
+        self.assertEqual(ob.ai_of({"sidebarStatus": "permission"}), ("asking", 0))
+        self.assertEqual(ob.ai_of({"sidebarStatus": "failed"}), ("failed", 0))
+        self.assertEqual(ob.ai_of({"unread": True, "agents": [{"state": "done"}]}), ("answered", 0))
+        self.assertEqual(ob.ai_of({"unread": False, "agents": [{"state": "done"}]}), ("", 0))
+
+    def test_words_end_with_the_question(self):
+        self.assertEqual(ob.words_of("# Done\n**All** good. [Shall](x) I go on?"), "Shall I go on?")
+
+
+class TestBoard(Case):
+    def test_cards_bots_and_names(self):
+        board = self.board(row("a", "odd", repo="proj", sortOrder=1), row("b", repo="b", sortOrder=2),
+                           row("m", repo="proj", defaultBranch=True, branch="refs/heads/m"),
+                           row("gone", isArchived=True), row("home", botHome=True, bot="Bo"))
+        view = board.view()
+        self.assertEqual([(c["name"], c["column"]) for c in view["cards"]],
+                         [("b", "todo"), ("proj · a", "in-progress"), ("proj", "todo")])
+        self.assertEqual([b["name"] for b in view["bots"]], ["Bo"])
+        self.assertNotIn("path", view["cards"][0])
+
+    def test_add_then_undo_leaves_nothing(self):
+        board = self.board(row("a"))
+        change = board.add("https://example.com/x", "Example")
+        self.assertEqual((change["before"], change["column"]), (None, "todo"))
+        card = next(c for c in board.view()["cards"] if c["key"] == change["key"])
+        self.assertEqual((card["name"], card["address"], card["removable"]), ("Example", "https://example.com/x", True))
+        board.remove(change["key"])
+        self.assertEqual([c["key"] for c in board.view()["cards"]], ["id:a"])
+        self.assertEqual(list((self.dir / "cards").iterdir()), [])
+
+    def test_adding_twice_keeps_one_card(self):
+        board = self.board()
+        board.add("https://example.com")
+        self.assertEqual(board.add("https://example.com")["before"], "todo")
+        self.assertEqual(sum(c[:2] == ("repo", "add") for c in self.orca.calls), 1)
+
+    def test_items_wait_while_orca_is_closed_even_over_a_restart(self):
+        board = self.board()
+        self.orca.on = False
+        self.assertTrue(board.add("https://example.com", "E")["waiting"])
+        self.assertEqual(self.orca.calls, [])
+        again = ob.Board(self.dir, self.orca, self.orca)
+        self.orca.on = True
+        self.assertEqual(len(again.deliver()), 1)
+        self.assertEqual((again.pending, len(again.cards)), ([], 1))
+
+    def test_only_own_idle_cards_can_be_removed(self):
+        board = self.board(row("a"))
+        with self.assertRaises(ob.OrcaError):
+            board.remove("id:a")
+        change = board.add("https://example.com")
+        self.orca.rows[-1]["agents"] = [{"state": "working"}]
+        with self.assertRaises(ob.OrcaError):
+            board.remove(change["key"])
+        self.assertFalse(any(c[0] == "project" for c in self.orca.calls))
+
+    def test_no_web_address(self):
+        for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help"):
+            with self.assertRaises(ValueError):
+                self.board().add(bad)
+
+
+class TestLink(Case):
+    def serve(self, answers, pid=None):
+        """A socket that gives each connection its own list of answers."""
+        path = str(self.dir / "s")
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(path)
+        server.listen()
+        self.addCleanup(server.close)
+
+        def run():
+            for lines in answers:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn, conn.makefile("rwb") as f:
+                    for line in lines:
+                        asked = f.readline()
+                        if not asked:
+                            break
+                        self.asked.append(json.loads(asked))
+                        f.write(line)
+                        f.flush()
+        self.asked = []
+        threading.Thread(target=run, daemon=True).start()
+        (self.dir / "r.json").write_text(json.dumps({"pid": pid or os.getpid(), "authToken": "T",
+                                                     "transports": [{"kind": "unix", "endpoint": path}]}))
+        link = ob.Link(self.dir / "r.json", timeout=0.5)
+        self.addCleanup(link.close)
+        return link
+
+    def test_reads_and_connects_again(self):
+        good = b'{"_keepalive":1}\n{"id":"board","ok":true,"result":{"worktrees":[{"worktreeId":"a"}]}}\n'
+        link = self.serve([[good], [good]])
+        self.assertEqual(link.worktrees()[0]["worktreeId"], "a")
+        self.assertEqual(link.worktrees()[0]["worktreeId"], "a")
+        self.assertEqual({a["method"] for a in self.asked}, {"worktree.ps"})
+
+    def test_bad_answers(self):
+        for answer in (b"nonsense\n", b'{"ok":true,"result":{}}\n', b'{"ok":false}\n'):
+            with self.subTest(answer), self.assertRaises(ob.LinkError):
+                (self.dir / "s").unlink(missing_ok=True)
+                self.serve([[answer]]).worktrees()
+
+    def test_token_only_goes_to_orca(self):
+        link = self.serve([[b"{}\n"]], pid=os.getppid())
+        with self.assertRaises(ob.LinkError):
+            link.worktrees()
+        self.assertEqual(self.asked, [])
+
+
+class TestPort(Case):
+    def setUp(self):
+        super().setUp()
+        self.b = self.board(row("a"))
+        follower = ob.Follower(self.b, wait=0.6, poll=0.05, closed=0.05)
+        server = ob.Server(("127.0.0.1", 0), ob.handler(self.b, follower, "K"))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+
+    def ask(self, path, body=None, **headers):
+        request = urllib.request.Request(self.url + path, None if body is None else json.dumps(body).encode(),
+                                         {"Authorization": "Bearer K"} | headers)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.load(e)
+
+    def test_needs_the_key_and_no_web_page(self):
+        self.assertEqual(self.ask("/board", Authorization="Bearer x")[0], 403)
+        self.assertEqual(self.ask("/board", Authorization="")[0], 403)
+        self.assertEqual(self.ask("/board", Origin="http://localhost:7010")[0], 403)
+        self.assertEqual(self.ask("/move", {"key": "id:a", "column": "completed"}, Authorization="")[0], 403)
+        self.assertEqual(self.orca.calls, [])
+
+    def test_waits_for_a_change(self):
+        rev = self.ask("/board")[1]["rev"]
+        start = time.monotonic()
+        self.assertEqual(self.ask(f"/board?seen={rev}")[1]["rev"], rev)
+        self.assertGreater(time.monotonic() - start, 0.5)
+        threading.Timer(0.15, lambda: self.orca.rows.append(row("b"))).start()
+        start = time.monotonic()
+        self.assertEqual(len(self.ask(f"/board?seen={rev}")[1]["cards"]), 2)
+        self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_changes_and_errors(self):
+        self.assertEqual(self.ask("/move", {"key": "id:a", "column": "completed"})[1]["before"], "todo")
+        self.assertEqual(self.ask("/move", {"key": "id:a", "column": "odd"})[0], 400)
+        self.assertEqual(self.ask("/move", {"key": "id:zzz", "column": "todo"})[0], 409)
+        self.assertEqual(self.ask("/remove", {"key": "id:a"}), (409, {"error": "in use"}))
+        self.assertEqual(self.ask("/nope", {"a": 1})[0], 404)
+        self.orca.fail = ob.OrcaClosed()
+        self.assertEqual(self.ask("/move", {"key": "id:a", "column": "todo"})[0], 503)
+
+
+if __name__ == "__main__":
+    unittest.main()

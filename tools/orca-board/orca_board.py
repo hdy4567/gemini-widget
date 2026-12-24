@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""
+Orca's workspace board for the Googlebook widget (android/). Runs in the VM, where Orca runs.
+
+    Android widget ── http://127.0.0.1:7010 ──> this ══ Orca's local socket (reading) / `orca` command (changes)
+
+The rules are those of widgets/orca_bridge.py and orca_link.py; look there for the reasons. What differs:
+- Android reaches a port of the VM under its own 127.0.0.1, and so can every other app and web page there.
+  Each request therefore needs the key of `orca_board.py pair`. Orca's own token never leaves the VM.
+- Port 7000 (orca-web-bridge) is left alone: a request there starts Orca, or takes over its window.
+- GET /board?seen=<rev> answers when the board differs from <rev>, or after WAIT_SEC. Orca is only asked
+  while such a request is waiting, so nothing runs while nobody looks.
+"""
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
+
+PORT = 7010
+WAIT_SEC = 25
+POLL_SEC = 2                    # while the open connection to Orca works,
+SLOW_SEC = 60                   # otherwise each read starts the `orca` command
+CLOSED_SEC = 5                  # how often to look whether Orca was started: only reads a file
+HOME = Path.home()
+DATA = Path(os.environ.get("ORCA_BOARD_DATA") or HOME / ".local/share/orca-board")
+RUNTIME_FILE = HOME / ".config/orca/orca-runtime.json"
+
+TODO, FIRST_COLUMN, DONE = "todo", "in-progress", "completed"
+COLUMNS = (TODO, FIRST_COLUMN, "in-review", DONE)
+IN_USE = "card is in use"
+CLOSED_CODES = {"runtime_unavailable", "runtime_timeout"}
+
+
+class OrcaError(Exception):
+    """Orca refused the request."""
+
+
+class OrcaClosed(Exception):
+    """Orca isn't running, or is still starting."""
+
+
+class LinkError(Exception):
+    """The board can't be read over the socket right now."""
+
+
+# ------------------------------------------------------------------ reading: Orca's socket
+class Link:
+    """One open connection that only ever asks for `worktree.ps`."""
+
+    def __init__(self, runtime_file=RUNTIME_FILE, timeout=5.0):
+        self.runtime_file, self.timeout = Path(runtime_file), timeout
+        self._socket = self._lines = None
+        self._token = ""
+
+    def runtime(self):
+        """Connection details of the running Orca, or None."""
+        try:
+            runtime = json.loads(self.runtime_file.read_text("utf-8"))
+            os.kill(runtime["pid"], 0)
+            return runtime
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def close(self):
+        for part in (self._lines, self._socket):
+            if part:
+                part.close()
+        self._socket = self._lines = None
+        self._token = ""
+
+    def worktrees(self):
+        reused = self._socket is not None
+        try:
+            return self._read()
+        except (LinkError, OSError, ValueError) as e:
+            self.close()
+            if reused:                                    # Orca drops idle connections: connect again, once
+                try:
+                    return self._read()
+                except (LinkError, OSError, ValueError) as again:
+                    self.close()
+                    e = again
+            raise LinkError(type(e).__name__) from None   # never the text: it could hold the request
+
+    def _read(self):
+        if self._socket is None:
+            self._connect()
+        self._socket.sendall(json.dumps({"id": "board", "authToken": self._token, "method": "worktree.ps",
+                                         "params": {"limit": 1000}}).encode() + b"\n")
+        deadline = time.monotonic() + self.timeout
+        while time.monotonic() < deadline:
+            line = self._lines.readline()
+            if not line:
+                raise LinkError("closed")
+            reply = json.loads(line)
+            if "_keepalive" in reply:
+                continue
+            rows = (reply.get("result") or {}).get("worktrees") if reply.get("ok") is True else None
+            if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("worktreeId") for r in rows):
+                raise LinkError("unexpected answer")
+            return rows
+        raise LinkError("no answer in time")
+
+    def _connect(self):
+        runtime = self.runtime()
+        endpoint = next((t["endpoint"] for t in (runtime or {}).get("transports", []) if t.get("kind") == "unix"), None)
+        if not endpoint:
+            raise LinkError("no connection details")
+        self._socket = socket.socket(socket.AF_UNIX)
+        self._socket.settimeout(self.timeout)
+        self._socket.connect(endpoint)
+        # another program could be listening under this name: the token goes to Orca only
+        pid = struct.unpack("3i", self._socket.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        if pid != runtime["pid"]:
+            raise LinkError("the socket does not belong to Orca")
+        self._lines = self._socket.makefile("rb")
+        self._token = runtime["authToken"]
+
+
+# ------------------------------------------------------------------ changes: the `orca` command
+def run_cli(*args):
+    """Runs `orca <args> --json` and returns its result."""
+    exe = next((p for p in (HOME / ".local/bin/orca", HOME / ".config/orca/linux-orca-cli-shim/orca") if p.exists()),
+               None) or shutil.which("orca")
+    if not exe:
+        raise OrcaError("orca command not found")
+    # variables of an Orca terminal would point the command at that terminal
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("ORCA_", "CLAUDE"))}
+    try:
+        done = subprocess.run([str(exe), *args, "--environment", "local", "--json"], capture_output=True, timeout=45,
+                              stdin=subprocess.DEVNULL, env=env, cwd=HOME)
+        reply = json.loads(done.stdout)
+    except subprocess.TimeoutExpired:
+        raise OrcaClosed("no answer") from None
+    except ValueError:
+        raise OrcaError("unreadable answer") from None
+    if reply.get("ok"):
+        return reply.get("result") or {}
+    error = reply.get("error") or {}
+    raise (OrcaClosed if error.get("code") in CLOSED_CODES else OrcaError)(error.get("message") or str(error))
+
+
+# ------------------------------------------------------------------ what a row of the board says
+def ai_of(row):
+    """(what the agents of a workspace are up to, how many are at work)"""
+    agents = [a for a in row.get("agents") or [] if isinstance(a, dict)]
+    summary = row.get("sidebarStatus") or row.get("status")
+    working = sum(a.get("state") == "working" and not a.get("parentPaneKey") for a in agents)
+    if summary in ("working", "monitoring"):
+        return "working", max(1, working)
+    if summary in ("permission", "failed"):
+        return ("asking" if summary == "permission" else "failed"), working
+    if row.get("unread") and any(a.get("state") == "done" for a in agents):
+        return "answered", 0
+    return "", 0
+
+
+def words_of(text):
+    """What somebody said, for a place with room for one sentence."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    plain = " ".join(re.sub(r"(?m)^\s*(?:#+|>|[-*]|\d+\.)\s+|\*\*|`", "", text).split())
+    if plain.endswith("?"):
+        plain = re.split(r"(?<=[.!?])\s+", plain)[-1]
+    return plain[:200]
+
+
+def key_of(row):
+    worktree_id = row.get("worktreeId") or row["id"]
+    return worktree_id if worktree_id.startswith("folder:") else f"id:{worktree_id}"
+
+
+def bot_of(row):
+    ai, working = ai_of(row)
+    agents = [a for a in row.get("agents") or [] if isinstance(a, dict)]
+    speaks = max(agents, default={}, key=lambda a: (
+        a.get("state") in ("waiting", "blocked"), a.get("state") == "working", a.get("stateStartedAt") or 0))
+    return {"key": key_of(row), "name": row.get("bot") or row.get("displayName") or "", "ai": ai, "working": working,
+            "words": words_of(speaks.get("lastAssistantMessage") or ""), "chat": speaks.get("orcaSessionId") or ""}
+
+
+# ------------------------------------------------------------------ address cards
+NOTE = "주소.md"
+
+
+class Board:
+    """The board, the items waiting for it, and the projects that exist only because of the widget."""
+
+    def __init__(self, data=DATA, link=None, run=run_cli):
+        self.data, self.link, self.run = Path(data), link or Link(), run
+        self.busy = threading.RLock()                     # reads and changes take turns
+        self.online, self.live = False, False
+        self.cards, self.bots = [], []
+        self._file = self.data / "state.json"
+        try:
+            state = json.loads(self._file.read_text("utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        self.pending, self.created = state.get("pending", []), set(state.get("created", []))
+
+    def _save(self):
+        self.data.mkdir(parents=True, exist_ok=True, mode=0o700)
+        new = self._file.with_suffix(".tmp")
+        new.write_text(json.dumps({"pending": self.pending, "created": sorted(self.created)}, ensure_ascii=False), "utf-8")
+        new.replace(self._file)
+
+    # -------------------------------------------------------------- reading
+    def refresh(self):
+        with self.busy:
+            if not self.link.runtime():
+                self.link.close()
+                self.online = self.live = False
+                return
+            try:
+                rows, self.live = self.link.worktrees(), True
+            except LinkError as e:
+                if self.live:
+                    print(f"socket failed ({e}), using the orca command", flush=True)
+                self.live = False
+                try:
+                    rows = self.run("worktree", "ps", "--limit", "1000")["worktrees"]
+                except OrcaClosed:
+                    self.online = False
+                    return
+                except (OrcaError, KeyError) as again:
+                    print(f"board could not be read: {again}", flush=True)
+                    return
+            self.online = True
+            rows = [r for r in rows if r.get("path") and not r.get("isArchived")]
+            homes = sorted((r for r in rows if r.get("botHome")), key=lambda r: r.get("createdAt") or 0)
+            self.bots = [bot_of(r) for r in homes]
+            self.cards = sorted((self._card(r) for r in rows if not r.get("botHome")), key=lambda c: -c["order"])
+
+    def _card(self, row):
+        path, (ai, working) = os.path.normpath(row["path"]), ai_of(row)
+        status = row.get("workspaceStatus") or ""
+        return {"key": key_of(row), "name": self._name(row, path), "path": path, "address": self._address(path) or path,
+                "status": status, "column": status if status in COLUMNS else FIRST_COLUMN,
+                "repo": row.get("repoId") or "", "order": row.get("sortOrder") or 0, "ai": ai, "working": working,
+                "bot": row.get("bot") or "",
+                "busy": any(row.get(k) for k in ("agents", "liveTerminalCount", "hasAttachedPty", "linkedItems",
+                                                 "childWorktreeIds"))}
+
+    def _name(self, row, path):
+        name, project = row.get("displayName") or os.path.basename(path), row.get("repo") or ""
+        if project in ("", name) or self._is_ours(path):
+            return name
+        if row.get("defaultBranch") and (row.get("branch") or "").endswith("/" + name):
+            return project
+        return f"{project} · {name}"
+
+    def view(self):
+        """What the widget gets to see."""
+        with self.busy:
+            seen = {"online": self.online, "bots": self.bots,
+                    "cards": [{k: c[k] for k in ("key", "name", "address", "column", "ai", "working", "bot")}
+                              | {"removable": self._removable(c)} for c in self.cards],
+                    "pending": [{"name": p["name"], "address": p["address"]} for p in self.pending]}
+        text = json.dumps(seen, ensure_ascii=False, sort_keys=True)
+        return seen | {"rev": hashlib.sha1(text.encode()).hexdigest()[:16]}
+
+    # -------------------------------------------------------------- address cards
+    @property
+    def _folders(self):
+        return self.data / "cards"
+
+    def _is_ours(self, path):
+        return Path(path).is_relative_to(self._folders)
+
+    def _address(self, path):
+        if not self._is_ours(path):
+            return ""
+        try:
+            found = re.search(r"^주소: (.+)$", (Path(path) / NOTE).read_text("utf-8"), re.MULTILINE)
+        except OSError:
+            return ""
+        return found.group(1) if found else ""
+
+    def _folder_for(self, item):
+        """Folder that stands for an address. The same address always gets the same folder."""
+        parent = self._folders / hashlib.sha1(item["address"].lower().encode()).hexdigest()[:8]
+        existing = next((p for p in parent.glob("*") if p.is_dir()), None)
+        if existing:
+            return existing
+        name = re.sub(r"\s+", " ", re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", item["name"]))[:60].strip(" .") or "_"
+        folder = parent / name
+        folder.mkdir(parents=True)
+        (folder / NOTE).write_text(f"# {item['name']}\n\n주소: {item['address']}\n\nOrca 위젯이 만든 할 일입니다. "
+                                   "이 폴더에는 주소만 있고, 원본은 위 주소에 그대로 있습니다.\n", "utf-8")
+        return folder
+
+    def _delete_folder(self, path):
+        """Deletes what _folder_for made. A folder with anything else in it stays."""
+        if self._is_ours(path):
+            try:
+                (Path(path) / NOTE).unlink(missing_ok=True)
+                Path(path).rmdir()
+                Path(path).parent.rmdir()
+            except OSError:
+                pass
+
+    # -------------------------------------------------------------- changes
+    def _find(self, key):
+        card = next((c for c in self.cards if c["key"] == key), None)
+        if card is None:
+            raise OrcaError("card is gone")
+        return card
+
+    def _set(self, selector, status, *more):
+        row = self.run("worktree", "set", "--worktree", selector, "--workspace-status", status, *more)["worktree"]
+        if row.get("workspaceStatus") != status:          # Orca takes unknown columns without complaining
+            raise OrcaError(f"column {status!r} is missing")
+        return row
+
+    def add(self, address, name=""):
+        """Queues a web address and puts it on the board if Orca is running."""
+        address = " ".join(address.split())
+        if not re.match(r"https?://[^/\s]", address, re.IGNORECASE):
+            raise ValueError("no web address")
+        name = " ".join(name.split()) or re.sub(r"^https?://(www\.)?", "", address, flags=re.IGNORECASE).rstrip("/")
+        with self.busy:
+            if all(p["address"].lower() != address.lower() for p in self.pending):
+                self.pending.append({"name": name[:200], "address": address})
+                self._save()
+            changes = self.deliver()
+        mine = next((c for c in changes if c["address"].lower() == address.lower()), None)
+        return mine or {"waiting": True, "name": name}
+
+    def cancel(self, address):
+        with self.busy:
+            self.pending = [p for p in self.pending if p["address"] != address]
+            self._save()
+
+    def deliver(self):
+        """Puts every waiting item on the board. While Orca is closed they keep waiting."""
+        with self.busy:
+            if not self.pending:
+                return []
+            self.refresh()
+            changes = []
+            for item in list(self.pending) if self.online else []:
+                try:
+                    changes.append(self._deliver(item) | {"address": item["address"]})
+                except OrcaClosed:
+                    self.online = False
+                    break
+                except (OrcaError, OSError, KeyError) as e:
+                    print(f"could not add an item: {e}", flush=True)
+                    changes.append({"error": "failed", "name": item["name"], "address": item["address"]})
+                self.cancel(item["address"])
+            if changes:
+                self.refresh()
+            return changes
+
+    def _deliver(self, item):
+        folder = str(self._folder_for(item))
+        card = next((c for c in self.cards if c["path"] == folder), None)
+        if card:
+            before = card["column"]
+            if before == DONE:
+                self._set(card["key"], TODO)
+            return {"key": card["key"], "name": card["name"], "before": before, "column": TODO if before == DONE else before}
+        started = time.time()
+        repo = self.run("repo", "add", "--path", folder, "--kind", "folder")["repo"]
+        if (repo.get("addedAt") or 0) / 1000 >= started - 2:
+            self.created.add(repo["id"])
+            self._save()
+        row = self._set(f"path:{folder}", TODO, f"--comment={item['address']}", f"--display-name={item['name']}")
+        return {"key": key_of(row), "name": item["name"], "before": None, "column": TODO}
+
+    def move(self, key, column):
+        if column not in COLUMNS:
+            raise ValueError("unknown column")
+        with self.busy:
+            self.refresh()
+            card = self._find(key)
+            self._set(key, column)
+            self.refresh()
+            return {"key": key, "name": card["name"], "before": card["column"], "column": column}
+
+    def _removable(self, card):
+        """Only cards the widget made, and only while nothing depends on them."""
+        return (card["repo"] in self.created and self._is_ours(card["path"]) and not card["busy"]
+                and sum(c["repo"] == card["repo"] for c in self.cards) <= 1)
+
+    def remove(self, key):
+        with self.busy:
+            self.refresh()
+            card = self._find(key)
+            if not self._removable(card):
+                raise OrcaError(IN_USE)
+            self.run("project", "setup-delete", "--setup", card["repo"], "--host", "local", "--force")
+            self._delete_folder(card["path"])
+            self.created.discard(card["repo"])
+            self._save()
+            self.refresh()
+            return {"name": card["name"]}
+
+    def open(self, key):
+        """Switches Orca to a card's workspace, or to the conversation in which a bot spoke last."""
+        bot = next((b for b in self.bots if b["key"] == key), None)
+        if bot:
+            if bot["chat"]:
+                self.run("bot", "chats", "open", bot["chat"], "--bot", bot["name"], "--focus")
+        elif not key.startswith("folder:"):               # the command can't do it for Orca's own folder workspaces
+            self.run("worktree", "activate", "--worktree", self._find(key)["key"])
+        return {}
+
+
+# ------------------------------------------------------------------ the port
+class Follower:
+    """Lets requests wait for a change. One of the waiting requests reads the board for all of them."""
+
+    def __init__(self, board, wait=WAIT_SEC, poll=POLL_SEC, closed=CLOSED_SEC, slow=SLOW_SEC):
+        self.board, self.wait, self.poll, self.closed, self.slow = board, wait, poll, closed, slow
+        self._turn, self._read_at = threading.Lock(), 0.0
+
+    def _every(self):
+        return self.poll if self.board.live else self.slow if self.board.online else self.closed
+
+    def _read(self, now=False):
+        with self._turn:
+            if now or time.monotonic() - self._read_at >= self._every():
+                if self.board.pending:
+                    self.board.deliver()
+                self.board.refresh()
+                self._read_at = time.monotonic()
+
+    def get(self, seen):
+        end = time.monotonic() + self.wait
+        self._read(now=not seen)
+        while True:
+            view = self.board.view()
+            if view["rev"] != seen or time.monotonic() >= end:
+                return view
+            time.sleep(min(self.poll, max(0.0, end - time.monotonic())))
+            self._read()
+
+
+def key(data=DATA):
+    file = Path(data) / "key"
+    if not file.exists():
+        Path(data).mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(secrets.token_urlsafe(24))
+    return file.read_text().strip()
+
+
+def handler(board, follower, secret):
+    changes = {"/add": lambda b: board.add(b["address"], b.get("name", "")), "/cancel": lambda b: board.cancel(b["address"]),
+               "/move": lambda b: board.move(b["key"], b["column"]), "/remove": lambda b: board.remove(b["key"]),
+               "/open": lambda b: board.open(b["key"])}
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 60
+
+        def _reply(self, code, body):
+            data = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _allowed(self):
+            """The app sends the key; a web page would also send an Origin."""
+            given = self.headers.get("Authorization", "").encode("utf-8", "replace")
+            if hmac.compare_digest(given, f"Bearer {secret}".encode()) and not self.headers.get("Origin"):
+                return True
+            self.close_connection = True
+            self._reply(403, {"error": "forbidden"})
+            return False
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            if not self._allowed():
+                return
+            if url.path != "/board":
+                return self._reply(404, {"error": "not found"})
+            self._reply(200, follower.get(parse_qs(url.query).get("seen", [""])[0]))
+
+        def do_POST(self):
+            if not self._allowed():
+                return
+            size = int(self.headers.get("Content-Length") or 0)
+            if self.path not in changes or not 0 < size <= 20_000:
+                self.close_connection = True
+                return self._reply(404, {"error": "not found"})
+            try:
+                body = json.loads(self.rfile.read(size))
+                self._reply(200, changes[self.path](body) or {})
+            except OrcaClosed:
+                board.online = False
+                self._reply(503, {"error": "closed"})
+            except (ValueError, KeyError, TypeError, AttributeError):
+                self._reply(400, {"error": "bad request"})
+            except (OrcaError, OSError) as e:
+                print(f"{self.path} failed: {e}", flush=True)
+                self._reply(409, {"error": "in use" if str(e) == IN_USE else "failed"})
+
+        def log_message(self, *_):
+            pass
+
+    return Handler
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], OSError):     # the app went away while waiting
+            super().handle_error(request, client_address)
+
+
+def main():
+    if sys.argv[1:] == ["pair"]:
+        print(f"geminiwidget://orca?key={quote(key())}")
+        return
+    board = Board()
+    Server(("127.0.0.1", PORT), handler(board, Follower(board), key())).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
