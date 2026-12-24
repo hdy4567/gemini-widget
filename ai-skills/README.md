@@ -3,6 +3,7 @@
 개인 AI 에이전트(Antigravity, Claude Code, Codex/Orca) 공용 스킬 모음입니다.
 
 ## 포함된 스킬
+- `googlebook-windows-app` — Googlebook VM에서 WinForms·WPF·MFC 앱을 빌드하고 Wine으로 실행 (Googlebook에서 윈도우 앱이 필요할 때만)
 - `context-cashing` — 현재 요점 문맥 정리
 - `pr-deep-review` — 호출부·UI 바인딩·예외 시나리오까지 추적하는 심층 PR 리뷰
 - `train-grill-me` — 1:1 라인별 기술 주석화 및 인터랙티브 코딩 훈련
