@@ -3,6 +3,7 @@ package com.hdy4567.geminiwidget.orca
 import android.app.Activity
 import android.app.Instrumentation
 import android.app.UiAutomation
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
@@ -44,8 +45,8 @@ class DragPermit : Instrumentation() {
         finish(if (done.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle())
     }
 
-    /** What was found on the home screen besides the widget. */
-    class Home(val app: OrcaItem?)
+    /** What was found on the home screen: the [app] that was asked for, and what [covers] the widget, in pixels. */
+    class Home(val app: OrcaItem?, val covers: List<Rect>)
 
     companion object {
         private const val FIRST_PAUSE = 60_000L
@@ -59,6 +60,11 @@ class DragPermit : Instrumentation() {
         var port = 0
             private set
 
+        private var lookedAt = 0L
+
+        /** Nothing tells when the widget is put elsewhere, so its place is only trusted for a while. */
+        val mayHaveMoved get() = debugging && System.currentTimeMillis() - lookedAt > 60_000
+
         private val user get() = Process.myUid() / 100_000
 
         /** Hidden setting; if it can't be read, asking finds out. */
@@ -71,6 +77,7 @@ class DragPermit : Instrumentation() {
             if (on && !wasOn) {
                 pause = FIRST_PAUSE
                 askAgainAt = 0
+                if (DropCatcher.added) App.scope.launch { look() } // the widget may have been moved meanwhile
             }
             wasOn = on
             val now = System.currentTimeMillis()
@@ -93,17 +100,26 @@ class DragPermit : Instrumentation() {
             post()
         }
 
-        /** Finds the widget on the home screen, and the app whose icon is at [spot], in pixels. Null without wireless debugging. */
-        suspend fun look(spot: Pair<Int, Int>? = null): Home? = runCatching {
-            val seen = ask("/home", spot?.let { mapOf("x" to it.first, "y" to it.second) }.orEmpty())
+        /**
+         * Finds the widget on the home screen, the app whose icon is at [spot], in pixels, and with [covers] what hides
+         * the widget. Null without wireless debugging.
+         */
+        suspend fun look(spot: Pair<Int, Int>? = null, covers: Boolean = false): Home? = runCatching {
+            if (!debugging) return null
+            val points = spot?.let { mapOf("x" to it.first, "y" to it.second) }.orEmpty() +
+                if (covers) mapOf("covers" to 1) else emptyMap()
+            val seen = ask("/home", points)
             if (seen.has("error")) return null
+            lookedAt = System.currentTimeMillis()
             seen.optJSONArray("place")?.let { at ->
                 val d = Windows.density()
                 fun dp(i: Int) = (at.getInt(i) / d).roundToInt()
                 Orca.widgetPlace = Bounds(dp(0), dp(1), dp(2), dp(3))
             }
             val id = seen.optString("app")
-            Home(installedApps().find { id.isNotEmpty() && it.address == OrcaItem.APP + id })
+            Home(if (id.isEmpty()) null else installedApps().find { it.address == OrcaItem.APP + id }, seen.optJSONArray("covers")?.run {
+                List(length()) { i -> getJSONArray(i).run { Rect(getInt(0), getInt(1), getInt(2), getInt(3)) } }
+            }.orEmpty())
         }.onFailure { Log.w("orca", "home: $it") }.getOrNull()
 
         /** Chrome gives only the address of a dragged tab. */

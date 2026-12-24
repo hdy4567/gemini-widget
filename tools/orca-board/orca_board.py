@@ -499,8 +499,9 @@ class Phone:
       of the VM on to all of its apps.
     - arm: starts the app's DragPermit, which borrows the shell's permission for a moment to mark one window of the app
       as one that is told about every drag. Without it Android keeps tabs and app icons to themselves.
-    - home: where on the home screen the widget is, and which app has its icon at a spot: Android tells that an icon is
-      dragged from there, but not which one.
+    - home: where on the home screen the widget is. When something is held over that place, also what hides the
+      widget, which an app isn't told about its own widget, and which app the icon belongs to: Android tells that an
+      icon is dragged from some spot, but not which one.
     """
 
     def __init__(self, data=DATA, adb=run_adb, host=android_host):
@@ -519,10 +520,15 @@ class Phone:
             return {} if "INSTRUMENTATION_CODE: -1" in said else {"error": "refused"}
         return self._do(port, start)
 
-    def home(self, port, user, spot=None):
+    def home(self, port, user, spot=None, covers=False):
         def look(serial):
-            dump = self.adb("-s", serial, "shell", f"dumpsys activity $({HOME_APP.format(user)} | tail -1 | cut -d/ -f1)")
-            return {"place": place_of(dump, WIDGET), "app": app_at(dump, *spot) if spot else ""}
+            home = self.adb("-s", serial, "shell", f"dumpsys activity $({HOME_APP.format(user)} | tail -1 | cut -d/ -f1)")
+            seen = {"place": place_of(home, WIDGET)}
+            if spot:
+                seen["app"] = app_at(home, *spot)
+            if covers:
+                seen["covers"] = covers_of(home, self.adb("-s", serial, "shell", "dumpsys input"), WIDGET)
+            return seen
         return self._do(port, look)
 
     def _do(self, port, job):
@@ -605,12 +611,39 @@ def place_of(dump, component):
     return next((list(item[1:5]) for item in home_items(dump)[0] if item[6] == component), None)
 
 
+def pages_in_front(dump, pages):
+    """The page of the home screen that is in front; more than one if the arrows beside the dots can't tell."""
+    can = {side: on == "E" for on, side in re.findall(r"PaginationArrow\{\w+ .F(.)\S* .*app:id/(left|right)_indicator_arrow", dump)}
+    return {0} if not can.get("left") else {pages - 1} if not can.get("right") else set(range(1, pages - 1))
+
+
+def covers_of(home, windows, component):
+    """[left, top, right, bottom] of all that hides the widget: windows of apps, or all of it on a page that isn't in front."""
+    items, pages = home_items(home)
+    widget = next((i for i in items if i[6] == component), None)
+    if not widget:
+        return []
+    left, top, right, bottom = widget[1], widget[2], widget[1] + widget[3], widget[2] + widget[4]
+    if widget[0] not in pages_in_front(home, pages):
+        return [[left, top, right, bottom]]
+    launcher, found = re.search(r"ACTIVITY (\S+)/", home), []
+    for name, state, area in re.findall(r"^ *\d+: name='?(.*?)'?, id=.*?inputConfig=(.*?), alpha=.*?touchableRegion=(\S*?),? ", windows, re.M):
+        app = re.fullmatch(r"\w+ ([\w.]+)/[\w.$]+", name)    # the front one comes first; only apps have such names
+        if not app or "NOT_VISIBLE" in state:
+            continue
+        if launcher and app[1] == launcher[1]:
+            return found
+        for l, t, r, b in re.findall(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", area):
+            part = [max(left, int(l)), max(top, int(t)), min(right, int(r)), min(bottom, int(b))]
+            if part[0] < part[2] and part[1] < part[3]:
+                found.append(part)
+    return []                                             # the home screen isn't among them: can't tell
+
+
 def app_at(dump, x, y):
     """Package of the app whose icon is at x, y or right beside it; "" without one, or if it can't be told which page is in front."""
     items, pages = home_items(dump)
-    can = {side: on == "E" for on, side in re.findall(r"PaginationArrow\{\w+ .F(.)\S* .*app:id/(left|right)_indicator_arrow", dump)}
-    front = {0} if not can.get("left") else {pages - 1} if not can.get("right") else set(range(1, pages - 1))
-    near = []
+    front, near = pages_in_front(dump, pages), []
     for page, left, top, width, height, kind, component in items:
         away = max(left - x, x - left - width, top - y, y - top - height, 0)
         if page in front and kind == "APP" and away <= 40:
@@ -680,7 +713,7 @@ def handler(board, follower, secret, phone=None):
                "/open": lambda b: board.open(b["key"]), "/tabs": lambda b: phone.tabs(number(b, "port", 65535)),
                "/arm": lambda b: phone.arm(number(b, "port", 65535), number(b, "user", 9999)),
                "/home": lambda b: phone.home(number(b, "port", 65535), number(b, "user", 9999),
-                                             (number(b, "x", 99999), number(b, "y", 99999)) if "x" in b else None)}
+                                             (number(b, "x", 99999), number(b, "y", 99999)) if "x" in b else None, b.get("covers") == 1)}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"

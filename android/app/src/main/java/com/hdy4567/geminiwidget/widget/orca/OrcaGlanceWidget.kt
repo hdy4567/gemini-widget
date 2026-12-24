@@ -2,6 +2,7 @@ package com.hdy4567.geminiwidget.widget.orca
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -60,6 +61,7 @@ import com.hdy4567.geminiwidget.core.orca.OrcaList
 import com.hdy4567.geminiwidget.core.orca.OrcaScene
 import com.hdy4567.geminiwidget.core.orca.OrcaSky
 import com.hdy4567.geminiwidget.orca.Notice
+import com.hdy4567.geminiwidget.orca.DragPermit
 import com.hdy4567.geminiwidget.orca.Orca
 import com.hdy4567.geminiwidget.orca.OrcaActionActivity
 import com.hdy4567.geminiwidget.orca.OrcaService
@@ -80,6 +82,11 @@ class OrcaWidgetReceiver : GlanceAppWidgetReceiver() {
         super.onUpdate(context, manager, ids)
         OrcaService.start(context)
         App.scope.launch { Orca.sync() }
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        super.onAppWidgetOptionsChanged(context, manager, id, options)
+        App.scope.launch { DragPermit.look() } // it has another size
     }
 
     override fun onDisabled(context: Context) {

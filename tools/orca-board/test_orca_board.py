@@ -292,11 +292,23 @@ class TestPhone(Case):
         self.assertEqual([ob.app_at(dump, 1190, 190), ob.app_at(dump, 100, 200), ob.app_at(dump, 1300, 190), ob.app_at("", 1, 1)],
                          ["second.app", "", "", ""])
 
+    def test_sees_what_lies_on_the_widget(self):
+        home = "  ACTIVITY home.app/.Launcher 509aa1e pid=1\n" + self.HOME % ("E", ".")
+        line = "        {}: name={}, id=1, displayId=0, inputConfig={}, alpha=1.00, frame=[0,0][9,9], touchableRegion={}, ownerPid=1\n"
+        windows = "".join(line.format(i, *w) for i, w in enumerate((
+            ("aa Orca drop", "NOT_FOCUSABLE", "[49,145][811,705]"), ("[Gesture Monitor] x/y", "SPY", "[0,0][2880,1800]"),
+            ("ab gone.app/gone.app.Main", "NOT_VISIBLE", "[0,0][2880,1800]"), ("ac web.app/web.app.Main", "0x0", "[400,200][2000,1500]"),
+            ("ad home.app/home.app.Launcher", "0x0", "[0,0][2880,1800]"), ("ae far.app/far.app.Main", "0x0", "[0,0][2880,1800]"))))
+        self.assertEqual(ob.covers_of(home, windows, "c.app/c.app.W"), [[400, 200, 811, 705]])
+        self.assertEqual(ob.covers_of(home, windows, "b.app/b.app.W"), [[50, 70, 250, 170]])   # on the page that isn't in front
+        self.assertEqual(ob.covers_of(home, "", "c.app/c.app.W"), [])                          # can't tell
+
     def test_looks_at_the_home_screen(self):
         fake = self.adb
         self.phone.adb = lambda *a: (self.calls.append(a), self.HOME % ("E", "."))[1] if "shell" in a else fake(*a)
         self.assertEqual(self.phone.home(4711, 10, (1080, 190)), {"place": None, "app": "second.app"})
-        self.assertEqual(self.phone.home(4711, 10), {"place": None, "app": ""})
+        self.assertEqual(self.phone.home(4711, 10), {"place": None})
+        self.assertEqual(self.phone.home(4711, 10, None, True), {"place": None, "covers": []})
         self.assertIn("--user 10", next(c for c in self.calls if "shell" in c)[-1])
 
     def test_numbers(self):
