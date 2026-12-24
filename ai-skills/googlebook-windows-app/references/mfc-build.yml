@@ -1,4 +1,5 @@
-# MFC 앱을 GitHub 윈도우 서버에서 빌드한다. 프로젝트의 .github/workflows/mfc-build.yml 로 복사해서 쓴다.
+# MFC 앱을 GitHub 윈도우 서버에서 빌드하고, 실행 화면을 캡처한다. 프로젝트의 .github/workflows/mfc-build.yml 로 복사하고 STEPS만 바꾼다.
+# 결과: mfc(exe), mfc-shots(캡처). 공개 저장소는 캡처도 공개되므로 개인정보 화면은 찍지 않는다.
 # UseOfMfc=Static: MFC DLL이 없는 Wine에서도 exe 하나로 실행된다.
 # PlatformToolset=v145: 지금 windows-latest(Visual Studio 18)의 버전. 서버가 바뀌면 함께 바꾼다.
 name: mfc-build
@@ -6,6 +7,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # 한 줄이 한 단계이고, 단계마다 한 장씩 찍는다. 시작 화면은 항상 먼저 찍는다.
+  #   key <SendKeys 문자열>   예: key %f (Alt+F), key {RIGHT 5}
+  #   click <x> <y>           창 왼쪽 위에서 잰 픽셀
+  STEPS: |
+    key %f
 jobs:
   mfc:
     runs-on: windows-latest
@@ -23,4 +30,58 @@ jobs:
         with:
           name: mfc
           path: out/*.exe
+          retention-days: 3
+      - name: run and capture
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public static class Win {
+            [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int c, uint flags);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+          }
+          "@
+          $exe = Get-ChildItem out -Filter *.exe | Select-Object -First 1
+          New-Item -ItemType Directory shots | Out-Null
+          $app = Start-Process $exe.FullName -PassThru
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          do { Start-Sleep -Milliseconds 100; $app.Refresh() } until ($app.HasExited -or $app.MainWindowHandle -ne 0 -or $clock.Elapsed.TotalSeconds -gt 60)
+          if ($app.HasExited -or $app.MainWindowHandle -eq 0) {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object Message
+            throw "no window from $($exe.Name)"
+          }
+          "window '$($app.MainWindowTitle)' after $($clock.ElapsedMilliseconds) ms"
+          $h = $app.MainWindowHandle
+          function Frame { $r = New-Object Win+Rect; [void][Win]::GetWindowRect($h, [ref]$r); $r }
+          function Click($x, $y) { $r = Frame; [void][Win]::SetCursorPos($r.L + $x, $r.T + $y); [Win]::mouse_event(2, 0, 0, 0, 0); [Win]::mouse_event(4, 0, 0, 0, 0) }
+          function Shot($file) {
+            $r = Frame; $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+            [Drawing.Graphics]::FromImage($b).CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $b.Save("$pwd\shots\$file.png")
+          }
+          [void][Win]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 1)
+          Start-Sleep 6
+          Click 120 12   # title bar: gives the window keyboard focus
+          Start-Sleep 1; Shot '0-start'
+          $n = 0
+          foreach ($line in $env:STEPS -split "`n" | ForEach-Object Trim | Where-Object { $_ }) {
+            $n++; $verb, $rest = $line -split ' ', 2
+            switch ($verb) {
+              'key' { [Windows.Forms.SendKeys]::SendWait($rest) }
+              'click' { $x, $y = $rest -split ' +'; Click ([int]$x) ([int]$y) }
+              default { throw "unknown step: $line" }
+            }
+            Start-Sleep 2
+            if ($app.HasExited) { throw "app closed at step ${n}: $line" }
+            Shot "$n-$verb"; "step ${n}: $line"
+          }
+          Stop-Process -Id $app.Id -Force
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mfc-shots
+          path: shots
           retention-days: 3

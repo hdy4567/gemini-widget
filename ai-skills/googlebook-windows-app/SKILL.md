@@ -41,10 +41,15 @@ dotnet publish App.csproj -c Release -r win-x64 --self-contained -p:EnableWindow
 wine bin/run/win/x64/App.exe
 ```
 
-**MFC:** `references/mfc-build.yml`을 프로젝트의 `.github/workflows/`에 복사한다. 수동 실행 버튼은 이 파일이 기본 브랜치에 있어야 나온다. push는 사용자 승인을 받는다.
+**MFC:** VM에서 빌드할 수 없으니, 프로젝트에 빌드·캡처 파일을 만들어 GitHub 윈도우 서버에 맡긴다.
+1. `.github/workflows/mfc-build.yml`이 없으면 `references/mfc-build.yml`을 그 위치에 복사한다. 이미 있으면 그대로 쓴다.
+2. 앱에서 확인할 키와 클릭을 `STEPS`에 적는다. 단계마다 진짜 윈도우 화면이 한 장씩 찍힌다.
+3. 수동 실행 버튼은 이 파일이 기본 브랜치에 있어야 나온다. push와 병합은 사용자 승인을 받는다.
+4. 실행하고 exe와 캡처를 받는다. 캡처는 직접 열어 확인하고, 더 만져 볼 때는 exe를 Wine으로 켠다.
 ```bash
 gh workflow run mfc-build.yml && gh run watch
-gh run download -n mfc -D out
+gh run download -n mfc -D out          # exe
+gh run download -n mfc-shots -D shots  # 캡처
 <skill>/scripts/winapp.sh run out/App.exe
 ```
 
@@ -67,4 +72,4 @@ gh run download -n mfc -D out
 GitHub의 데비안 13 컨테이너, Wine 10.0, .NET SDK 10에서 확인했다. **Googlebook VM에서는 아직 실행하지 않았다.**
 - WinForms: `Moble_Proj01` (지도, SQLite, ONNX) 실행
 - WPF: 시험용 창 하나. 한글, 버튼 클릭, DataGrid, 그라데이션
-- MFC: `Simplemfc_Test` 창과 한글 메뉴 표시
+- MFC: `Simplemfc_Test`를 GitHub 윈도우에서 빌드·캡처(메뉴 열기, 클릭)하고, Wine에서 창과 한글 메뉴 표시
