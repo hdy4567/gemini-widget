@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.compose.runtime.mutableStateMapOf
+import com.hdy4567.geminiwidget.orca.Orca
 import com.hdy4567.geminiwidget.widget.Widgets
 
 /** What a window's content may ask of the window it lives in. */
@@ -93,14 +94,15 @@ object Windows {
             before.dismiss()
             if (open.values.none { it.floating }) WindowService.leave(keepNotice = true)
         }
-        if (host.kind.hasCards) Widgets.changed(host.kind)
+        if (host.kind.hasWidgetOfItsOwn) Widgets.changed(host.kind)
+        if (host.kind == Kind.ORCA) Orca.follow()
     }
 
     /** [toWidget]: the home screen shows it from now on, so the notification is not needed either. */
     fun closed(kind: Kind, toWidget: Boolean = false) {
         when (kind) {
             Kind.EARTH -> EarthState.park() // tells the widget when the places are saved
-            Kind.PHOTO -> Widgets.changed(kind)
+            Kind.PHOTO, Kind.ORCA -> Widgets.changed(kind)
             else -> Unit
         }
         if (open.values.none { it.floating }) WindowService.leave(keepNotice = !toWidget)

@@ -12,6 +12,11 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <queries>
+        <!-- The apps that can be put on the Orca board -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- Orca installed as an app from the browser -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -19,6 +24,10 @@
             <data android:scheme="http" android:host="localhost" />
         </intent>
     </queries>
+
+    <instrumentation
+        android:name=".orca.DragPermit"
+        android:targetPackage="com.hdy4567.geminiwidget" />
 
     <application
         android:name=".App"
@@ -48,7 +57,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.GeminiWidget.Panel"
+            android:theme="@style/Theme.GeminiWidget.Window"
             android:windowSoftInputMode="adjustResize">
             <layout
                 android:defaultWidth="320dp"
@@ -78,6 +87,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 
@@ -188,6 +198,13 @@
 
         <activity
             android:name=".orca.OrcaActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.GeminiWidget.Orca" />
+
+        <activity
+            android:name=".orca.OrcaPickActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""

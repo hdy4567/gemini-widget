@@ -14,9 +14,19 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/** What moves in the scene, with the names and values of the original's View. As created: nothing does. */
+class OrcaMotion {
+    var phase = 0f // wave position
+    var swell = 0f // 0 calm .. 1 something is happening
+    var spy = 0f // 0 cruising .. 1 head fully out of the water
+    var lean = 0f // -1 .. 1, the head follows the pointer
+    var nod = 0f // how far the head dips
+    var splash = -1f // 0..1 progress of a splash, < 0: none
+}
+
 /**
- * The picture behind the Orca widget: a winter fjord seen in cross-section, as widgets/orca_render.py draws it when
- * nothing moves. The orca is only there while Orca runs. Units are the original's logical pixels (= dp).
+ * The picture behind the Orca widget: a winter fjord seen in cross-section, as widgets/orca_render.py draws it.
+ * The orca is only there while Orca runs. Units are the original's logical pixels (= dp).
  */
 object OrcaScene {
     const val LIST_TOP = 103
@@ -54,13 +64,27 @@ object OrcaScene {
     )
     private val GLITTER = floatArrayOf(2.736f, 1.791f, -2.661f, -1.661f, 2.013f, 0.944f, 1.018f, -0.767f, 0.636f, 0.427f, 0.487f, -1.366f, -0.416f, -0.426f, 1.338f, 1.979f, 2.696f, 0.177f)
 
+    /** Drops thrown up beside the head: side, speed outwards, speed upwards, radius. */
+    private val DROPS = floatArrayOf(-1f, 16.8f, 111.3f, 1.6f, -1f, 16.8f, 137.2f, 0.8f, -1f, 7.5f, 107.0f, 0.8f, -1f, 4.3f, 88.7f, 0.6f, -1f, 19.9f, 140.4f, 0.6f, -1f, 21.8f, 96.9f, 1.6f, -1f, 23.9f, 116.2f, 0.8f, -1f, 22.8f, 135.2f, 0.6f, -1f, 3.1f, 78.7f, 0.8f, 1f, 22.0f, 130.5f, 1.1f, 1f, 16.4f, 136.1f, 0.8f, 1f, 23.4f, 106.0f, 0.6f, 1f, 17.0f, 86.5f, 0.6f, 1f, 25.8f, 89.7f, 0.8f, 1f, 19.0f, 64.6f, 0.6f, 1f, 15.0f, 136.5f, 1.6f, 1f, 3.3f, 63.5f, 0.6f, 1f, 8.5f, 143.6f, 0.6f)
+    private const val SCENE_BELOW = 36f // the scene moves down to here below the waterline
+    private val STILL = OrcaMotion()
+
     /** How much more sky there is to hold the bots. */
     fun lift(bots: Int) = if (bots > 0) bots * (BOT_H + BOT_GAP) - 2 else 0
 
     private fun paint(rgb: Int, alpha: Float = 1f) = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb(rgb, alpha) }
     private fun argb(rgb: Int, alpha: Float = 1f) = ((255 * alpha).roundToInt().coerceIn(0, 255) shl 24) or rgb
 
-    fun draw(w: Int, h: Int, scale: Float, hour: Int, bots: Int, online: Boolean): Bitmap {
+    /** The whole scene at rest. */
+    fun draw(w: Int, h: Int, scale: Float, hour: Int, bots: Int, online: Boolean): Bitmap =
+        backdrop(w, h, scale, hour, bots).also { bitmap ->
+            val c = Canvas(bitmap)
+            c.scale(scale, scale)
+            front(c, w, h, hour, bots, online, STILL)
+        }
+
+    /** What never moves: the sky, and the sea without its surface. */
+    fun backdrop(w: Int, h: Int, scale: Float, hour: Int, bots: Int): Bitmap {
         val bitmap = Bitmap.createBitmap((w * scale).roundToInt(), (h * scale).roundToInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(bitmap)
         c.scale(scale, scale)
@@ -74,14 +98,34 @@ object OrcaScene {
         c.clipRect(0f, water + 4, width, h.toFloat())
         sea(c, width, h.toFloat(), water, look)
         c.restore()
+        return bitmap
+    }
+
+    /** The orca and the surface of the water, over the [backdrop]. */
+    fun front(c: Canvas, w: Int, h: Int, hour: Int, bots: Int, online: Boolean, m: OrcaMotion) {
+        val look = OrcaSky.look(hour)
+        val water = WATER_Y + lift(bots)
+        val width = w.toFloat()
         if (online) {
             c.save()
-            c.translate(width - 136, water - 50)
-            orca(c)
+            c.clipRect(0f, 0f, width, water + SCENE_BELOW)
+            if (m.spy < 0.98f) { // back and fin, diving as the head comes up
+                c.save()
+                c.translate(width - 136, water - 50 + 58 * min(1f, m.spy * 1.7f) + sin(m.phase * 0.8f) * 1.2f * m.swell)
+                orca(c)
+                c.restore()
+            }
+            if (m.spy > 0.02f) {
+                c.save()
+                c.translate(width - 106, water - 79 * m.spy + m.nod + 6 * (1 - m.spy))
+                c.rotate(m.lean * 7, 34f, 118f)
+                head(c)
+                c.restore()
+            }
             c.restore()
         }
-        waves(c, width, h.toFloat(), water, look)
-        return bitmap
+        waves(c, width, h.toFloat(), water, look, m)
+        if (online && m.splash in 0f..<1f) splash(c, width - 69, water, m.splash, look.foam)
     }
 
     private fun sky(c: Canvas, w: Float, water: Float, lift: Float, look: Look) {
@@ -161,31 +205,84 @@ object OrcaScene {
 
     /** Back and tall dorsal fin gliding to the left. */
     private fun orca(c: Canvas) {
-        c.drawPath(spline(2f, 60f, 10f, 49f, 24f, 42f, 42f, 38f, 62f, 37f, 84f, 40f, 106f, 47f, 126f, 60f, 64f, 66f), paint(BLACK))
-        c.drawPath(spline(50f, 40f, 56f, 29f, 61.5f, 15f, 67f, 4f, 71f, 1.5f, 72f, 8f, 71.5f, 20f, 74f, 31f, 81f, 42f), paint(BLACK))
-        c.drawPath(spline(80f, 41f, 90f, 42.5f, 101f, 47.5f, 99f, 50f, 88f, 47.5f, 80f, 44f), paint(SADDLE))
+        c.drawPath(BACK, paint(BLACK))
+        c.drawPath(FIN, paint(BLACK))
+        c.drawPath(PATCH, paint(SADDLE))
+        oval(c, 20f, 49.5f, 7f, 2.5f, -12f, WHITE)
+    }
+
+    private val BACK by lazy { spline(2f, 60f, 10f, 49f, 24f, 42f, 42f, 38f, 62f, 37f, 84f, 40f, 106f, 47f, 126f, 60f, 64f, 66f) }
+    private val FIN by lazy { spline(50f, 40f, 56f, 29f, 61.5f, 15f, 67f, 4f, 71f, 1.5f, 72f, 8f, 71.5f, 20f, 74f, 31f, 81f, 42f) }
+    private val PATCH by lazy { spline(80f, 41f, 90f, 42.5f, 101f, 47.5f, 99f, 50f, 88f, 47.5f, 80f, 44f) }
+
+    /** Head and chest standing upright in the water, belly towards the message on the left. The nose is at (31, 5). */
+    private fun head(c: Canvas) {
+        c.drawPath(CHEST, paint(BLACK))
+        c.drawPath(BELLY, paint(WHITE))
+        oval(c, 42.5f, 43f, 4.6f, 11.5f, -13f, WHITE) // eye patch
+        oval(c, 34f, 34.5f, 1.5f, 1.8f, 0f, 0x5C6C78) // eye, just off black so it reads as wet
+        c.drawPath(FLIPPER, paint(BLACK))
+    }
+
+    private val CHEST by lazy {
+        spline(
+            31f, 5f, 39f, 7f, 48f, 15f, 55.5f, 29f, 60.5f, 50f, 63.5f, 76f, 65f, 126f,
+            5f, 127f, 7f, 79f, 11.5f, 53f, 17.5f, 32f, 23f, 16f, 27.5f, 8f, // the belly, inset or black shows along its edge
+        )
+    }
+    private val BELLY by lazy {
+        spline(
+            27f, 7f, 26.5f, 14f, 27.5f, 22f, 29.5f, 30f, 25.5f, 38f, 24.5f, 54f, 22f, 78f, 20f, 126f,
+            3f, 126f, 5f, 78f, 9.5f, 52f, 15.5f, 31f, 21f, 15f, 25.5f, 7f,
+        )
+    }
+    private val FLIPPER by lazy { spline(9f, 84f, 20f, 80f, 27f, 92f, 24f, 112f, 12f, 122f, 4f, 112f) }
+
+    private fun oval(c: Canvas, x: Float, y: Float, rx: Float, ry: Float, angle: Float, color: Int) {
         c.save()
-        c.rotate(-12f, 20f, 49.5f)
-        c.drawOval(13f, 47f, 27f, 52f, paint(WHITE))
+        c.rotate(angle, x, y)
+        c.drawOval(x - rx, y - ry, x + rx, y + ry, paint(color))
         c.restore()
     }
 
+    /** Rings spreading on the surface in front of the body, and drops beside it. */
+    private fun splash(c: Canvas, x: Float, water: Float, p: Float, foam: Int) {
+        for (delay in floatArrayOf(0f, 0.22f)) {
+            val q = (p - delay) / (1 - delay)
+            if (q <= 0) continue
+            val rx = 32 + 36 * q
+            val ry = 2.5f + 5 * q
+            val ring = paint(foam, 210 / 255f * (1 - q)).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f }
+            c.drawArc(x - rx, water - ry, x + rx, water + ry, -12f, 204f, false, ring)
+        }
+        val drop = paint(foam, min(1f, 3 * (1 - p)))
+        for (i in DROPS.indices step 4) {
+            val up = DROPS[i + 2] * p - 150 * p * p
+            if (up > 0) c.drawCircle(x + DROPS[i] * (31 + DROPS[i + 1] * p), water - up, DROPS[i + 3] * (1 - 0.3f * p), drop)
+        }
+    }
+
     /** Lays the sea over the lower part of the scene; just under the surface it stays a little see-through. */
-    private fun waves(c: Canvas, w: Float, h: Float, water: Float, look: Look) {
-        val end = water + 36
-        val surface = generateSequence(0f) { it + 2 }.takeWhile { it <= w + 4 }
-            .map { x -> x to water + 1.1f * (sin(x / 27) * 0.62f + sin(x / 11.5f) * 0.38f) }.toList()
+    private fun waves(c: Canvas, w: Float, h: Float, water: Float, look: Look, m: OrcaMotion) {
+        val end = water + SCENE_BELOW
+        val height = 1.1f + 1.9f * m.swell
+        val crest = Path()
+        var x = 0f
+        while (x <= w + 6) {
+            val y = water + height * (sin(x / 27 + m.phase) * 0.62f + sin(x / 11.5f - m.phase * 1.7f) * 0.38f)
+            if (x == 0f) crest.moveTo(x, y) else crest.lineTo(x, y)
+            x += 3
+        }
         c.save()
         c.clipRect(0f, water - 8, w, end)
         val layer = c.saveLayer(0f, water - 8, w, end, null)
         sea(c, w, h, water, look)
         val clarity = LinearGradient(0f, water - 8, 0f, end, argb(0, 205 / 255f), argb(0), Shader.TileMode.CLAMP)
         c.drawPaint(Paint().apply { shader = clarity; xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
-        val above = polygon(surface + listOf(w + 4 to water - 9, 0f to water - 9))
+        val above = Path(crest).apply { lineTo(x, water - 9); lineTo(0f, water - 9); close() }
         c.drawPath(above, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
         c.restoreToCount(layer)
         c.restore()
-        val crest = Path().apply { surface.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x, y) else lineTo(x, y) } }
         c.drawPath(crest, paint(look.foam, 200 / 255f).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f })
     }
 

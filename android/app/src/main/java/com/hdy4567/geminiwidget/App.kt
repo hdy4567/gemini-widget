@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import com.hdy4567.geminiwidget.core.render.CardFonts
+import com.hdy4567.geminiwidget.orca.OrcaService
 import com.hdy4567.geminiwidget.window.Prefs
 import com.hdy4567.geminiwidget.window.Windows
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,7 @@ class App : Application() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        OrcaService.start(context) // these are the moments in which Android allows it
         if (intent.action == Intent.ACTION_BOOT_COMPLETED && Prefs.autostart) Windows.showAll(skipPlaced = true)
     }
 }

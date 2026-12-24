@@ -22,11 +22,17 @@ object Prefs {
 
     fun clearPosition(kind: Kind) = p.edit().remove("${kind.name}.x").remove("${kind.name}.y").apply()
 
-    fun topmost(kind: Kind) = p.getBoolean("${(kind.parent ?: kind).name}.topmost", true)
+    /** Android hides floating windows while the Files app is visible, and Orca takes folders from there. */
+    fun topmost(kind: Kind) = (kind.parent ?: kind).let { p.getBoolean("${it.name}.topmost", it != Kind.ORCA) }
     fun setTopmost(kind: Kind, on: Boolean) = p.edit().putBoolean("${(kind.parent ?: kind).name}.topmost", on).apply()
 
     fun locked(kind: Kind) = p.getBoolean("${kind.name}.locked", false)
     fun setLocked(kind: Kind, on: Boolean) = p.edit().putBoolean("${kind.name}.locked", on).apply()
+
+    /** How much of the Orca window's height is there for the bots. */
+    var orcaLift: Int
+        get() = p.getInt("ORCA.lift", 0)
+        set(v) = p.edit().putInt("ORCA.lift", v).apply()
 
     var autostart: Boolean
         get() = p.getBoolean("autostart", false)
