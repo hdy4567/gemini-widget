@@ -11,6 +11,19 @@ Mutex(이름 있는), Semaphore, EventWaitHandle, NamedPipe, MemoryMappedFile
 ## 실습 과제
 이름 있는 Mutex로 프로그램 중복 실행을 막고, NamedPipe로 두 프로세스가 메시지를 주고받게 한다.
 
+## 실무 개념: 한 프로그램 안의 스레드 나누기
+| 도구 | 쓰는 곳 | 주의 |
+|---|---|---|
+| `lock` | 짧은 메모리 접근 보호 | 안에서 `await`를 쓸 수 없다. 통신·파일을 넣지 않는다 |
+| `SemaphoreSlim` | 통신선 하나를 비동기로 번갈아 쓰기 | `finally`에서 반드시 반납 |
+| `Interlocked` / `volatile` | 카운터, 정지 플래그 | `volatile`은 `count++`를 안전하게 만들지 못한다 |
+| `Channel<T>` / `BlockingCollection<T>` | 수신 → 처리 → 화면으로 넘기기 | 크기를 제한하고, 가득 찼을 때 버릴지 기다릴지 정한다 |
+
+- `Thread`는 OS 스레드 자체, `Task`는 할 일이다. 계속 도는 제어 루프는 전용 스레드, 응답을 기다리는 통신은 `async`가 맞다.
+- 데드락 예방: 락을 항상 같은 순서로 잡고, 락을 잡은 채 이벤트나 콜백을 부르지 않는다.
+
+**추가 실습**: 통신 수신 → `Channel` → 시퀀스 → 화면 갱신을 스레드별로 나누고, 처리를 일부러 늦춰 큐가 가득 찰 때의 동작을 확인한다.
+
 ## 입력 · 출력 · 예외 (D 모드 역질문의 답)
 | 구분 | 내용 |
 |---|---|
@@ -19,6 +32,8 @@ Mutex(이름 있는), Semaphore, EventWaitHandle, NamedPipe, MemoryMappedFile
 | 예외 | 상대 프로세스가 강제 종료되면? |
 
 ## 졸업 질문 (F 모드)
+- 카메라 프레임 큐와 장비 명령 큐가 가득 찼을 때, 둘 다 오래된 것을 버려도 되나?
+- 락 안에서 `Dispatcher.Invoke`를 부르면 왜 데드락이 생길 수 있지?
 - Mutex를 잡은 채 프로그램이 죽으면(AbandonedMutexException)?
 
 ## 내 코드 위치
