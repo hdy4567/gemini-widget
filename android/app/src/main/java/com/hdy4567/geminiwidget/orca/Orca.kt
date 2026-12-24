@@ -166,7 +166,7 @@ object Orca {
             names != null && board.online -> Notice("할 일에 넣는 중이에요", names)
             names != null -> Notice("Orca가 꺼져 있어요", "켜지면 자동으로 넣을게요", "Orca 켜기", Notice.START)
             !board.online -> Notice(idle, "Orca가 꺼져 있어도 담아 둘게요", "Orca 켜기", Notice.START)
-            else -> Notice(idle, if (window) "원본은 그대로, 주소만 할 일로 가요" else "＋는 복사한 주소를 할 일로")
+            else -> Notice(idle, if (window) "탭과 앱은 ＋에서 골라 넣어요" else "＋로 주소·탭·앱을 할 일로")
         }
     }
 

@@ -56,6 +56,14 @@ class OrcaActionActivity : Activity() {
             OPEN -> open(key)
             MENU -> menu(Orca.board.cards.find { it.key == key } ?: return finish())
             WAITING -> dialog(key, listOf("넣지 않기" to { App.scope.launch { Orca.cancel(key) } }))
+            ADD -> dialog(
+                "할 일에 넣기",
+                listOf(
+                    "복사한 주소" to { startActivity(intent(this, PASTE)) },
+                    "열린 탭에서 고르기" to { startActivity(OrcaPickActivity.intent(this, Pick.TABS)) },
+                    "앱에서 고르기" to { startActivity(OrcaPickActivity.intent(this, Pick.APPS)) },
+                ),
+            )
             PASTE -> Unit // the clipboard can only be read once the window has the focus
             else -> finish()
         }
@@ -88,7 +96,7 @@ class OrcaActionActivity : Activity() {
         card.name,
         buildList {
             add("Orca에서 열기" to { open(card.key) })
-            if (card.isWeb) add("주소 열기" to { App.openUrl(card.address) })
+            if (canOpen(card.address)) add("주소 열기" to { openAddress(card.address) })
             add("주소 복사" to { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("주소", card.address)) })
             for ((column, about) in OrcaBoard.COLUMNS) {
                 if (column != card.column) add("${about.second} 옮기기" to { App.scope.launch { Orca.move(card.key, column) } })
@@ -110,6 +118,7 @@ class OrcaActionActivity : Activity() {
         const val OPEN = "open"
         const val MENU = "menu"
         const val WAITING = "waiting"
+        const val ADD = "add"
         const val PASTE = "paste"
 
         /** [what] and [key] are in the address, so each row of the widget has an intent of its own. */

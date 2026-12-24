@@ -44,11 +44,7 @@ fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObje
 class OrcaCard(
     val key: String, val name: String, val address: String, val column: String, val ai: Ai, val bot: String, val removable: Boolean,
 ) {
-    val isWeb get() = address.startsWith("http://", true) || address.startsWith("https://", true)
-
-    /** The address without the parts that say nothing. */
-    val shortAddress get() = address.replace(Regex("^https?://(www\\.)?", RegexOption.IGNORE_CASE), "").trimEnd('/').ifEmpty { address }
-        .replace(Regex("^/home/[^/]+"), "~")
+    val shortAddress get() = short(address)
 }
 
 /** [words]: what it said last. */
@@ -79,11 +75,18 @@ data class Ai(val state: String, val working: Int) {
     }
 }
 
-/** A web address, or a path in the VM, on its way to the board. */
+/** The address without the parts that say nothing. */
+private fun short(address: String) = address.replace(Regex("^(https?://(www\\.)?|${OrcaItem.APP})", RegexOption.IGNORE_CASE), "").trimEnd('/').ifEmpty { address }
+    .replace(Regex("^/home/[^/]+"), "~")
+
+/** A web address, a path in the VM or an Android app ([APP] and its package), on its way to the board. */
 data class OrcaItem(val name: String, val address: String) {
+    val shortAddress get() = short(address)
+
     fun toJson(): JSONObject = JSONObject().put("name", name).put("address", address)
 
     companion object {
+        const val APP = "android-app://"
         private val WEB = Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE)
 
         fun parse(o: JSONObject) = OrcaItem(o.getString("name"), o.getString("address"))

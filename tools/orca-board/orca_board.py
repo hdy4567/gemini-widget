@@ -14,6 +14,7 @@ The rules are those of widgets/orca_bridge.py and orca_link.py; look there for t
 
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -42,6 +43,7 @@ TODO, FIRST_COLUMN, DONE = "todo", "in-progress", "completed"
 COLUMNS = (TODO, FIRST_COLUMN, "in-review", DONE)
 IN_USE = "card is in use"
 WEB = re.compile(r"https?://[^/\s]", re.IGNORECASE)
+APP = re.compile(r"android-app://[\w.]+", re.ASCII)
 WHOLE_DISKS = ("/", "/mnt/shared")                     # Orca would have to watch all of it: keep only the address
 CLOSED_CODES = {"runtime_unavailable", "runtime_timeout"}
 
@@ -202,12 +204,14 @@ class Missing(ValueError):
 
 
 def read_item(address, name=""):
-    """What to queue for a web address or for the full path of a folder or file."""
+    """What to queue for a web address, an Android app or the full path of a folder or file."""
     name = " ".join(name.split())[:200]
     if WEB.match(address.strip()):
         address = " ".join(address.split())
         name = name or re.sub(r"^https?://(www\.)?", "", address, flags=re.IGNORECASE).rstrip("/")[:200]
         return {"name": name, "address": address, "folder": False}
+    if APP.fullmatch(address):
+        return {"name": name or address, "address": address, "folder": False}
     if not address.startswith("/") or re.search(r"[\x00-\x1f]", address):
         raise ValueError("no address")
     path = "/" + os.path.normpath(address).lstrip("/")
@@ -359,7 +363,7 @@ class Board:
         return row
 
     def add(self, address, name=""):
-        """Queues a web address, folder or file and puts it on the board if Orca is running."""
+        """Queues a web address, app, folder or file and puts it on the board if Orca is running."""
         try:
             item = read_item(address, name)
         except Missing as e:
@@ -457,6 +461,104 @@ class Board:
         return {}
 
 
+# ------------------------------------------------------------------ Chrome's tabs
+def run_adb(*args):
+    return subprocess.run(["adb", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
+
+
+def android_host(routes="/proc/net/route"):
+    """Android's address as the VM sees it: the way out."""
+    for line in Path(routes).read_text().splitlines()[1:]:
+        _, target, gateway, *_ = line.split()
+        if target == "00000000":
+            return socket.inet_ntoa(struct.pack("<L", int(gateway, 16)))
+    raise OSError("no gateway")
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=10)
+        self._path = str(path)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self._path)
+
+
+class Tabs:
+    """
+    Titles and addresses of Chrome's open tabs, over wireless debugging. Only asked for when the user opens the list,
+    and kept nowhere. Chrome's debugging socket is forwarded to a file in a private folder, not to a port: Android
+    passes ports of the VM on to all of its apps.
+    """
+
+    def __init__(self, data=DATA, adb=run_adb, host=android_host):
+        self.data, self.adb, self.host, self.busy = Path(data), adb, host, threading.Lock()
+
+    def _devices(self):
+        lines = (line.split() for line in self.adb("devices").splitlines())
+        return [f[0] for f in lines if len(f) == 2 and f[1] == "device"]
+
+    def read(self, port=0):
+        with self.busy:
+            with socket.socket() as probe:
+                served = probe.connect_ex(("127.0.0.1", 5037)) == 0
+            try:
+                return self._read(port)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"no adb: {type(e).__name__}", flush=True)
+                return {"error": "adb"}
+            finally:
+                if not served:                            # don't leave a server behind that nobody else uses
+                    self._quietly("kill-server")
+
+    def _quietly(self, *args):
+        try:
+            self.adb(*args)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def _read(self, port):
+        host = self.host()
+        serial = f"{host}:{port}" if port else next((d for d in self._devices() if d.startswith(host + ":")), "")
+        known = serial in self._devices()
+        if serial and not known:
+            self.adb("connect", serial)
+        if not serial or serial not in self._devices():
+            return {"error": "adb"}
+        try:
+            return self._ask(serial)
+        finally:
+            if not known:
+                self._quietly("disconnect", serial)
+
+    def _ask(self, serial):
+        self.data.mkdir(parents=True, exist_ok=True, mode=0o700)
+        file = self.data / "chrome.sock"
+        file.unlink(missing_ok=True)
+        self.adb("-s", serial, "forward", f"localfilesystem:{file}", "localabstract:chrome_devtools_remote")
+        chrome = UnixHTTP(file)
+        try:
+            chrome.request("GET", "/json/list")
+            return {"tabs": tabs_of(json.loads(chrome.getresponse().read()))}
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+            return {"error": "chrome"}
+        finally:
+            chrome.close()
+            self._quietly("-s", serial, "forward", "--remove", f"localfilesystem:{file}")
+            file.unlink(missing_ok=True)
+
+
+def tabs_of(targets):
+    """The web pages among Chrome's targets, without Orca itself."""
+    found = {}
+    for t in targets:
+        if t["type"] == "page" and WEB.match(t["url"]) and not re.match(r"https?://(localhost|127\.0\.0\.1):700[01]\b", t["url"]):
+            found.setdefault(t["url"], read_item(t["url"], t.get("title") or ""))
+    return [{"name": i["name"], "address": i["address"]} for i in found.values()]
+
+
 # ------------------------------------------------------------------ the port
 class Follower:
     """Lets requests wait for a change. One of the waiting requests reads the board for all of them."""
@@ -496,10 +598,17 @@ def key(data=DATA):
     return file.read_text().strip()
 
 
-def handler(board, follower, secret):
+def port_of(body):
+    port = body.get("port", 0)
+    if type(port) is not int or not 0 <= port < 65536:
+        raise ValueError("no port")
+    return port
+
+
+def handler(board, follower, secret, tabs=None):
     changes = {"/add": lambda b: board.add(b["address"], b.get("name", "")), "/cancel": lambda b: board.cancel(b["address"]),
                "/move": lambda b: board.move(b["key"], b["column"]), "/remove": lambda b: board.remove(b["key"]),
-               "/open": lambda b: board.open(b["key"])}
+               "/open": lambda b: board.open(b["key"]), "/tabs": lambda b: tabs.read(port_of(b))}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -568,7 +677,7 @@ def main():
         print(f"geminiwidget://orca?key={quote(key())}")
         return
     board = Board()
-    Server(("127.0.0.1", PORT), handler(board, Follower(board), key())).serve_forever()
+    Server(("127.0.0.1", PORT), handler(board, Follower(board), key(), Tabs())).serve_forever()
 
 
 if __name__ == "__main__":

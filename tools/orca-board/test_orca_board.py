@@ -178,10 +178,77 @@ class TestBoard(Case):
         self.assertEqual((gone["error"], gone["name"]), ("missing", "nothing here"))
         self.assertEqual(self.orca.calls, [])
 
+    def test_an_app(self):
+        change = self.board().add("android-app://com.example.app", "Example")
+        self.assertEqual((change["name"], change["address"]), ("Example", "android-app://com.example.app"))
+
     def test_no_address(self):
-        for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb"):
+        for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb", "android-app://a/b;c"):
             with self.assertRaises(ValueError):
                 self.board().add(bad)
+
+
+class TestTabs(Case):
+    """A fake adb; its "forward" puts a small Chrome behind the socket file."""
+    PAGES = [{"type": "page", "title": "A  page", "url": "https://a.example/x"}, {"type": "page", "title": "", "url": "https://www.b.example/"},
+             {"type": "page", "title": "Orca", "url": "http://localhost:7000/web-index.html"}, {"type": "page", "title": "New", "url": "chrome://newtab/"},
+             {"type": "service_worker", "title": "w", "url": "https://a.example/w"}, {"type": "page", "title": "Again", "url": "https://a.example/x"}]
+
+    def setUp(self):
+        super().setUp()
+        self.calls, self.devices, self.accepts, self.chrome = [], [], True, True
+        self.tabs = ob.Tabs(self.dir, self.adb, lambda: "10.0.0.1")
+
+    def adb(self, *args):
+        self.calls.append(args)
+        if args[0] == "devices":
+            return "List of devices attached\n" + "".join(f"{d}\tdevice\n" for d in self.devices) + "10.0.0.1:9\toffline\n"
+        if args[0] == "connect" and self.accepts:
+            self.devices.append(args[1])
+        if args[0] == "disconnect":
+            self.devices.remove(args[1])
+        if "forward" in args and "--remove" not in args and self.chrome:
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(args[3].removeprefix("localfilesystem:"))
+            server.listen()
+            body = json.dumps(self.PAGES).encode()
+
+            def answer():
+                with server, server.accept()[0] as c:
+                    c.recv(4096)
+                    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            threading.Thread(target=answer, daemon=True).start()
+        return ""
+
+    def test_lists_web_pages_and_leaves_no_trace(self):
+        self.assertEqual(self.tabs.read(4711), {"tabs": [{"name": "A page", "address": "https://a.example/x"},
+                                                         {"name": "b.example", "address": "https://www.b.example/"}]})
+        self.assertIn(("connect", "10.0.0.1:4711"), self.calls)
+        self.assertEqual((self.devices, list(self.dir.iterdir())), ([], []))
+
+    def test_keeps_a_connection_that_was_there(self):
+        self.devices = ["10.0.0.1:5000"]
+        self.assertEqual(len(self.tabs.read()["tabs"]), 2)
+        self.assertEqual(self.devices, ["10.0.0.1:5000"])
+        self.assertFalse(any(c[0] in ("connect", "disconnect") for c in self.calls))
+
+    def test_what_is_missing(self):
+        self.assertEqual(self.tabs.read(), {"error": "adb"})
+        self.accepts = False
+        self.assertEqual(self.tabs.read(4711), {"error": "adb"})
+        self.accepts, self.chrome = True, False
+        self.assertEqual(self.tabs.read(4711), {"error": "chrome"})
+        self.assertEqual(self.devices, [])
+
+    def test_androids_address(self):
+        (self.dir / "route").write_text("Iface\tDestination\tGateway\tFlags\ne\t0000000A\t00000000\t1\ne\t00000000\t0100000A\t3\n")
+        self.assertEqual(ob.android_host(self.dir / "route"), "10.0.0.1")
+
+    def test_ports(self):
+        self.assertEqual((ob.port_of({}), ob.port_of({"port": 4711})), (0, 4711))
+        for bad in ("1", -1, 70000, True, None):
+            with self.assertRaises(ValueError):
+                ob.port_of({"port": bad})
 
 
 class TestLink(Case):

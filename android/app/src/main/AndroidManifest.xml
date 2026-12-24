@@ -12,6 +12,11 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <queries>
+        <!-- The apps that can be put on the Orca board -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- Orca installed as an app from the browser -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -188,6 +193,13 @@
 
         <activity
             android:name=".orca.OrcaActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.GeminiWidget.Orca" />
+
+        <activity
+            android:name=".orca.OrcaPickActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""

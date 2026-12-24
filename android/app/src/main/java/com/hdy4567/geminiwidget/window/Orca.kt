@@ -102,6 +102,11 @@ import com.hdy4567.geminiwidget.core.orca.TODO
 import com.hdy4567.geminiwidget.orca.Notice
 import com.hdy4567.geminiwidget.orca.Orca
 import com.hdy4567.geminiwidget.orca.OrcaActionActivity
+import com.hdy4567.geminiwidget.orca.OrcaPicker
+import com.hdy4567.geminiwidget.orca.Pick
+import com.hdy4567.geminiwidget.orca.canOpen
+import com.hdy4567.geminiwidget.orca.iconOf
+import com.hdy4567.geminiwidget.orca.openAddress
 import com.hdy4567.geminiwidget.widget.Widgets
 import com.hdy4567.geminiwidget.widget.orca.DOTS
 import com.hdy4567.geminiwidget.widget.orca.MAX_BOTS
@@ -211,6 +216,9 @@ private class OrcaView {
     var hot by mutableStateOf("")
     var scroll by mutableFloatStateOf(0f)
 
+    /** The list to pick from that covers the window. */
+    var picking by mutableStateOf<Pick?>(null)
+
     /** Label of what is held above the window; null: nothing. */
     var dragged by mutableStateOf<String?>(null)
     var draggedFits = false
@@ -281,7 +289,7 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
         val scale = Windows.density()
         val backdrop = remember(w, h, hour, bots) { OrcaScene.backdrop(w, h, scale, hour, bots).asImageBitmap() }
         Image(backdrop, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-        Box(Modifier.fillMaxSize().orcaGestures(host, toggles.locked, v, { now }, { key -> click(key) }, { key, x, y -> menu.open(x, y, items(key, host, toggles)) }, {
+        Box(Modifier.fillMaxSize().orcaGestures(host, toggles.locked, v, { now }, { key -> click(key) }, { key, x, y -> menu.open(x, y, items(key, v, host, toggles)) }, {
             hover.tapped = !hover.tapped
             hover.taps++
         }))
@@ -300,14 +308,18 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
         Lines(list, v, scenery, board, leaving, online)
         Bots(board, online, v.hot, w)
         Message(message(v, state, board, folded, host), OrcaSky.look(hour), (w - 136).dp)
-        if ((hover.shown || menu.items != null) && v.dragged == null) {
+        val shown = hover.shown || menu.items != null
+        if (v.dragged == null) {
             Row(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp).height(24.dp).background(PANEL.copy(alpha = 0.93f), RoundedCornerShape(12.dp))) {
-                Control(R.drawable.orca_pin, "pin", v) { Widgets.pin(Kind.ORCA) }
-                Control(R.drawable.orca_next, "next", v) { launch { Orca.nextSky() } }
-                Control(R.drawable.orca_top, "top", v, on = toggles.topmost) { toggles.toggleTopmost() }
-                Control(R.drawable.orca_close, "close", v) { Windows.hide(Kind.ORCA) }
+                Control(R.drawable.orca_add, "add", v) { menu.open(w - 242f, 36f, adding(v)) } // always there: what it adds can't be dropped
+                if (shown) {
+                    Control(R.drawable.orca_pin, "pin", v) { Widgets.pin(Kind.ORCA) }
+                    Control(R.drawable.orca_next, "next", v) { launch { Orca.nextSky() } }
+                    Control(R.drawable.orca_top, "top", v, on = toggles.topmost) { toggles.toggleTopmost() }
+                    Control(R.drawable.orca_close, "close", v) { Windows.hide(Kind.ORCA) }
+                }
             }
-            if (host.floating && !toggles.locked) {
+            if (shown && host.floating && !toggles.locked) {
                 Canvas(Modifier.align(Alignment.BottomEnd).size(20.dp)) { // follows the card's corner
                     val r = 15.dp.toPx()
                     drawArc(ROW_SOFT.copy(alpha = if (v.hot == "grip") 1f else 0.6f), 22f, 46f, false, Offset(-r, -r), Size(2 * r, 2 * r), style = Stroke(2.dp.toPx()))
@@ -316,6 +328,7 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
         }
         Menu(menu, PANEL, Color(0xFF264C63), ROW_TEXT)
     }
+    v.picking?.let { OrcaPicker(it, Modifier.fillMaxSize()) { v.picking = null } }
 }
 
 // ------------------------------------------------------------------ dropping
@@ -402,7 +415,7 @@ private fun Modifier.trackPointer(v: OrcaView, list: () -> OrcaList) = pointerIn
     }
 }
 
-private val CONTROLS = setOf("pin", "next", "top", "close")
+private val CONTROLS = setOf("add", "pin", "next", "top", "close")
 
 private fun hit(list: OrcaList, v: OrcaView, x: Float, y: Float): String {
     if (x >= list.width - 28 && y >= list.height - 11 || x >= list.width - 10 && y >= list.height - 28) return "grip"
@@ -493,13 +506,15 @@ private fun click(key: String) {
     }
 }
 
+private fun adding(v: OrcaView) = Pick.entries.map { Item("${it.title}에서 골라 넣기") { v.picking = it } }
+
 /** The menu of the right mouse button, for what is under it. */
-private fun items(key: String, host: WindowHost, toggles: WindowToggles): List<Item?> = buildList {
+private fun items(key: String, v: OrcaView, host: WindowHost, toggles: WindowToggles): List<Item?> = buildList {
     val (kind, id) = key.split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
     val card = Orca.board.cards.find { it.key == id }.takeIf { kind == "row" || kind == "done" }
     if (card != null) {
         add(Item("Orca에서 열기") { act(OrcaActionActivity.OPEN, id) })
-        if (card.isWeb) add(Item("주소 열기") { App.openUrl(card.address) })
+        if (canOpen(card.address)) add(Item("주소 열기") { openAddress(card.address) })
         add(Item("주소 복사") { copy(card) })
         add(null)
         for ((column, about) in OrcaBoard.COLUMNS) {
@@ -514,6 +529,7 @@ private fun items(key: String, host: WindowHost, toggles: WindowToggles): List<I
         add(Item("넣지 않기") { launch { Orca.cancel(id) } })
         add(null)
     }
+    addAll(adding(v))
     add(Item(if (Orca.online) "Orca 앞으로 가져오기" else "Orca 켜기") { act(OrcaActionActivity.START) })
     if (Orca.otherSky) add(Item("지금 시각 하늘로") { launch { Orca.realSky() } })
     add(Item("새로 고침") { launch { Orca.sync() } })
@@ -532,6 +548,7 @@ private fun message(v: OrcaView, state: Notice, board: OrcaBoard, folded: Set<St
     v.dragged?.let {
         return if (v.draggedFits) Notice("놓으면 할 일에 추가", it) else NO_ADDRESS
     }
+    if (v.hot == "add") return Notice("탭·앱 골라 넣기", "끌어올 수 없는 것은 목록에서 골라요")
     if (v.hot == "pin") return Notice("홈 화면에 고정하기", "창을 닫고 위젯으로 봐요")
     if (v.hot == "top") return Notice("항상 위에 표시" + if (host.floating) " 중" else "", "다른 창에 가려지지 않아요")
     if (Orca.noticed || Orca.waiting.isNotEmpty() || !Orca.online) return state
@@ -662,7 +679,7 @@ private fun CardRow(card: OrcaCard, height: Int, hot: String, scenery: OrcaScene
     val done = card.column == DONE
     val fade by animateFloatAsState(if (leaving) 0f else 1f, tween(300), label = "leaving")
     ListRow(height, lit, { scenery.glowOf(card.key) }, modifier.graphicsLayer { alpha = fade * if (done && !lit) 0.7f else 1f }) {
-        Icon(if (card.isWeb) R.drawable.orca_web else R.drawable.orca_folder, height, board.bots.indexOfFirst { it.name == card.bot })
+        Icon(iconOf(card.address), height, board.bots.indexOfFirst { it.name == card.bot })
         Names(card.name, card.shortAddress.takeIf { height == OrcaList.ROW_H }, Modifier.weight(1f))
         if (online) Tag(card.ai)
         Box(Modifier.width(32.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
@@ -683,7 +700,7 @@ private fun WaitingRow(item: OrcaItem, height: Int, online: Boolean, modifier: M
     val note = if (online) "넣는 중이에요" else "Orca가 켜지면 넣을게요"
     val slim = height != OrcaList.ROW_H
     ListRow(height, false, { 0f }, modifier) {
-        Box(Modifier.alpha(0.45f)) { Icon(R.drawable.orca_web, height, -1) }
+        Box(Modifier.alpha(0.45f)) { Icon(iconOf(item.address), height, -1) }
         Names(item.name.ifEmpty { item.address }, note.takeIf { !slim }, Modifier.weight(1f).alpha(0.62f))
         if (slim) Label(note, ROW_SOFT, 9f, Modifier.padding(start = 8.dp).alpha(0.62f))
         Spacer(Modifier.width(10.dp))

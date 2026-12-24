@@ -37,6 +37,8 @@ android {
         jvmTarget = "17"
     }
 
+    sourceSets["main"].java.srcDir("../adbport/src/shared/java") // PortFinder
+
     buildFeatures {
         compose = true
     }

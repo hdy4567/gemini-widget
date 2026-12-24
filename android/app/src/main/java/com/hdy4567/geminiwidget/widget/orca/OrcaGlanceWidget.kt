@@ -63,6 +63,7 @@ import com.hdy4567.geminiwidget.orca.Notice
 import com.hdy4567.geminiwidget.orca.Orca
 import com.hdy4567.geminiwidget.orca.OrcaActionActivity
 import com.hdy4567.geminiwidget.orca.OrcaService
+import com.hdy4567.geminiwidget.orca.iconOf
 import com.hdy4567.geminiwidget.widget.CardSize
 import com.hdy4567.geminiwidget.widget.OpenAsWindow
 import com.hdy4567.geminiwidget.widget.OpenWindowActivity
@@ -165,7 +166,7 @@ private fun OrcaWidgetContent() {
         }
         Column(GlanceModifier.fillMaxSize().padding(top = 10.dp, end = 12.dp), horizontalAlignment = Alignment.End) {
             Row(GlanceModifier.height(24.dp).background(ImageProvider(R.drawable.orca_controls))) {
-                Control(R.drawable.orca_add, "복사한 주소를 할 일로", actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.PASTE)))
+                Control(R.drawable.orca_add, "할 일에 넣기", actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.ADD)))
                 Control(R.drawable.orca_next, "다음 하늘", OrcaTap.action("sky"))
             }
             // The orca: opens the window, onto which links can be dropped.
@@ -254,7 +255,7 @@ private fun CardRow(card: OrcaCard, height: Int, lit: Boolean, robot: Int) {
     val open = actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.OPEN, card.key))
     val menu = actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.MENU, card.key))
     ListRow(height, lit) {
-        Icon(if (card.isWeb) R.drawable.orca_web else R.drawable.orca_folder, height, menu, robot)
+        Icon(iconOf(card.address), height, menu, robot)
         Names(card.name, card.shortAddress.takeIf { height == OrcaList.ROW_H }, open)
         if (Orca.online) Tag(card.ai)
         Box(GlanceModifier.width(32.dp).fillMaxHeight().clickable(OrcaTap.action("done", card.key)), contentAlignment = Alignment.Center) {
@@ -270,7 +271,7 @@ private fun WaitingRow(item: OrcaItem, height: Int) {
     val menu = actionStartActivity(OrcaActionActivity.intent(LocalContext.current, OrcaActionActivity.WAITING, item.address))
     val note = if (Orca.online) "넣는 중이에요" else "Orca가 켜지면 넣을게요"
     ListRow(height, lit = false) {
-        Icon(R.drawable.orca_web, height, menu)
+        Icon(iconOf(item.address), height, menu)
         Names(item.name.ifEmpty { item.address }, note.takeIf { height == OrcaList.ROW_H }, menu)
         if (height != OrcaList.ROW_H) Label(note, ROW_SOFT, 9f)
         Spacer(GlanceModifier.width(10.dp))

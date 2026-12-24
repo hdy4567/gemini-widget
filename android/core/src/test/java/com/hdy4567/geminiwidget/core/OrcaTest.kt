@@ -49,6 +49,7 @@ class OrcaTest {
         assertEquals(OrcaItem("Title", "https://a.example/x"), OrcaItem.read("https://a.example/x", "Title"))
         assertEquals(OrcaItem("Some page", "https://a.example/x"), OrcaItem.read("Some page - https://a.example/x"))
         assertEquals(OrcaItem("", "https://a.example"), OrcaItem.read("https://a.example"))
+        assertEquals("com.example.app", OrcaItem("App", OrcaItem.APP + "com.example.app").shortAddress)
         assertNull(OrcaItem.read("no address"))
         assertNull(OrcaItem.read(null))
     }
