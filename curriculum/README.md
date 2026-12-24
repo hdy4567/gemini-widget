@@ -14,6 +14,17 @@
 - 코드는 각 폴더의 `practice/`에 직접 작성한다. 훈련 기록은 train-grill-me-v2 규칙대로 `.solo-build/`(git 제외)에 남는다.
 - 소단위 하나 = 졸업 단위 하나. F 모드 졸업 질문을 스스로 설명하면 체크한다.
 
+## 직무별 학습 경로 (면접 준비는 이 2개로)
+
+전부 하지 말고 지원 직무의 경로만 순서대로 끝낸다. 각 소단위는 **바닥부터 구현 → 실무 개념 → 실무 인터페이스** 순서로 진행한다.
+
+| 경로 | 순서 | 끝나면 보여줄 것 |
+|---|---|---|
+| **A. WPF·HMI** | [상부 ⑨ 앱 구조](layers/L9-app-architecture-hmi/TASK.md) → [2-3 상태머신](ch2-cpu/2-3-clock-period-fsm/TASK.md) → [5-3 비동기 취소](ch5-bus-comm/5-3-async-cancel-bufferpool/TASK.md) → [⑤-1 실시간 차트](layers/L5-ai-graphics-hmi/5-1-realtime-chart/TASK.md) → [10-1 레시피·알람](ch10-equipment-sw/10-1-recipe-alarm-auth/TASK.md) | 가짜 장비를 붙인 운영 화면 (통신 끊김·알람·복구 시연) |
+| **B. 장비 제어 (비전 + 모션)** | 비전: [8-3 이미지 처리](ch8-machine-vision/8-3-image-processing-basics/TASK.md) → [8-1 카메라](ch8-machine-vision/8-1-camera-interface-trigger/TASK.md) → [8-4 트리거](ch8-machine-vision/8-4-hardware-trigger-sync/TASK.md) → [8-5 AI 추론](ch8-machine-vision/8-5-ai-inference-integration/TASK.md)<br>모션: [9-2 궤적](ch9-robot-control/9-2-trajectory-generation/TASK.md) → [9-3 서보](ch9-robot-control/9-3-servo-control/TASK.md) → [9-6 안전](ch9-robot-control/9-6-safety/TASK.md)<br>통합: [④-1 Modbus](layers/L4-fieldbus-workflow/4-1-modbus-rtu-tcp/TASK.md) → [9-5 비전 + 로봇](ch9-robot-control/9-5-vision-robot/TASK.md) | 촬영 → 판정 → 축 이동까지 이어지는 시뮬레이터 |
+
+두 경로 모두 앞에서 [3-2 동기화](ch3-os/3-2-sync-ipc/TASK.md)를 먼저 끝낸다.
+
 ## 표 1. 하부 하드웨어·커널 제어 소단위
 
 | 챕터 | 소단위 | 폴더 | 졸업 |
