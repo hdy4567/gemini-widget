@@ -28,6 +28,11 @@ object Prefs {
     fun locked(kind: Kind) = p.getBoolean("${kind.name}.locked", false)
     fun setLocked(kind: Kind, on: Boolean) = p.edit().putBoolean("${kind.name}.locked", on).apply()
 
+    /** How much of the Orca window's height is there for the bots. */
+    var orcaLift: Int
+        get() = p.getInt("ORCA.lift", 0)
+        set(v) = p.edit().putInt("ORCA.lift", v).apply()
+
     var autostart: Boolean
         get() = p.getBoolean("autostart", false)
         set(v) = p.edit().putBoolean("autostart", v).apply()

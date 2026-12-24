@@ -55,15 +55,20 @@ import com.hdy4567.geminiwidget.core.orca.Look
 import com.hdy4567.geminiwidget.core.orca.OrcaBoard
 import com.hdy4567.geminiwidget.core.orca.OrcaCard
 import com.hdy4567.geminiwidget.core.orca.OrcaItem
+import com.hdy4567.geminiwidget.core.orca.OrcaLine
+import com.hdy4567.geminiwidget.core.orca.OrcaList
 import com.hdy4567.geminiwidget.core.orca.OrcaScene
 import com.hdy4567.geminiwidget.core.orca.OrcaSky
-import com.hdy4567.geminiwidget.core.orca.TODO
 import com.hdy4567.geminiwidget.orca.Notice
 import com.hdy4567.geminiwidget.orca.Orca
 import com.hdy4567.geminiwidget.orca.OrcaActionActivity
 import com.hdy4567.geminiwidget.orca.OrcaService
 import com.hdy4567.geminiwidget.widget.CardSize
+import com.hdy4567.geminiwidget.widget.OpenAsWindow
+import com.hdy4567.geminiwidget.widget.OpenWindowActivity
 import com.hdy4567.geminiwidget.widget.REVISION
+import com.hdy4567.geminiwidget.window.Kind
+import com.hdy4567.geminiwidget.window.Windows
 import kotlinx.coroutines.launch
 
 class OrcaWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -114,52 +119,28 @@ class OrcaGlanceWidget : GlanceAppWidget() {
     }
 }
 
-private const val MAX_BOTS = 3
-private const val HEAD_H = 18
-private const val ROW_H = 41
-private val SLIM_H = 23..28
-private val ROW_TEXT = Color(0xFFF0F4F5)
-private val ROW_SOFT = Color(0xFFBCD1DC)
-private val PANEL = Color(0xFF0E2230)
-private val ROBOTS = listOf(Color(0xFFF0BE78), Color(0xFF96CDEB), Color(0xFFBED78C), Color(0xFFE1AACD))
-private val DOTS = mapOf("working" to Color(0xFF7ACDF5), "answered" to Color(0xFF8CE2A0), "failed" to Color(0xFFFF8C7A))
+internal const val MAX_BOTS = 3
+internal val ROW_TEXT = Color(0xFFF0F4F5)
+internal val ROW_SOFT = Color(0xFFBCD1DC)
+internal val PANEL = Color(0xFF0E2230)
+internal val ROBOTS = listOf(Color(0xFFF0BE78), Color(0xFF96CDEB), Color(0xFFBED78C), Color(0xFFE1AACD))
+internal val DOTS = mapOf("working" to Color(0xFF7ACDF5), "answered" to Color(0xFF8CE2A0), "failed" to Color(0xFFFF8C7A))
 
-private fun rgb(value: Int) = Color(0xFF000000 or value.toLong())
-
-private sealed interface Line {
-    class Head(val column: String, val count: Int, val folded: Boolean) : Line
-    class Waiting(val item: OrcaItem) : Line
-    class Card(val card: OrcaCard) : Line
-}
-
-/** The list from top to bottom. Little ever is in review, so that heading is only there when needed. */
-private fun lines(board: OrcaBoard, waiting: List<OrcaItem>, folded: Set<String>, leaving: Set<String>) = buildList {
-    for (column in OrcaBoard.COLUMNS.keys) {
-        val rows = (if (column == TODO) waiting.reversed().map(Line::Waiting) else emptyList()) +
-            board.cards.filter { it.column == column && it.key !in leaving }.map(Line::Card)
-        if (rows.isEmpty() && column == "in-review") continue
-        add(Line.Head(column, rows.size, column in folded))
-        if (column !in folded) addAll(rows)
-    }
-}
+internal fun rgb(value: Int) = Color(0xFF000000 or value.toLong())
 
 @Composable
 private fun OrcaWidgetContent() {
     val context = LocalContext.current
     currentState<Preferences>()[REVISION] // read everything below again on every refresh
     val card = CardSize.of(context, LocalSize.current)
+    if (Windows.open.containsKey(Kind.ORCA)) return OpenAsWindow(Kind.ORCA)
     val board = Orca.board
     val message = Orca.message()
     val look = OrcaSky.look(Orca.hour)
     val bots = minOf(board.bots.size, MAX_BOTS)
-    val top = OrcaScene.LIST_TOP + OrcaScene.lift(bots)
-    val lines = lines(board, Orca.waiting, Orca.folded, Orca.leaving)
-
-    // Rows show name and address if all of them fit that way, otherwise only the name.
-    val heads = lines.count { it is Line.Head }
-    val room = maxOf(0, card.height - top - 8 - HEAD_H * heads)
-    val rows = lines.size - heads
-    val rowHeight = if (rows * ROW_H <= room) ROW_H else (room / rows).coerceIn(SLIM_H)
+    val list = OrcaList(card.width, card.height, bots, OrcaList.lines(board, Orca.waiting, Orca.folded, Orca.leaving))
+    val lines = list.lines
+    val rowHeight = list.rowHeight
 
     Box(GlanceModifier.fillMaxSize().cornerRadius(20.dp)) {
         Image(
@@ -167,25 +148,29 @@ private fun OrcaWidgetContent() {
             contentDescription = null, contentScale = ContentScale.FillBounds, modifier = GlanceModifier.fillMaxSize(),
         )
         Column(GlanceModifier.fillMaxSize()) {
-            Column(GlanceModifier.fillMaxWidth().height(top.dp)) {
+            Column(GlanceModifier.fillMaxWidth().height(list.top.dp)) {
                 Message(message, look, (card.width - 136).dp)
                 if (bots > 0) Bots(board, (card.width - 134).dp)
             }
             LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
                 items(lines.size) { i ->
                     when (val line = lines[i]) {
-                        is Line.Head -> Head(line)
-                        is Line.Waiting -> WaitingRow(line.item, rowHeight)
-                        is Line.Card -> CardRow(line.card, rowHeight, lit = line.card.key == message.card, robot = board.bots.indexOfFirst { it.name == line.card.bot })
+                        is OrcaLine.Head -> Head(line)
+                        is OrcaLine.Waiting -> WaitingRow(line.item, rowHeight)
+                        is OrcaLine.Card -> CardRow(line.card, rowHeight, lit = line.card.key == message.card, robot = board.bots.indexOfFirst { it.name == line.card.bot })
                     }
                 }
             }
             Spacer(GlanceModifier.height(8.dp))
         }
-        Box(GlanceModifier.fillMaxSize().padding(top = 10.dp, end = 12.dp), contentAlignment = Alignment.TopEnd) {
+        Column(GlanceModifier.fillMaxSize().padding(top = 10.dp, end = 12.dp), horizontalAlignment = Alignment.End) {
             Row(GlanceModifier.height(24.dp).background(ImageProvider(R.drawable.orca_controls))) {
                 Control(R.drawable.orca_add, "복사한 주소를 할 일로", actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.PASTE)))
                 Control(R.drawable.orca_next, "다음 하늘", OrcaTap.action("sky"))
+            }
+            // The orca: opens the window, onto which links can be dropped.
+            Box(GlanceModifier.width(112.dp).height((list.top - 40).dp).clickable(actionStartActivity(OpenWindowActivity.intent(context, Kind.ORCA)))) {
+                Image(ImageProvider(R.drawable.orca_nothing), "창으로 열기", GlanceModifier.fillMaxSize())
             }
         }
     }
@@ -252,8 +237,8 @@ private fun BotLine(open: android.content.Intent, content: @Composable RowScope.
     }
 
 @Composable
-private fun Head(head: Line.Head) = Row(
-    GlanceModifier.fillMaxWidth().height(HEAD_H.dp).padding(start = 16.dp).clickable(OrcaTap.action("fold", head.column)),
+private fun Head(head: OrcaLine.Head) = Row(
+    GlanceModifier.fillMaxWidth().height(OrcaList.HEAD_H.dp).padding(start = 16.dp).clickable(OrcaTap.action("fold", head.column)),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Label(OrcaBoard.COLUMNS.getValue(head.column).first, ROW_TEXT, 9.5f, bold = true)
@@ -270,7 +255,7 @@ private fun CardRow(card: OrcaCard, height: Int, lit: Boolean, robot: Int) {
     val menu = actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.MENU, card.key))
     ListRow(height, lit) {
         Icon(if (card.isWeb) R.drawable.orca_web else R.drawable.orca_folder, height, menu, robot)
-        Names(card.name, card.shortAddress.takeIf { height == ROW_H }, open)
+        Names(card.name, card.shortAddress.takeIf { height == OrcaList.ROW_H }, open)
         if (Orca.online) Tag(card.ai)
         Box(GlanceModifier.width(32.dp).fillMaxHeight().clickable(OrcaTap.action("done", card.key)), contentAlignment = Alignment.Center) {
             Image(ImageProvider(CIRCLES.getValue(OrcaBoard.COLUMNS.getValue(card.column).third)), "완료로 옮기기", GlanceModifier.size(18.dp))
@@ -286,15 +271,15 @@ private fun WaitingRow(item: OrcaItem, height: Int) {
     val note = if (Orca.online) "넣는 중이에요" else "Orca가 켜지면 넣을게요"
     ListRow(height, lit = false) {
         Icon(R.drawable.orca_web, height, menu)
-        Names(item.name.ifEmpty { item.address }, note.takeIf { height == ROW_H }, menu)
-        if (height != ROW_H) Label(note, ROW_SOFT, 9f)
+        Names(item.name.ifEmpty { item.address }, note.takeIf { height == OrcaList.ROW_H }, menu)
+        if (height != OrcaList.ROW_H) Label(note, ROW_SOFT, 9f)
         Spacer(GlanceModifier.width(10.dp))
     }
 }
 
 @Composable
 private fun ListRow(height: Int, lit: Boolean, content: @Composable RowScope.() -> Unit) =
-    Box(GlanceModifier.fillMaxWidth().height(height.dp).padding(start = 10.dp, end = 10.dp, bottom = if (height == ROW_H) 4.dp else 3.dp)) {
+    Box(GlanceModifier.fillMaxWidth().height(height.dp).padding(start = 10.dp, end = 10.dp, bottom = if (height == OrcaList.ROW_H) 4.dp else 3.dp)) {
         Row(
             GlanceModifier.fillMaxSize().background(ImageProvider(if (lit) R.drawable.orca_row_lit else R.drawable.orca_row)),
             verticalAlignment = Alignment.CenterVertically, content = content,
@@ -304,7 +289,7 @@ private fun ListRow(height: Int, lit: Boolean, content: @Composable RowScope.() 
 /** Opens the menu that the original has on the right mouse button. */
 @Composable
 private fun Icon(icon: Int, height: Int, menu: Action, robot: Int = -1) {
-    val edge = if (height == ROW_H) 22.dp else 16.dp
+    val edge = if (height == OrcaList.ROW_H) 22.dp else 16.dp
     Box(GlanceModifier.width(edge + 17.dp).fillMaxHeight().clickable(menu), contentAlignment = Alignment.Center) {
         Box(GlanceModifier.size(edge + 2.dp), contentAlignment = Alignment.BottomEnd) {
             Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) { Image(ImageProvider(icon), "메뉴", GlanceModifier.size(edge)) }

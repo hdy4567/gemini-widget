@@ -1,10 +1,14 @@
 package com.hdy4567.geminiwidget.core
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import com.hdy4567.geminiwidget.core.orca.Ai
 import com.hdy4567.geminiwidget.core.orca.OrcaBoard
 import com.hdy4567.geminiwidget.core.orca.OrcaClient
 import com.hdy4567.geminiwidget.core.orca.OrcaItem
+import com.hdy4567.geminiwidget.core.orca.OrcaLine
+import com.hdy4567.geminiwidget.core.orca.OrcaList
+import com.hdy4567.geminiwidget.core.orca.OrcaMotion
 import com.hdy4567.geminiwidget.core.orca.OrcaScene
 import com.hdy4567.geminiwidget.core.orca.OrcaSky
 import okhttp3.mockwebserver.MockResponse
@@ -83,5 +87,36 @@ class OrcaTest {
         }
         val fin = { online: Boolean -> OrcaScene.draw(320, 284, 1f, 12, 0, online).getPixel(320 - 136 + 68, 98 - 30) }
         assertNotEquals("no orca while Orca is closed", fin(true), fin(false))
+    }
+
+    @Test
+    fun drawsTheOrcaLookingUp() {
+        val b = OrcaScene.backdrop(320, 284, 2f, 12, 0)
+        val c = Canvas(b).apply { scale(2f, 2f) }
+        OrcaScene.front(c, 320, 284, 12, 0, true, OrcaMotion().apply { spy = 1f; swell = 1f; lean = -0.4f; splash = 0.4f; phase = 2f })
+        File("build/render-samples").apply { mkdirs() }.resolve("orca_spy.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertNotEquals("the head is out of the water", OrcaScene.backdrop(320, 284, 2f, 12, 0).getPixel(500, 100), b.getPixel(500, 100))
+    }
+
+    @Test
+    fun findsWhatIsUnderThePointer() {
+        val lines = OrcaList.lines(OrcaBoard.parse(JSONObject(board)), emptyList(), setOf("completed"), emptySet())
+        assertEquals(listOf("head:todo", "row:id:a", "head:in-progress", "head:completed"), lines.map { it.key })
+        val list = OrcaList(320, 284, 0, lines)
+        assertEquals(listOf("", "head:todo", "row:id:a", "done:id:a", ""), listOf(50f to 50f, 50f to 110f, 50f to 130f, 290f to 130f, 50f to 170f).map { (x, y) -> list.hit(x, y, 0f) })
+        assertNull(list.bar(0f))
+    }
+
+    @Test
+    fun scrollsWhenTheListIsTooLong() {
+        val lines = listOf(OrcaLine.Head("todo", 20, false)) + (1..20).map { OrcaLine.Waiting(OrcaItem("n$it", "https://a.example/$it")) }
+        val list = OrcaList(320, 284, 0, lines)
+        assertEquals(23, list.rowHeight)
+        assertEquals(18 + 20 * 23f - 173, list.lastScroll, 0f)
+        assertEquals("the last line ends at the bottom", list.lastScroll, list.reveal("wait:https://a.example/20", 0f), 0f)
+        assertEquals("what is in view stays there", 5f, list.reveal("wait:https://a.example/2", 5f), 0f)
+        assertEquals("bar", list.hit(315f, 150f, 0f))
+        val end = list.bar(list.lastScroll)!!
+        assertEquals(list.top + end.travel, end.top, 0.01f)
     }
 }

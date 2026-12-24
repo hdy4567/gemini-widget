@@ -94,7 +94,8 @@ class OrcaActionActivity : Activity() {
                 if (column != card.column) add("${about.second} 옮기기" to { App.scope.launch { Orca.move(card.key, column) } })
             }
             if (card.removable) add("Orca에서 빼기" to { App.scope.launch { Orca.remove(card) } })
-            add("지금 시각 하늘로" to { App.scope.launch { Orca.realSky() } })
+            add("새로 고침" to { App.scope.launch { Orca.sync() } })
+            if (Orca.otherSky) add("지금 시각 하늘로" to { App.scope.launch { Orca.realSky() } })
         },
     )
 

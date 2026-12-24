@@ -48,7 +48,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.GeminiWidget.Panel"
+            android:theme="@style/Theme.GeminiWidget.Window"
             android:windowSoftInputMode="adjustResize">
             <layout
                 android:defaultWidth="320dp"

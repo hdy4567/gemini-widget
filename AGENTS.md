@@ -13,8 +13,8 @@ ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skil
 ```
 
 ### android/
-- Gemini·Photo·Earth를 창으로 쓰다가 🖥로 홈 화면 위젯에 넘기는 앱 하나. Orca 브릿지는 창 없이 홈 화면 위젯만 있다.
-- Orca 위젯은 VM의 `tools/orca-board`(127.0.0.1:7010)하고만 통신한다. orca-web-bridge(7000·7001)에 요청을 보내면 Orca 창이 넘어가 작업이 끊길 수 있으니 테스트로도 접속하지 않는다.
+- Gemini·Photo·Earth·Orca를 창으로 쓰다가 🖥로 홈 화면 위젯에 넘기는 앱 하나.
+- Orca 창과 위젯은 연결 하나(`Orca.follow`)를 같이 쓰고, VM의 `tools/orca-board`(127.0.0.1:7010)하고만 통신한다. orca-web-bridge(7000·7001)에 요청을 보내면 Orca 창이 넘어가 작업이 끊길 수 있으니 테스트로도 접속하지 않는다.
 - **창이 열려 있으면 위젯은 쉬고, 창이 닫히면 위젯이 이어받는다.** 둘을 동시에 돌리는 코드를 넣지 않는다 (`widget/Widgets.kt`).
 - 리소스 기준(코어 하나): 창 평균 CPU 1% 이하, 모두 고정하거나 숨기면 앱 0%·서비스 꺼짐.
 - 빌드·테스트 (Gradle 캐시는 VM `$HOME/.cache/gradle` 사용):

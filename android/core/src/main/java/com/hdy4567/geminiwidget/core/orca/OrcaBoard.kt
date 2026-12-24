@@ -30,7 +30,9 @@ class OrcaBoard(
                     Ai(it.optString("ai"), it.optInt("working")), it.optString("bot"), it.optBoolean("removable"),
                 )
             },
-            o.getJSONArray("bots").objects().map { OrcaBot(it.getString("key"), it.getString("name"), Ai(it.optString("ai"), it.optInt("working"))) },
+            o.getJSONArray("bots").objects().map {
+                OrcaBot(it.getString("key"), it.getString("name"), Ai(it.optString("ai"), it.optInt("working")), it.optString("words"))
+            },
             o.getJSONArray("pending").objects().map(OrcaItem::parse),
             o.toString(),
         )
@@ -49,7 +51,8 @@ class OrcaCard(
         .replace(Regex("^/home/[^/]+"), "~")
 }
 
-class OrcaBot(val key: String, val name: String, val ai: Ai)
+/** [words]: what it said last. */
+class OrcaBot(val key: String, val name: String, val ai: Ai, val words: String)
 
 /** What the agents of a card or bot are up to. */
 data class Ai(val state: String, val working: Int) {
@@ -59,6 +62,15 @@ data class Ai(val state: String, val working: Int) {
         "failed" -> "멈춤"
         "working" -> if (working > 1) "작업 중 $working" else "작업 중"
         "answered" -> "새 답"
+        else -> ""
+    }
+
+    /** The same as a whole sentence. */
+    val sentence get() = when (state) {
+        "asking" -> "AI가 답이나 허락을 기다려요"
+        "failed" -> "AI가 오류로 멈췄어요"
+        "working" -> if (working > 1) "AI ${working}개가 일하고 있어요" else "AI가 일하고 있어요"
+        "answered" -> "아직 안 본 AI 답이 있어요"
         else -> ""
     }
 

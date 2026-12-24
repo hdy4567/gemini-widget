@@ -2,6 +2,11 @@
 <resources>
     <style name="Theme.GeminiWidget" parent="android:Theme.Material.NoActionBar" />
 
+    <!-- Not translucent: Android opens such activities over the whole screen instead of in a window. -->
+    <style name="Theme.GeminiWidget.Window">
+        <item name="android:windowBackground">#1F242D</item>
+    </style>
+
     <style name="Theme.GeminiWidget.Panel">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

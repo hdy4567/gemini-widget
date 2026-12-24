@@ -18,6 +18,8 @@ import com.hdy4567.geminiwidget.widget.earth.EarthGlanceWidget
 import com.hdy4567.geminiwidget.widget.earth.EarthWidgetReceiver
 import com.hdy4567.geminiwidget.widget.gemini.GeminiGlanceWidget
 import com.hdy4567.geminiwidget.widget.gemini.GeminiWidgetReceiver
+import com.hdy4567.geminiwidget.widget.orca.OrcaGlanceWidget
+import com.hdy4567.geminiwidget.widget.orca.OrcaWidgetReceiver
 import com.hdy4567.geminiwidget.widget.photo.PhotoGlanceWidget
 import com.hdy4567.geminiwidget.widget.photo.PhotoWidgetReceiver
 import com.hdy4567.geminiwidget.window.Kind
@@ -35,12 +37,14 @@ object Widgets {
     private fun receiver(kind: Kind): Class<out GlanceAppWidgetReceiver> = when (kind) {
         Kind.PHOTO -> PhotoWidgetReceiver::class.java
         Kind.EARTH -> EarthWidgetReceiver::class.java
+        Kind.ORCA -> OrcaWidgetReceiver::class.java
         else -> GeminiWidgetReceiver::class.java
     }
 
     private fun widget(kind: Kind): GlanceAppWidget = when (kind) {
         Kind.PHOTO -> PhotoGlanceWidget()
         Kind.EARTH -> EarthGlanceWidget()
+        Kind.ORCA -> OrcaGlanceWidget()
         else -> GeminiGlanceWidget()
     }
 
@@ -68,15 +72,9 @@ object Widgets {
             app, kind.ordinal, Intent(app, PinnedReceiver::class.java).setData(Uri.parse("pinned://${kind.name}")),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        ask(receiver(kind), done)
-    }
-
-    /** Asks the launcher to add a widget; it then shows its own dialog. */
-    fun ask(receiver: Class<out GlanceAppWidgetReceiver>, done: PendingIntent? = null) {
-        val app = App.instance
         val awm = AppWidgetManager.getInstance(app)
         val asked = awm.isRequestPinAppWidgetSupported &&
-            runCatching { awm.requestPinAppWidget(ComponentName(app, receiver), null, done) }.getOrDefault(false)
+            runCatching { awm.requestPinAppWidget(ComponentName(app, receiver(kind)), null, done) }.getOrDefault(false)
         if (!asked) Toast.makeText(app, "홈 화면을 길게 눌러 위젯 목록에서 추가해 주세요", Toast.LENGTH_LONG).show()
     }
 
