@@ -21,9 +21,31 @@
 | 경로 | 순서 | 끝나면 보여줄 것 |
 |---|---|---|
 | **A. WPF·HMI** | [상부 ⑨ 앱 구조](layers/L9-app-architecture-hmi/TASK.md) → [2-3 상태머신](ch2-cpu/2-3-clock-period-fsm/TASK.md) → [5-3 비동기 취소](ch5-bus-comm/5-3-async-cancel-bufferpool/TASK.md) → [⑤-1 실시간 차트](layers/L5-ai-graphics-hmi/5-1-realtime-chart/TASK.md) → [10-1 레시피·알람](ch10-equipment-sw/10-1-recipe-alarm-auth/TASK.md) | 가짜 장비를 붙인 운영 화면 (통신 끊김·알람·복구 시연) |
-| **B. 장비 제어 (비전 + 모션)** | 비전: [8-3 이미지 처리](ch8-machine-vision/8-3-image-processing-basics/TASK.md) → [8-1 카메라](ch8-machine-vision/8-1-camera-interface-trigger/TASK.md) → [8-4 트리거](ch8-machine-vision/8-4-hardware-trigger-sync/TASK.md) → [8-5 AI 추론](ch8-machine-vision/8-5-ai-inference-integration/TASK.md)<br>모션: [9-2 궤적](ch9-robot-control/9-2-trajectory-generation/TASK.md) → [9-3 서보](ch9-robot-control/9-3-servo-control/TASK.md) → [9-6 안전](ch9-robot-control/9-6-safety/TASK.md)<br>통합: [④-1 Modbus](layers/L4-fieldbus-workflow/4-1-modbus-rtu-tcp/TASK.md) → [9-5 비전 + 로봇](ch9-robot-control/9-5-vision-robot/TASK.md) | 촬영 → 판정 → 축 이동까지 이어지는 시뮬레이터 |
+| **B. 장비 제어 (비전 + 모션)** | 비전: [8-3 이미지 처리](ch8-machine-vision/8-3-image-processing-basics/TASK.md) → [8-1 카메라](ch8-machine-vision/8-1-camera-interface-trigger/TASK.md) → [8-4 트리거](ch8-machine-vision/8-4-hardware-trigger-sync/TASK.md) → [8-5 AI 추론](ch8-machine-vision/8-5-ai-inference-integration/TASK.md)<br>모션: [9-2 궤적](ch9-robot-control/9-2-trajectory-generation/TASK.md) → [9-3 서보](ch9-robot-control/9-3-servo-control/TASK.md) → [9-6 안전](ch9-robot-control/9-6-safety/TASK.md)<br>통합: [2-3 시퀀스](ch2-cpu/2-3-clock-period-fsm/TASK.md) → [④-1 PLC·Modbus](layers/L4-fieldbus-workflow/4-1-modbus-rtu-tcp/TASK.md) → [9-5 비전 + 로봇](ch9-robot-control/9-5-vision-robot/TASK.md) | 촬영 → 판정 → 축 이동까지 이어지는 시뮬레이터 |
 
 두 경로 모두 앞에서 [3-2 동기화](ch3-os/3-2-sync-ipc/TASK.md)를 먼저 끝낸다.
+
+### 면접 꼬리 질문 점검표
+
+이론을 말한 뒤 "그래서 직접 해봤나요?"까지 답할 수 있어야 통과다. 답이 막히는 줄의 소단위로 돌아간다.
+
+| 경로 | 꼬리 질문 | 소단위 |
+|---|---|---|
+| 공통 | UI, 통신, 시퀀스 스레드를 어떻게 나누고 데이터는 무엇으로 넘기나? | 3-2 |
+| 공통 | 명령을 보냈는데 응답이 없다. 다시 보내도 되나? | 5-3, 상부 ⑨ |
+| 공통 | 현장에서만 하루에 한 번 멈춘다. 어떻게 찾나? | 10-1 |
+| WPF | 의존 속성과 일반 속성은 무엇이 다른가? | 상부 ⑨ |
+| WPF | `async void`는 왜 위험한가? `.Result`는 왜 멈추나? | 상부 ⑨ |
+| WPF | 카메라 한 대가 오류 대신 **느리게** 응답하면 다른 화면은? | 상부 ⑨ |
+| WPF | 장비 없이 화면과 시퀀스를 어떻게 시험하나? | 상부 ⑨ |
+| 장비 | 실린더 전진 신호를 냈는데 센서가 안 들어오면? | 2-3 |
+| 장비 | 정지 후 재시작하면 어느 단계부터 이어 가나? | 2-3 |
+| 장비 | NPN 센서와 PNP 센서는 무엇이 다른가? | ④-1 |
+| 비전 | 조명과 렌즈는 무슨 기준으로 골랐나? | 8-1 |
+| 비전 | 측정값을 믿을 수 있다는 근거는? | 8-3 |
+| 비전 | 분류·검출·분할 중 왜 그것을 골랐나? | 8-5 |
+| 모션 | 서보와 스텝 모터는 언제 각각 쓰나? | 9-3 |
+| 모션 | 축이 떨리거나 위치가 조금씩 밀리면 어디부터 보나? | 9-3 |
 
 ## 표 1. 하부 하드웨어·커널 제어 소단위
 
