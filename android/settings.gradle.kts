@@ -23,3 +23,4 @@ dependencyResolutionManagement {
 rootProject.name = "GeminiWidgetAndroid"
 include(":core")
 include(":app")
+include(":adbport")

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ADB 포트</string>
+    <string name="widget_desc">무선 디버깅 포트를 보여주고, 누르면 껐다 켭니다</string>
+</resources>

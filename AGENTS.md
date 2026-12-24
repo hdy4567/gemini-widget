@@ -5,6 +5,7 @@
 ## 구성
 ```
 android/            Googlebook 앱: 떠 있는 창(Compose) + 홈 화면 위젯(Glance) — 자세한 설명은 docs/android-port.md
+android/adbport/    Googlebook용 별도 앱: 무선 디버깅 포트 위젯 — 자세한 설명은 android/adbport/README.md
 widgets/            Windows 데스크톱 위젯 (Python/Tkinter) — 자세한 설명은 widgets/README.md
 tools/notebooklm/   NotebookLM MCP/CLI 세팅
 ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skillsetup.ps1)

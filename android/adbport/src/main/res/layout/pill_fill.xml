@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 홈 화면이 스스로 한 번 재생한다. 앱은 이 레이아웃을 한 번만 보낸다. -->
+<ProgressBar xmlns:android="http://schemas.android.com/apk/res/android"
+    style="?android:attr/progressBarStyleHorizontal"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/pill_gray"
+    android:clipToOutline="true"
+    android:importantForAccessibility="no"
+    android:indeterminate="true"
+    android:indeterminateDrawable="@drawable/anim_fill"
+    android:indeterminateOnly="false"
+    android:padding="0dp" />
