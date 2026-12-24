@@ -25,6 +25,10 @@
         </intent>
     </queries>
 
+    <instrumentation
+        android:name=".orca.DragPermit"
+        android:targetPackage="com.hdy4567.geminiwidget" />
+
     <application
         android:name=".App"
         android:networkSecurityConfig="@xml/network_security"
@@ -83,6 +87,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

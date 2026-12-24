@@ -2,6 +2,7 @@ package com.hdy4567.geminiwidget.window
 
 import android.annotation.SuppressLint
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -106,6 +107,7 @@ import com.hdy4567.geminiwidget.orca.OrcaPicker
 import com.hdy4567.geminiwidget.orca.Pick
 import com.hdy4567.geminiwidget.orca.canOpen
 import com.hdy4567.geminiwidget.orca.iconOf
+import com.hdy4567.geminiwidget.orca.installedApps
 import com.hdy4567.geminiwidget.orca.openAddress
 import com.hdy4567.geminiwidget.widget.Widgets
 import com.hdy4567.geminiwidget.widget.orca.DOTS
@@ -212,7 +214,7 @@ class OrcaScenery {
 }
 
 /** What is only true for this window: where the pointer is, how far the list is scrolled. */
-private class OrcaView {
+internal class OrcaView {
     var hot by mutableStateOf("")
     var scroll by mutableFloatStateOf(0f)
 
@@ -233,10 +235,13 @@ private fun shownBots(bots: List<OrcaBot>) = bots.sortedBy { it.ai.urgency }.let
 private fun launch(job: suspend () -> Unit) = App.scope.launch { job() }
 private fun act(what: String, key: String = "") = App.instance.startActivity(OrcaActionActivity.intent(App.instance, what, key))
 
-/** The Orca bridge as a window: widgets/orca_widget.py with its measures (1 px = 1 dp). Links can be dropped on it. */
+/**
+ * The Orca bridge as a window: widgets/orca_widget.py with its measures (1 px = 1 dp). With [onDropper] it is only shown
+ * for a drag, which the caller passes on, and has no buttons of a window.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then(if (host.floating) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier)) {
+fun OrcaPanel(host: WindowHost, onDropper: ((OrcaDrop) -> Unit)? = null) = BoxWithConstraints(Modifier.fillMaxSize().then(if (host.floating) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier)) {
     val changes by Orca.changed.collectAsState()
     val w = maxWidth.asInt()
     val h = maxHeight.asInt()
@@ -266,7 +271,7 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
     // The sky grows with the bots, the list keeps its room.
     LaunchedEffect(bots) {
         val lift = OrcaScene.lift(bots)
-        if (host.floating && lift != Prefs.orcaLift) {
+        if (onDropper == null && host.floating && lift != Prefs.orcaLift) {
             host.resizeTo(host.bounds().w, host.bounds().h + lift - Prefs.orcaLift)
             Prefs.orcaLift = lift
             host.settle()
@@ -281,15 +286,17 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
     LaunchedEffect(scenery.wakes) { scenery.run({ Orca.online }, { Orca.waiting.isNotEmpty() }) }
     LaunchedEffect(hover.shown) { if (!hover.shown) v.hot = "" }
 
-    val target = remember { dropTarget(v, scenery) { w - 70 } }
+    val width by rememberUpdatedState(w)
+    val drop = remember { OrcaDrop(v, scenery) { width - 70 } }
+    LaunchedEffect(Unit) { onDropper?.invoke(drop) }
     Box(
         Modifier.fillMaxSize().trackHover(hover).trackPointer(v) { now }
-            .dragAndDropTarget(shouldStartDragAndDrop = { true }, target = target),
+            .dragAndDropTarget(shouldStartDragAndDrop = { onDropper == null }, target = remember { drop.asTarget() }),
     ) {
         val scale = Windows.density()
         val backdrop = remember(w, h, hour, bots) { OrcaScene.backdrop(w, h, scale, hour, bots).asImageBitmap() }
         Image(backdrop, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-        Box(Modifier.fillMaxSize().orcaGestures(host, toggles.locked, v, { now }, { key -> click(key) }, { key, x, y -> menu.open(x, y, items(key, v, host, toggles)) }, {
+        Box(Modifier.fillMaxSize().orcaGestures(host, toggles.locked, v, { now }, { key -> click(key) }, { key, x, y -> if (onDropper == null) menu.open(x, y, items(key, v, host, toggles)) }, {
             hover.tapped = !hover.tapped
             hover.taps++
         }))
@@ -309,7 +316,7 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
         Bots(board, online, v.hot, w)
         Message(message(v, state, board, folded, host), OrcaSky.look(hour), (w - 136).dp)
         val shown = hover.shown || menu.items != null
-        if (v.dragged == null) {
+        if (v.dragged == null && onDropper == null) {
             Row(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp).height(24.dp).background(PANEL.copy(alpha = 0.93f), RoundedCornerShape(12.dp))) {
                 Control(R.drawable.orca_add, "add", v) { menu.open(w - 242f, 36f, adding(v)) } // always there: what it adds can't be dropped
                 if (shown) {
@@ -332,31 +339,40 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
 }
 
 // ------------------------------------------------------------------ dropping
-private fun dropTarget(v: OrcaView, scenery: OrcaScenery, orcaX: () -> Int) = object : DragAndDropTarget {
-    override fun onEntered(event: DragAndDropEvent) {
-        val what = event.toAndroidDragEvent().clipDescription
-        v.draggedFits = what != null && what.mimeTypeCount > 0 // files come with a type of their own
-        v.dragged = what?.label?.toString().orEmpty()
+/** What a drag does to the window, whoever hears about it: the window itself or [DropCatcher]. */
+class OrcaDrop internal constructor(private val v: OrcaView, private val scenery: OrcaScenery, private val orcaX: () -> Int) {
+    fun enter(label: String, fits: Boolean = true) {
+        v.draggedFits = fits
+        v.dragged = label
         scenery.arrive()
     }
 
-    override fun onMoved(event: DragAndDropEvent) {
-        val x = event.toAndroidDragEvent().x / Windows.density()
+    /** [x] in dp. */
+    fun move(x: Float) {
         scenery.gaze = ((x - orcaX()) / 130).coerceIn(-1f, 1f)
     }
 
-    override fun onExited(event: DragAndDropEvent) = end()
-    override fun onEnded(event: DragAndDropEvent) = end()
-
-    private fun end() {
+    fun leave() {
         if (v.dragged == null) return
         v.dragged = null
         scenery.leave()
     }
 
-    override fun onDrop(event: DragAndDropEvent): Boolean {
+    /** For what [find] has to ask about first. */
+    fun drop(find: suspend () -> List<OrcaItem>) {
         v.dragged = null
-        val items = read(event.toAndroidDragEvent().clipData)
+        v.scroll = 0f
+        scenery.drop()
+        launch {
+            Orca.show(Notice("할 일에 넣는 중이에요", "이름을 확인하고 있어요"))
+            val items = find()
+            if (items.isEmpty()) Orca.show(Notice("어떤 앱인지 알아내지 못했어요", "‘모든 앱’ 목록에서 끌어 보세요", alert = true))
+            items.forEach { Orca.add(it) }
+        }
+    }
+
+    fun drop(items: List<OrcaItem>): Boolean {
+        v.dragged = null
         if (items.isEmpty()) {
             scenery.leave()
             launch { Orca.show(NO_ADDRESS) }
@@ -369,14 +385,27 @@ private fun dropTarget(v: OrcaView, scenery: OrcaScenery, orcaX: () -> Int) = ob
     }
 }
 
-private val NO_ADDRESS = Notice("주소가 없는 항목이에요", "링크나 파일 앱의 폴더를 놓으세요", alert = true)
+private fun OrcaDrop.asTarget() = object : DragAndDropTarget {
+    override fun onEntered(event: DragAndDropEvent) {
+        val what = event.toAndroidDragEvent().clipDescription
+        enter(what?.label?.toString().orEmpty(), fits = what != null && what.mimeTypeCount > 0) // files come with a type of their own
+    }
+
+    override fun onMoved(event: DragAndDropEvent) = move(event.toAndroidDragEvent().x / Windows.density())
+    override fun onExited(event: DragAndDropEvent) = leave()
+    override fun onEnded(event: DragAndDropEvent) = leave()
+    override fun onDrop(event: DragAndDropEvent) = event.toAndroidDragEvent().let { drop(read(it.clipData, it.clipDescription)) }
+}
+
+private val NO_ADDRESS = Notice("주소가 없는 항목이에요", "링크, 탭, 앱, 폴더를 놓으세요", alert = true)
 
 /**
- * The links, folders and files in a drop. Chrome puts the text of a link in the first line and its address in the
- * second; the Files app sends a document.
+ * The links, tabs, apps, folders and files in a drop. Chrome puts the text of a link in the first line and its address in
+ * the second, and of a tab only the address; the Files app sends a document, the launcher something of its own.
  */
-internal fun read(clip: ClipData?): List<OrcaItem> = (0 until (clip?.itemCount ?: 0)).mapNotNull { i ->
+internal fun read(clip: ClipData?, about: ClipDescription? = clip?.description): List<OrcaItem> = (0 until (clip?.itemCount ?: 0)).mapNotNull { i ->
     val item = clip!!.getItemAt(i)
+    if (about?.hasMimeType(DropCatcher.APP_ICON) == true) return@mapNotNull installedApps().find { it.name == about.label?.toString() }
     pathOf(item.uri)?.let { OrcaItem(it.substringAfterLast('/').ifEmpty { it }, it) } ?: OrcaItem.read((item.text ?: item.uri)?.toString())
 }.distinctBy { it.address }
 

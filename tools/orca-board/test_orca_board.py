@@ -188,7 +188,7 @@ class TestBoard(Case):
                 self.board().add(bad)
 
 
-class TestTabs(Case):
+class TestPhone(Case):
     """A fake adb; its "forward" puts a small Chrome behind the socket file."""
     PAGES = [{"type": "page", "title": "A  page", "url": "https://a.example/x"}, {"type": "page", "title": "", "url": "https://www.b.example/"},
              {"type": "page", "title": "Orca", "url": "http://localhost:7000/web-index.html"}, {"type": "page", "title": "New", "url": "chrome://newtab/"},
@@ -197,7 +197,7 @@ class TestTabs(Case):
     def setUp(self):
         super().setUp()
         self.calls, self.devices, self.accepts, self.chrome = [], [], True, True
-        self.tabs = ob.Tabs(self.dir, self.adb, lambda: "10.0.0.1")
+        self.phone = ob.Phone(self.dir, self.adb, lambda: "10.0.0.1")
 
     def adb(self, *args):
         self.calls.append(args)
@@ -221,34 +221,89 @@ class TestTabs(Case):
         return ""
 
     def test_lists_web_pages_and_leaves_no_trace(self):
-        self.assertEqual(self.tabs.read(4711), {"tabs": [{"name": "A page", "address": "https://a.example/x"},
+        self.assertEqual(self.phone.tabs(4711), {"tabs": [{"name": "A page", "address": "https://a.example/x"},
                                                          {"name": "b.example", "address": "https://www.b.example/"}]})
         self.assertIn(("connect", "10.0.0.1:4711"), self.calls)
         self.assertEqual((self.devices, list(self.dir.iterdir())), ([], []))
 
     def test_keeps_a_connection_that_was_there(self):
         self.devices = ["10.0.0.1:5000"]
-        self.assertEqual(len(self.tabs.read()["tabs"]), 2)
+        self.assertEqual(len(self.phone.tabs()["tabs"]), 2)
         self.assertEqual(self.devices, ["10.0.0.1:5000"])
         self.assertFalse(any(c[0] in ("connect", "disconnect") for c in self.calls))
 
     def test_what_is_missing(self):
-        self.assertEqual(self.tabs.read(), {"error": "adb"})
+        self.assertEqual(self.phone.tabs(), {"error": "adb"})
         self.accepts = False
-        self.assertEqual(self.tabs.read(4711), {"error": "adb"})
+        self.assertEqual(self.phone.tabs(4711), {"error": "adb"})
         self.accepts, self.chrome = True, False
-        self.assertEqual(self.tabs.read(4711), {"error": "chrome"})
+        self.assertEqual(self.phone.tabs(4711), {"error": "chrome"})
         self.assertEqual(self.devices, [])
 
     def test_androids_address(self):
         (self.dir / "route").write_text("Iface\tDestination\tGateway\tFlags\ne\t0000000A\t00000000\t1\ne\t00000000\t0100000A\t3\n")
         self.assertEqual(ob.android_host(self.dir / "route"), "10.0.0.1")
 
-    def test_ports(self):
-        self.assertEqual((ob.port_of({}), ob.port_of({"port": 4711})), (0, 4711))
+    def test_marks_the_window(self):
+        said = ["INSTRUMENTATION_CODE: -1\n", "INSTRUMENTATION_FAILED: x\n"]
+        fake, self.phone.adb = self.adb, lambda *a: (self.calls.append(a), said.pop(0))[1] if "shell" in a else fake(*a)
+        self.assertEqual([self.phone.arm(4711, 10), self.phone.arm(4711, 10)], [{}, {"error": "refused"}])
+        asked = next(c for c in self.calls if "shell" in c)
+        self.assertIn("--user 10 --no-restart -w com.hdy4567.geminiwidget/.orca.DragPermit", asked[-1])
+        self.assertEqual(self.devices, [])
+
+    HOME = """
+          History:
+            ItemInfo(id=62 type=WIDGET container=# x targetComponent=ComponentInfo{old.app/old.app.W} screen=0)
+          com.android.launcher3.DragLayer{1 V.E... ... 0,0-2880,1800 #7f01 app:id/drag_layer}
+            com.android.launcher3.Workspace{2 V.E... ... 0,0-2880,1800 #7f02 app:id/workspace}
+              com.android.launcher3.CellLayout{3 V.E... ... 10,20-2870,1700}
+                com.android.launcher3.widget.LauncherAppWidgetHostView{4 V.E... ... 40,50-240,150 #3e}
+                com.android.launcher3.views.DoubleShadowBubbleTextView{a VFED. ... 1000,100-1156,256 #38}
+              com.android.launcher3.CellLayout{5 V.E... ... 2924,20-5784,1700}
+                com.android.launcher3.ShortcutAndWidgetContainer{6 V.E... ... 30,40-2800,1600}
+                  com.android.launcher3.widget.LauncherAppWidgetHostView{7 V.E... ... 9,85-771,645 #3f}
+                    android.widget.FrameLayout{8 V.E... ... 0,0-762,560 #3f}
+                  com.android.launcher3.views.DoubleShadowBubbleTextView{b IFED. ... 970,60-1126,216 #39}
+            com.android.launcher3.pageindicators.PaginationArrow{c VF%sD..C.. ... -16,-16-62,62 #7f03 app:id/left_indicator_arrow}
+            com.android.launcher3.pageindicators.PaginationArrow{d VF%sD..C.. ... 79,-16-157,62 #7f04 app:id/right_indicator_arrow}
+          Items:
+            ItemInfo(id=56 type=APP container=# a@1
+          workspace {
+          } targetComponent=ComponentInfo{first.app/first.app.Main} screen=0)
+            ItemInfo(id=57 type=APP container=# a@2 targetComponent=ComponentInfo{second.app/second.app.Main} screen=1)
+            ItemInfo(id=62 type=WIDGET container=# a@3 targetComponent=ComponentInfo{b.app/b.app.W} screen=0)
+            ItemInfo(id=60 type=FOLDER container=# a@4 screen=0)
+            ItemInfo(id=63 type=WIDGET container=# a@5 targetComponent=ComponentInfo{c.app/c.app.W} screen=1)
+            ItemInfo(id=-1 type=APP container=# a@6 targetComponent=ComponentInfo{d.app/d.app.Main})
+    """
+
+    def test_finds_the_widget_on_any_page(self):
+        dump = self.HOME % ("E", ".")
+        self.assertEqual(ob.place_of(dump, "c.app/c.app.W"), [49, 145, 762, 560])
+        self.assertEqual(ob.place_of(dump, "b.app/b.app.W"), [50, 70, 200, 100])
+        self.assertIsNone(ob.place_of(dump, "old.app/old.app.W"))
+        self.assertIsNone(ob.place_of("", "c.app/c.app.W"))
+
+    def test_names_the_app_that_was_dragged(self):
+        for left, right, app in ((".", "E", "first.app"), ("E", ".", "second.app"), ("E", "E", "")):
+            self.assertEqual(ob.app_at(self.HOME % (left, right), 1080, 190), app)
+        dump = self.HOME % ("E", ".")
+        self.assertEqual([ob.app_at(dump, 1190, 190), ob.app_at(dump, 100, 200), ob.app_at(dump, 1300, 190), ob.app_at("", 1, 1)],
+                         ["second.app", "", "", ""])
+
+    def test_looks_at_the_home_screen(self):
+        fake = self.adb
+        self.phone.adb = lambda *a: (self.calls.append(a), self.HOME % ("E", "."))[1] if "shell" in a else fake(*a)
+        self.assertEqual(self.phone.home(4711, 10, (1080, 190)), {"place": None, "app": "second.app"})
+        self.assertEqual(self.phone.home(4711, 10), {"place": None, "app": ""})
+        self.assertIn("--user 10", next(c for c in self.calls if "shell" in c)[-1])
+
+    def test_numbers(self):
+        self.assertEqual((ob.number({}, "port", 65535), ob.number({"port": 4711}, "port", 65535)), (0, 4711))
         for bad in ("1", -1, 70000, True, None):
             with self.assertRaises(ValueError):
-                ob.port_of({"port": bad})
+                ob.number({"port": bad}, "port", 65535)
 
 
 class TestLink(Case):

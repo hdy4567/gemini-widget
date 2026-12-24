@@ -12,6 +12,7 @@ import com.hdy4567.geminiwidget.core.orca.TODO
 import com.hdy4567.geminiwidget.core.orca.objects
 import com.hdy4567.geminiwidget.widget.orca.OrcaGlanceWidget
 import com.hdy4567.geminiwidget.widget.refreshAll
+import com.hdy4567.geminiwidget.window.Bounds
 import com.hdy4567.geminiwidget.window.Kind
 import com.hdy4567.geminiwidget.window.Windows
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,11 @@ object Orca {
         get() = prefs.getStringSet("folded", setOf(DONE))!!
         private set(value) = prefs.edit().putStringSet("folded", value).apply()
 
+    /** Where on the home screen the widget was last seen. */
+    var widgetPlace: Bounds?
+        get() = prefs.getString("place", "")!!.split(",").mapNotNull(String::toIntOrNull).takeIf { it.size == 4 }?.let { Bounds(it[0], it[1], it[2], it[3]) }
+        set(value) = prefs.edit().putString("place", value?.run { "$x,$y,$w,$h" }).apply()
+
     /** Shared while the VM was off. */
     private var queue: List<OrcaItem>
         get() = runCatching { JSONArray(prefs.getString("queue", "[]")).objects().map(OrcaItem::parse) }.getOrDefault(emptyList())
@@ -108,9 +114,11 @@ object Orca {
     fun follow(): Job = following?.takeIf { it.isActive } ?: App.scope.launch {
         var pause = 0L
         var drawn = hour
+        DragPermit.askIfMissing()
         while (wanted) {
             App.tick(pause)
             pause = if (sync(wait = true)) 0 else min(60_000, pause * 2 + 5_000)
+            if (reachable) DragPermit.askIfMissing()
             if (hour != drawn) { // a new sky
                 drawn = hour
                 redraw()

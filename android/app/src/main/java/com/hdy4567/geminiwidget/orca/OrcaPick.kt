@@ -58,7 +58,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
 
-/** What can be picked from a list, because Android doesn't let it be dropped: Chrome and the launcher keep it to themselves. */
+/** What can be picked from a list. It can be dropped too, but not without [DragPermit], and icons of the taskbar never. */
 enum class Pick(val title: String, val search: String) {
     TABS("열린 탭", "탭을 찾는 중이에요"),
     APPS("앱", "앱을 찾는 중이에요"),
@@ -74,15 +74,17 @@ private suspend fun find(what: Pick): Found = withContext(Dispatchers.IO) { if (
 private fun apps(): List<Choice> {
     val packages = App.instance.packageManager
     val size = (24 * App.instance.resources.displayMetrics.density).toInt()
-    return packages.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+    return installedApps().map { app ->
+        Choice(app, runCatching { packages.getApplicationIcon(app.address.removePrefix(OrcaItem.APP)).toBitmap(size, size).asImageBitmap() }.getOrNull())
+    }.sortedBy { it.item.name.lowercase() }
+}
+
+/** The apps with an icon in the launcher, without this one. */
+fun installedApps(): List<OrcaItem> = App.instance.packageManager.run {
+    queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         .distinctBy { it.activityInfo.packageName }
         .filter { it.activityInfo.packageName != App.instance.packageName }
-        .map {
-            Choice(
-                OrcaItem(it.loadLabel(packages).toString(), OrcaItem.APP + it.activityInfo.packageName),
-                runCatching { it.loadIcon(packages).toBitmap(size, size).asImageBitmap() }.getOrNull(),
-            )
-        }.sortedBy { it.item.name.lowercase() }
+        .map { OrcaItem(it.loadLabel(this).toString(), OrcaItem.APP + it.activityInfo.packageName) }
 }
 
 /** The VM reads them over wireless debugging, whose port changes each time it is switched on. */
