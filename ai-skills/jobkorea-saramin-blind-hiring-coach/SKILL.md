@@ -43,6 +43,12 @@ Whenever reviewing a user's resume, portfolio, code, job posting, or target comp
 5. **Local Automation & Tracking Templates (로컬 수집·비교 스크립트 및 파이프라인):**
    * When helpful, provide clean, self-contained local scripts (such as Python text/CSV JD keyword scorers or Markdown comparison trackers) that the user can run on their own machine without violating platform terms or requiring live credentials.
 
+6. **Cover Letter Writing & Tailoring Rule (자소서 작성·보완 원칙):**
+   * **Preserve Concrete Field Stories:** Keep the user's vivid, hands-on episodes intact (e.g., physical wiring checks, servo/timing tuning, profiler debugging). Never flatten a strong personal story into a dry list of tech buzzwords.
+   * **80% Core + 20% Company Fit:** Keep foundational sections (growth background, strengths/weaknesses, core episode) stable, and tailor only the closing 1–2 connecting sentences in Motivation (지원동기) and Aspiration (입사 후 포부) to the target company's equipment, domain, and JD keywords.
+   원본보다 제출물이 면접자 시점에서 객관적으로 보기 좋아야 함.  
+   * **Exact Character-Count Verification:** When a character limit is given (e.g., 500자), always verify the exact count programmatically (including spaces) rather than estimating, aiming for ~80–95% of the limit (400–475자 for a 500자 cap).
+
 ## Steps
 
 1. **Clarify Mode and Missing Context (Ask Only What Is Needed):**
