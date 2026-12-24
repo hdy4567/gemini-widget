@@ -36,3 +36,20 @@
 | **Ch 8-C. 비전 공정 3 (CAM4 스트리밍)** | `05-mobot`: `DashboardViewModel.cs` (`Decode`, `Freeze()`) | `Decode()` + `BitmapImage.Freeze()` + `ArrayPool` 제로카피 비교 | 파일 1개 (~70줄) |
 | **Ch 9. 로봇 제어·안전** | `05-mobot`: `devices/mycobot_pi/geometry.py`, `ControlSession.h` (`actuatorsIdle`) | 구동 중 세션 탈취 방지 인터록(`!actuatorsIdle` 거부) + 좌표 변환 C# 이식 테스트 | 파일 1개 (~70줄) |
 | **Ch 10 & 상부 ⑨. HMI·레시피·알람** | `05-mobot`: `DashboardViewModel.cs` + `02-sushimoble`: `KioskSession.cs` | 통신 끊김 → 알람 기록 → 복구 시연이 돌아가는 가짜 장비 + 상태머신 통합 콘솔/WPF 미니 데모 | 파일 2개 (~120줄) |
+
+---
+
+## 3. 생성된 실습 코드 (Ch 1~2, 5개)
+
+각 소단위 폴더의 `practice/`(내가 직접 쓰는 곳)는 그대로 두고, 그 옆에 두 폴더를 둔다.
+
+- `mobot-kkamji/` — 깜지. 05-mobot 원본 위치(파일:줄)와 TODO만 있다. 빈 상태로도 빌드된다. 위에서부터 한 줄씩 채우고, 막히면 `/train-grill-me-v2`로 힌트를 받는다.
+- `mobot-reference/` — 정답. 깜지를 다 채운 뒤 `dotnet run -c Release` 결과와 비교하는 용도. 먼저 열면 훈련이 안 된다.
+
+| 견적서 행 | 폴더 | 정답 실행 결과 (이 PC, i7-9700) |
+| :--- | :--- | :--- |
+| Ch 1-1 | `ch1-memory/1-1-stack-value-copy/mobot-*` | 256B struct 2천만 회 전달: 값 복사 148ms vs `in` 76ms |
+| Ch 1-2 | `ch1-memory/1-2-gc-heap-generations/mobot-*` | 1분치 프레임: `new byte[]` Gen2 387회·1.1GB 할당 vs `ArrayPool` 0회·0.1MB |
+| Ch 1-3, 1-4 | `ch1-memory/1-4-virtual-memory-ownership/mobot-*` | 묶음 2천 회 자르기: 복사 587MB vs Span 0.2MB |
+| Ch 2-1, 2-2 | `ch2-cpu/2-2-scheduling-atomics/mobot-*` | 그냥 `++` 300만 중 약 198만 유실 / bool 게이트 4개 동시 진입 vs `CompareExchange` 1개 |
+| Ch 2-3 | `ch2-cpu/2-3-clock-period-fsm/mobot-*` | `Task.Delay(10)` 실제 15.8ms / 시나리오 5개(정상·QR 재시도·QR 3회 실패·IR1 타임아웃·비상정지) |
