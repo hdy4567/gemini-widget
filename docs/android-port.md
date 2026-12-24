@@ -1,6 +1,6 @@
 # Googlebook 앱 (창 + 홈 화면 위젯)
 
-Windows 데스크톱 위젯(`widgets/`)의 Gemini·Photo·Earth를 Googlebook용으로 옮긴 앱 하나입니다. 평소에는 원본처럼 떠 있는 창으로 쓰고, 🖥를 누르면 홈 화면 위젯이 이어받습니다. Orca 연동은 임시 보류입니다.
+Windows 데스크톱 위젯(`widgets/`)의 Gemini·Photo·Earth를 Googlebook용으로 옮긴 앱 하나입니다. 평소에는 원본처럼 떠 있는 창으로 쓰고, 🖥를 누르면 홈 화면 위젯이 이어받습니다. Orca 브릿지는 창 없이 [홈 화면 위젯](#orca-브릿지)만 있습니다.
 
 ## 창과 위젯
 
@@ -27,11 +27,26 @@ Windows 데스크톱 위젯(`widgets/`)의 Gemini·Photo·Earth를 Googlebook용
 - 렌더러의 수치는 `widgets/`의 픽셀 값 그대로다(1px = 1dp). 원본을 고치면 같은 값을 함께 고친다.
 - Windows 글꼴은 비슷한 공개 글꼴로 대체했다(`core/src/main/assets/fonts/LICENSE.txt`).
 
+## Orca 브릿지
+
+`widgets/orca_*.py`를 옮긴 홈 화면 위젯입니다. 보드는 Linux VM의 [`tools/orca-board`](../tools/orca-board/README.md)가 전하므로, 처음 한 번 설치하고 연결해야 합니다.
+
+| 원본 | 홈 화면 위젯 |
+|---|---|
+| 링크·탭을 끌어다 놓기 | 브라우저의 공유 메뉴 → "Orca 할 일", 또는 복사한 뒤 ＋ |
+| 폴더 끌어다 놓기 | 없음 |
+| 카드 오른쪽 클릭 | 카드 왼쪽의 아이콘 누르기 |
+| 카드 누르기, 동그라미, 접기, ⏩ 하늘 | 같음 |
+| 놓은 것이 고래에게 날아가는 움직임 | 없음 |
+
+- 위젯이 놓여 있는 동안 알림 하나가 남는다(`orca/OrcaService.kt`). 요청 하나를 열어 두고 기다리며, 화면이 꺼지면 멈춘다.
+
 ## 구성
 
 - `core/`: 카드 그리기, Gemini API, 위성 사진, 저장소. `EarthShelf`(준비된 장소)와 `Rotation`(위젯의 현재 카드)이 창과 위젯을 잇는다.
 - `app/window/`: 창. `Windows.kt` 열기·닫기, `FloatingWindow.kt` 테두리 없는 창, `PanelActivity.kt` 일반 창, `WindowService.kt` 알림
 - `app/widget/`: 홈 화면 위젯. `Widgets.kt` 창과 교대, `Cards.kt` 카드 묶음과 용량 제한
+- `core/orca/`, `app/orca/`, `app/widget/orca/`: Orca 브릿지의 그림과 통신, 상태와 서비스, 위젯
 - `app/work/`: 15분 갱신. 홈 화면에 있고 창이 닫힌 것만 돌린다.
 
 ## 빌드 및 서명

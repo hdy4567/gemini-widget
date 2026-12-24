@@ -1,0 +1,10 @@
+[Unit]
+Description=Orca board for the Googlebook widget (127.0.0.1:7010)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/orca-board/orca_board.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

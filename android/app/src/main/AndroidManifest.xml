@@ -11,8 +11,18 @@
 
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <queries>
+        <!-- Orca installed as an app from the browser -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" android:host="localhost" />
+        </intent>
+    </queries>
+
     <application
         android:name=".App"
+        android:networkSecurityConfig="@xml/network_security"
         android:allowBackup="false"
         android:icon="@drawable/ic_gemini_widget"
         android:label="@string/app_name"
@@ -135,6 +145,53 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/photo_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".widget.orca.OrcaWidgetReceiver"
+            android:exported="true"
+            android:label="@string/orca_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/orca_widget_info" />
+        </receiver>
+
+        <service
+            android:name=".orca.OrcaService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the Orca home screen widget in step with the board in the Linux VM" />
+        </service>
+
+        <activity
+            android:name=".orca.OrcaInboxActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/orca_share"
+            android:taskAffinity=""
+            android:theme="@style/Theme.GeminiWidget.Orca">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="geminiwidget" android:host="orca" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".orca.OrcaActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.GeminiWidget.Orca" />
 
     </application>
 </manifest>
