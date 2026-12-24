@@ -166,7 +166,7 @@ object Orca {
 
     fun message(window: Boolean = false): Notice {
         notice?.let { return it }
-        val idle = if (window) "폴더나 링크를 놓으세요" else "링크를 공유해 넣으세요"
+        val idle = if (window) "폴더나 링크를 놓으세요" else "위로 끌어다 놓으세요"
         val names = waiting.firstOrNull()?.let { it.name + if (waiting.size > 1) " 외 ${waiting.size - 1}개" else "" }
         return when {
             key.isEmpty() -> Notice("VM과 연결해 주세요", "tools/orca-board 설명을 보세요")
@@ -174,7 +174,7 @@ object Orca {
             names != null && board.online -> Notice("할 일에 넣는 중이에요", names)
             names != null -> Notice("Orca가 꺼져 있어요", "켜지면 자동으로 넣을게요", "Orca 켜기", Notice.START)
             !board.online -> Notice(idle, "Orca가 꺼져 있어도 담아 둘게요", "Orca 켜기", Notice.START)
-            else -> Notice(idle, if (window) "탭과 앱은 ＋에서 골라 넣어요" else "＋로 주소·탭·앱을 할 일로")
+            else -> Notice(idle, if (window) "탭과 앱도 끌어다 놓을 수 있어요" else "링크·탭·앱·폴더를 할 일로")
         }
     }
 

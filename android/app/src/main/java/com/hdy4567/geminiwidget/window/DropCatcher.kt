@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.util.Log
 import android.view.Display
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as WindowParams
 import android.widget.FrameLayout
@@ -51,6 +53,10 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     private var panel: ComposeView? = null
     private var drop: OrcaDrop? = null
     private var inside = false
+
+    /** Icons are mostly dragged to tidy up the home screen, so the panel stays out of sight until one is over the widget. */
+    private var icon = false
+    private val unasked get() = if (icon) 0f else 1f
     private var dropped = false
     private val rest = Runnable { rest() }
 
@@ -75,21 +81,22 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     }
 
     // ---------------------------------------------------------------- the drag
-    /** Everything is handled here: the panel is only there once the drag has begun, too late to be asked itself. */
-    override fun dispatchDragEvent(e: DragEvent): Boolean {
+    /** Handled for the panel, which is only there once the drag has begun: too late to be asked itself. */
+    override fun onDragEvent(e: DragEvent): Boolean {
         when (e.action) {
             DragEvent.ACTION_DRAG_STARTED -> {
                 items = read(e.clipData, e.clipDescription)
-                val icon = e.clipDescription?.hasMimeType(APP_ICON) == true
+                icon = e.clipDescription?.hasMimeType(APP_ICON) == true
                 from = (e.x.toInt() to e.y.toInt()).takeIf { icon && items.isEmpty() && e.clipDescription.label.isNullOrEmpty() }
                 if (items.isEmpty() && from == null || Orca.key.isEmpty() || from?.let(::isOnWidget) == true) return false
                 if (!Windows.open.containsKey(Kind.ORCA) && !OrcaService.placed(context)) return false
                 show()
             }
-            DragEvent.ACTION_DRAG_ENTERED -> { inside = true; drop?.enter(label()) }
+            DragEvent.ACTION_DRAG_ENTERED -> { inside = true; alpha = 1f; drop?.enter(label()) }
             DragEvent.ACTION_DRAG_LOCATION -> drop?.move(e.x / density)
-            DragEvent.ACTION_DRAG_EXITED -> { inside = false; drop?.leave() }
+            DragEvent.ACTION_DRAG_EXITED -> { inside = false; alpha = unasked; drop?.leave() }
             DragEvent.ACTION_DROP -> {
+                clear(e)
                 items = read(e.clipData, e.clipDescription).ifEmpty { items }
                 dropped = true
                 val looking = search
@@ -110,6 +117,15 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
         return true
     }
 
+    /** The system leaves the picture under the pointer to a window with this mark, where it would stay for seconds. */
+    private fun clear(e: DragEvent) {
+        runCatching {
+            val picture = DragEvent::class.java.getMethod("getDragSurface").invoke(e) as? SurfaceControl ?: return
+            SurfaceControl.Transaction().use { it.reparent(picture, null).apply() }
+            picture.release()
+        }.onFailure { Log.w("orca", "picture stays: $it") }
+    }
+
     private fun label() = items.firstOrNull()?.let { it.name.ifEmpty { it.shortAddress } + if (items.size > 1) " 외 ${items.size - 1}개" else "" } ?: "앱"
 
     /** The widget itself is being moved. */
@@ -123,6 +139,7 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     private fun show() {
         removeCallbacks(rest)
         dropped = false
+        alpha = unasked
         resize(place(), touchable = true)
         if (panel == null) {
             panel = ComposeView(context).also {
