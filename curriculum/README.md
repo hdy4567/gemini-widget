@@ -11,6 +11,7 @@
 
 - 언어: **C# (.NET 8)**, Ch 7만 **C (STM32)**, Ch 9-⑦(ROS 2·강화학습)만 **C++/Python**. Spring Boot·AWS 등 클라우드는 다루지 않는다(과투자). DevOps는 Docker(⑦-1)·GitHub Actions(⑧-1)까지만.
 - 실습 방법: 각 소단위 폴더의 `TASK.md`를 읽고 `/train-grill-me-v2`를 부른다. 예: `curriculum/ch1-memory/1-1-stack-value-copy 를 D 모드로 훈련`
+- 포트폴리오 기반 챕터별 실습 견적서: [PORTFOLIO_PRACTICE_PLAN.md](PORTFOLIO_PRACTICE_PLAN.md) (`05-mobot` 메인 + `04`/`01`/`02` 보조)
 - 코드는 각 폴더의 `practice/`에 직접 작성한다. 훈련 기록은 train-grill-me-v2 규칙대로 `.solo-build/`(git 제외)에 남는다.
 - 소단위 하나 = 졸업 단위 하나. F 모드 졸업 질문을 스스로 설명하면 체크한다.
 
