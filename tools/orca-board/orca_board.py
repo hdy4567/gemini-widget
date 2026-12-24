@@ -41,6 +41,8 @@ RUNTIME_FILE = HOME / ".config/orca/orca-runtime.json"
 TODO, FIRST_COLUMN, DONE = "todo", "in-progress", "completed"
 COLUMNS = (TODO, FIRST_COLUMN, "in-review", DONE)
 IN_USE = "card is in use"
+WEB = re.compile(r"https?://[^/\s]", re.IGNORECASE)
+WHOLE_DISKS = ("/", "/mnt/shared")                     # Orca would have to watch all of it: keep only the address
 CLOSED_CODES = {"runtime_unavailable", "runtime_timeout"}
 
 
@@ -195,6 +197,38 @@ def bot_of(row):
 NOTE = "주소.md"
 
 
+class Missing(ValueError):
+    """A dropped path that the VM doesn't see, such as one in a folder that isn't shared with it."""
+
+
+def read_item(address, name=""):
+    """What to queue for a web address or for the full path of a folder or file."""
+    name = " ".join(name.split())[:200]
+    if WEB.match(address.strip()):
+        address = " ".join(address.split())
+        name = name or re.sub(r"^https?://(www\.)?", "", address, flags=re.IGNORECASE).rstrip("/")[:200]
+        return {"name": name, "address": address, "folder": False}
+    if not address.startswith("/") or re.search(r"[\x00-\x1f]", address):
+        raise ValueError("no address")
+    path = "/" + os.path.normpath(address).lstrip("/")
+    if not os.path.exists(path):
+        raise Missing(path)
+    title = os.path.basename(path) or path
+    if path.lower().endswith(".url") and os.path.isfile(path):
+        with open(path, "rb") as f:
+            text = f.read(20_000).decode("utf-8-sig", "replace")
+        found = re.search(r"^\s*URL\s*=\s*(https?://\S.*?)\s*$", text, re.IGNORECASE | re.MULTILINE)
+        if not found:
+            raise ValueError("no address")
+        return read_item(found.group(1), title[:-4])
+    return {"name": title[:200], "address": path, "folder": os.path.isdir(path) and path not in WHOLE_DISKS}
+
+
+def same(a, b):
+    """Paths differ by case, web addresses don't."""
+    return a == b or a.lower() == b.lower() and bool(WEB.match(a))
+
+
 class Board:
     """The board, the items waiting for it, and the projects that exist only because of the widget."""
 
@@ -290,7 +324,7 @@ class Board:
 
     def _folder_for(self, item):
         """Folder that stands for an address. The same address always gets the same folder."""
-        parent = self._folders / hashlib.sha1(item["address"].lower().encode()).hexdigest()[:8]
+        parent = self._folders / hashlib.sha1((item["address"].lower() if WEB.match(item["address"]) else item["address"]).encode()).hexdigest()[:8]
         existing = next((p for p in parent.glob("*") if p.is_dir()), None)
         if existing:
             return existing
@@ -325,18 +359,19 @@ class Board:
         return row
 
     def add(self, address, name=""):
-        """Queues a web address and puts it on the board if Orca is running."""
-        address = " ".join(address.split())
-        if not re.match(r"https?://[^/\s]", address, re.IGNORECASE):
-            raise ValueError("no web address")
-        name = " ".join(name.split()) or re.sub(r"^https?://(www\.)?", "", address, flags=re.IGNORECASE).rstrip("/")
+        """Queues a web address, folder or file and puts it on the board if Orca is running."""
+        try:
+            item = read_item(address, name)
+        except Missing as e:
+            return {"error": "missing", "name": os.path.basename(str(e)), "address": address}
+        address = item["address"]
         with self.busy:
-            if all(p["address"].lower() != address.lower() for p in self.pending):
-                self.pending.append({"name": name[:200], "address": address})
+            if not any(same(p["address"], address) for p in self.pending):
+                self.pending.append(item)
                 self._save()
             changes = self.deliver()
-        mine = next((c for c in changes if c["address"].lower() == address.lower()), None)
-        return mine or {"waiting": True, "name": name}
+        mine = next((c for c in changes if same(c["address"], address)), None)
+        return mine or {"waiting": True, "name": item["name"]}
 
     def cancel(self, address):
         with self.busy:
@@ -365,7 +400,7 @@ class Board:
             return changes
 
     def _deliver(self, item):
-        folder = str(self._folder_for(item))
+        folder = item["address"] if item.get("folder") else str(self._folder_for(item))
         card = next((c for c in self.cards if c["path"] == folder), None)
         if card:
             before = card["column"]
@@ -373,12 +408,15 @@ class Board:
                 self._set(card["key"], TODO)
             return {"key": card["key"], "name": card["name"], "before": before, "column": TODO if before == DONE else before}
         started = time.time()
-        repo = self.run("repo", "add", "--path", folder, "--kind", "folder")["repo"]
-        if (repo.get("addedAt") or 0) / 1000 >= started - 2:
+        # .git is a file in a linked worktree; Orca would register the main checkout instead of this folder
+        kind = () if os.path.isdir(os.path.join(folder, ".git")) else ("--kind", "folder")
+        repo = self.run("repo", "add", "--path", folder, *kind)["repo"]
+        is_new = (repo.get("addedAt") or 0) / 1000 >= started - 2
+        if is_new:
             self.created.add(repo["id"])
             self._save()
         row = self._set(f"path:{folder}", TODO, f"--comment={item['address']}", f"--display-name={item['name']}")
-        return {"key": key_of(row), "name": item["name"], "before": None, "column": TODO}
+        return {"key": key_of(row), "name": item["name"], "before": None if is_new else FIRST_COLUMN, "column": TODO}
 
     def move(self, key, column):
         if column not in COLUMNS:
@@ -392,7 +430,7 @@ class Board:
 
     def _removable(self, card):
         """Only cards the widget made, and only while nothing depends on them."""
-        return (card["repo"] in self.created and self._is_ours(card["path"]) and not card["busy"]
+        return (card["repo"] in self.created and not card["busy"]
                 and sum(c["repo"] == card["repo"] for c in self.cards) <= 1)
 
     def remove(self, key):

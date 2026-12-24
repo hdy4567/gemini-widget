@@ -125,8 +125,61 @@ class TestBoard(Case):
             board.remove(change["key"])
         self.assertFalse(any(c[0] == "project" for c in self.orca.calls))
 
-    def test_no_web_address(self):
-        for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help"):
+    def test_a_folder_is_its_own_workspace_and_outlives_the_card(self):
+        folder = self.dir / "work" / "My  Project"
+        folder.mkdir(parents=True)
+        (folder / "a.txt").write_text("mine")
+        board = self.board()
+        change = board.add(str(folder))
+        self.assertEqual((change["name"], change["before"], change["column"]), ("My  Project", None, "todo"))
+        self.assertIn(("repo", "add", "--path", str(folder), "--kind", "folder"), self.orca.calls)
+        card = board.view()["cards"][0]
+        self.assertEqual((card["address"], card["removable"]), (str(folder), True))
+        self.assertEqual(board.add(str(folder) + "/")["before"], "todo")
+        board.remove(change["key"])
+        self.assertEqual((folder / "a.txt").read_text(), "mine")
+        self.assertFalse((self.dir / "cards").exists())
+
+    def test_a_folder_already_on_the_board_is_left_alone(self):
+        folder = self.dir / "p"
+        folder.mkdir()
+        board = self.board(row("p", "in-review", path=str(folder)))
+        self.assertEqual(board.add(str(folder))["column"], "in-review")
+        self.assertFalse(board.view()["cards"][0]["removable"])
+        self.assertEqual(self.orca.calls, [])
+
+    def test_git_folders_are_registered_as_such(self):
+        (self.dir / "g" / ".git").mkdir(parents=True)
+        self.board().add(str(self.dir / "g"))
+        self.assertIn(("repo", "add", "--path", str(self.dir / "g")), self.orca.calls)
+
+    def test_a_file_gets_an_address_card(self):
+        file = self.dir / "Plan.pdf"
+        file.write_text("mine")
+        (self.dir / "plan.pdf").write_text("another")
+        board = self.board()
+        change = board.add(str(file))
+        card = board.view()["cards"][0]
+        self.assertEqual((card["name"], card["address"]), ("Plan.pdf", str(file)))
+        self.assertNotEqual(board._folder_for({"name": "plan.pdf", "address": str(self.dir / "plan.pdf")}).parent,
+                            Path(board.cards[0]["path"]).parent)
+        board.remove(change["key"])
+        self.assertEqual(file.read_text(), "mine")
+
+    def test_shortcuts_whole_disks_and_missing_paths(self):
+        file = self.dir / "Site.url"
+        file.write_text("[InternetShortcut]\r\nURL=https://example.com/a\r\n")
+        self.assertEqual(ob.read_item(str(file)), {"name": "Site", "address": "https://example.com/a", "folder": False})
+        file.write_text("[InternetShortcut]\nURL=file:///etc/passwd\n")
+        with self.assertRaises(ValueError):
+            ob.read_item(str(file))
+        self.assertFalse(ob.read_item("//")["folder"])
+        gone = self.board().add("/mnt/shared/nothing here")
+        self.assertEqual((gone["error"], gone["name"]), ("missing", "nothing here"))
+        self.assertEqual(self.orca.calls, [])
+
+    def test_no_address(self):
+        for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb"):
             with self.assertRaises(ValueError):
                 self.board().add(bad)
 

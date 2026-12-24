@@ -3,6 +3,8 @@ package com.hdy4567.geminiwidget.window
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.view.MotionEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -211,7 +213,7 @@ private class OrcaView {
 
     /** Label of what is held above the window; null: nothing. */
     var dragged by mutableStateOf<String?>(null)
-    var draggedIsText = false
+    var draggedFits = false
     var pressed = ""
     var grasp = 0f
     var scrolledFrom = 0f
@@ -320,7 +322,7 @@ fun OrcaPanel(host: WindowHost) = BoxWithConstraints(Modifier.fillMaxSize().then
 private fun dropTarget(v: OrcaView, scenery: OrcaScenery, orcaX: () -> Int) = object : DragAndDropTarget {
     override fun onEntered(event: DragAndDropEvent) {
         val what = event.toAndroidDragEvent().clipDescription
-        v.draggedIsText = what != null && what.hasMimeType("text/*")
+        v.draggedFits = what != null && what.mimeTypeCount > 0 // files come with a type of their own
         v.dragged = what?.label?.toString().orEmpty()
         scenery.arrive()
     }
@@ -344,7 +346,7 @@ private fun dropTarget(v: OrcaView, scenery: OrcaScenery, orcaX: () -> Int) = ob
         val items = read(event.toAndroidDragEvent().clipData)
         if (items.isEmpty()) {
             scenery.leave()
-            launch { Orca.show(Notice("주소가 없는 항목이에요", "웹 페이지의 링크를 놓으세요", alert = true)) }
+            launch { Orca.show(NO_ADDRESS) }
             return false
         }
         v.scroll = 0f
@@ -354,11 +356,33 @@ private fun dropTarget(v: OrcaView, scenery: OrcaScenery, orcaX: () -> Int) = ob
     }
 }
 
-/** The links in a drop. Chrome puts the text of a link in the first line and its address in the second. */
+private val NO_ADDRESS = Notice("주소가 없는 항목이에요", "링크나 파일 앱의 폴더를 놓으세요", alert = true)
+
+/**
+ * The links, folders and files in a drop. Chrome puts the text of a link in the first line and its address in the
+ * second; the Files app sends a document.
+ */
 internal fun read(clip: ClipData?): List<OrcaItem> = (0 until (clip?.itemCount ?: 0)).mapNotNull { i ->
     val item = clip!!.getItemAt(i)
-    OrcaItem.read((item.text ?: item.uri)?.toString())
+    pathOf(item.uri)?.let { OrcaItem(it.substringAfterLast('/').ifEmpty { it }, it) } ?: OrcaItem.read((item.text ?: item.uri)?.toString())
 }.distinctBy { it.address }
+
+/** Where the VM finds a document of the Files app. What the device doesn't share with it, the VM reports as missing. */
+private fun pathOf(uri: Uri?): String? {
+    if (uri?.scheme != "content") return null
+    val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
+    val path = when (uri.authority) {
+        "com.android.virtualization.terminal.guestdocuments" -> id
+        "com.android.externalstorage.documents" -> if (id.startsWith("primary:")) "$SHARED/" + id.substringAfter(':') else return null
+        "com.android.providers.downloads.documents" ->
+            if (id.startsWith("raw:$STORAGE/")) "$SHARED/" + id.substringAfter("raw:$STORAGE/") else return null
+        else -> return null
+    }
+    return path.takeIf { it.startsWith("/") }?.trimEnd('/')?.ifEmpty { "/" }
+}
+
+private const val SHARED = "/mnt/shared"
+private const val STORAGE = "/storage/emulated/0"
 
 // ------------------------------------------------------------------ pointer
 private fun Modifier.trackPointer(v: OrcaView, list: () -> OrcaList) = pointerInput(v) {
@@ -506,7 +530,7 @@ private fun copy(card: OrcaCard) {
 /** What the top of the card says right now. */
 private fun message(v: OrcaView, state: Notice, board: OrcaBoard, folded: Set<String>, host: WindowHost): Notice {
     v.dragged?.let {
-        return if (v.draggedIsText) Notice("놓으면 할 일에 추가", it) else Notice("주소가 없는 항목이에요", "웹 페이지의 링크를 놓으세요", alert = true)
+        return if (v.draggedFits) Notice("놓으면 할 일에 추가", it) else NO_ADDRESS
     }
     if (v.hot == "pin") return Notice("홈 화면에 고정하기", "창을 닫고 위젯으로 봐요")
     if (v.hot == "top") return Notice("항상 위에 표시" + if (host.floating) " 중" else "", "다른 창에 가려지지 않아요")

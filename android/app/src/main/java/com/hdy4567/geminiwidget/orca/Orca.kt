@@ -158,7 +158,7 @@ object Orca {
 
     fun message(window: Boolean = false): Notice {
         notice?.let { return it }
-        val idle = if (window) "링크를 놓으세요" else "링크를 공유해 넣으세요"
+        val idle = if (window) "폴더나 링크를 놓으세요" else "링크를 공유해 넣으세요"
         val names = waiting.firstOrNull()?.let { it.name + if (waiting.size > 1) " 외 ${waiting.size - 1}개" else "" }
         return when {
             key.isEmpty() -> Notice("VM과 연결해 주세요", "tools/orca-board 설명을 보세요")
@@ -263,6 +263,8 @@ object Orca {
         val column = done.optString("column")
         when {
             done.has("waiting") -> Unit // the idle message says so
+            done.optString("error") == "missing" ->
+                show(Notice("Linux VM에서 안 보이는 항목이에요", "터미널 앱에서 VM과 공유한 폴더만 넣을 수 있어요", alert = true))
             done.has("error") -> show(Notice("할 일에 넣지 못했어요", name, "다시 시도", ADD, item.toJson().toString(), alert = true))
             before == null -> show(Notice("할 일에 넣었어요", name, "되돌리기", "/remove", body.toString(), card = card))
             before != column -> show(Notice("할 일에 넣었어요", name, "되돌리기", "/move", body.put("column", before).toString(), card = card))

@@ -18,6 +18,24 @@ class OrcaDropTest {
     }
 
     @Test
+    fun readsWhatTheFilesAppDrops() {
+        fun drop(uri: String) = read(ClipData.newRawUri(null, Uri.parse("content://$uri"))).singleOrNull()
+        val storage = "com.android.externalstorage.documents/document"
+        assertEquals(OrcaItem("내 폴더", "/mnt/shared/Controller/내 폴더"), drop("$storage/primary%3AController%2F" + Uri.encode("내 폴더")))
+        assertEquals(OrcaItem("Controller", "/mnt/shared/Controller"), drop("$storage/primary%3AController"))
+        assertEquals(
+            OrcaItem("wintest", "/home/droid/wintest"),
+            drop("com.android.virtualization.terminal.guestdocuments/document/%2Fhome%2Fdroid%2Fwintest"),
+        )
+        assertEquals(
+            OrcaItem("a.pdf", "/mnt/shared/Download/a.pdf"),
+            drop("com.android.providers.downloads.documents/document/raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2Fa.pdf"),
+        )
+        assertEquals(null, drop("$storage/1234-5678%3AUSB"))
+        assertEquals(null, drop("com.example.other/document/%2Fhome%2Fdroid"))
+    }
+
+    @Test
     fun refusesWhatHasNoAddress() {
         assertEquals(emptyList<OrcaItem>(), read(ClipData.newPlainText(null, "그냥 글")))
         assertEquals(emptyList<OrcaItem>(), read(ClipData.newRawUri(null, Uri.parse("content://files/1"))))

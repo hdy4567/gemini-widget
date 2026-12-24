@@ -79,7 +79,7 @@ data class Ai(val state: String, val working: Int) {
     }
 }
 
-/** A web address on its way to the board. */
+/** A web address, or a path in the VM, on its way to the board. */
 data class OrcaItem(val name: String, val address: String) {
     fun toJson(): JSONObject = JSONObject().put("name", name).put("address", address)
 
