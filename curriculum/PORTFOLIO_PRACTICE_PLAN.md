@@ -101,10 +101,10 @@
 | L5-1 실시간 차트 | 갱신 3.15ms → 0.18ms, 튄 값 유지 | SVG로 출력 |
 | L6 TLS·Protobuf | 만료·이름 다름·모르는 인증서 거절, 50 → 13바이트 | |
 | L6-1 엑셀 | 3,703건 xlsx·CSV, 열린 파일 처리 | |
-| L7 프로세스 격리 | 120MB에서 종료(윈도우 Job Object, 리눅스 cgroup) | |
-| L7-1 Docker | compose 파일 + 수집 API | |
-| L8 관측성 | 평균 22.5ms인데 P99 82ms, GC 멈춤 18ms → 0 | Wireshark·PerfView 없음 |
-| L8-1 GitHub Actions | ci.yml + 점검기 | 태그 릴리스는 돌려 보지 않음 |
+| L7 프로세스 격리 | 윈도우 Job Object: 할당 실패를 스스로 처리, 리눅스 cgroup: 커널이 강제 종료(137) | |
+| L7-1 Docker | 값 20개: 다시 보내도 20, down 뒤 20, down -v 뒤 0 (GitHub 실행기에서 확인) | 자동 검사에는 compose 실행이 없음 |
+| L8 관측성 | 평균 22.5ms인데 P99 82ms, GC 멈춤 18ms → 0, AOT 시작 37ms → 2ms | Wireshark·PerfView 없음 |
+| L8-1 GitHub Actions | ci.yml의 빌드·시험·배포 파일 단계를 윈도우 실행기에서 확인 | 태그 릴리스는 돌려 보지 않음 |
 | L9 앱 구조 | 느린 카메라 1대: 나머지 2장 → 47장 | WPF 화면 없이 ViewModel까지 |
 
 `.github/workflows/curriculum-practice.yml` 이 실습 전체를 리눅스와 윈도우에서 빌드하고 실행한다. 출력 값이 맞는지는 비교하지 않는다.
