@@ -39,17 +39,26 @@
 
 ---
 
-## 3. 생성된 실습 코드 (Ch 1~2, 5개)
+## 3. 생성된 실습 코드 (Ch 1~5, 7~10, 14개)
 
 각 소단위 폴더의 `practice/`(내가 직접 쓰는 곳)는 그대로 두고, 그 옆에 두 폴더를 둔다.
 
 - `mobot-kkamji/` — 깜지. 05-mobot 원본 위치(파일:줄)와 TODO만 있다. 빈 상태로도 빌드된다. 위에서부터 한 줄씩 채우고, 막히면 `/train-grill-me-v2`로 힌트를 받는다.
 - `mobot-reference/` — 정답. 깜지를 다 채운 뒤 `dotnet run -c Release` 결과와 비교하는 용도. 먼저 열면 훈련이 안 된다.
 
-| 견적서 행 | 폴더 | 정답 실행 결과 (이 PC, i7-9700) |
+| 견적서 행 | 폴더 | 정답 실행 결과 (Ch 1~2: i7-9700 PC / Ch 3 이후: Googlebook 리눅스 VM) |
 | :--- | :--- | :--- |
 | Ch 1-1 | `ch1-memory/1-1-stack-value-copy/mobot-*` | 256B struct 2천만 회 전달: 값 복사 148ms vs `in` 76ms |
 | Ch 1-2 | `ch1-memory/1-2-gc-heap-generations/mobot-*` | 1분치 프레임: `new byte[]` Gen2 387회·1.1GB 할당 vs `ArrayPool` 0회·0.1MB |
 | Ch 1-3, 1-4 | `ch1-memory/1-4-virtual-memory-ownership/mobot-*` | 묶음 2천 회 자르기: 복사 587MB vs Span 0.2MB |
 | Ch 2-1, 2-2 | `ch2-cpu/2-2-scheduling-atomics/mobot-*` | 그냥 `++` 300만 중 약 198만 유실 / bool 게이트 4개 동시 진입 vs `CompareExchange` 1개 |
 | Ch 2-3 | `ch2-cpu/2-3-clock-period-fsm/mobot-*` | `Task.Delay(10)` 실제 15.8ms / 시나리오 5개(정상·QR 재시도·QR 3회 실패·IR1 타임아웃·비상정지) |
+| Ch 3-2 | `ch3-os/3-2-sync-ipc/mobot-*` | 큐 20개: 오래된 것 버리기 4개 도착 vs 기다리기 20개 / 종료 2ms, 종료 뒤 화면 갱신 0번 |
+| Ch 4-2 | `ch4-disk/4-2-serialization-endian/mobot-*` | 명령 1개 JSON 53B vs 바이너리 8B / 20만 회 왕복 188ms·37MB vs 18ms·5MB |
+| Ch 5-3 | `ch5-bus-comm/5-3-async-cancel-bufferpool/mobot-*` | 느린 카메라 1대가 있을 때 갱신 1506ms → 카메라별 제한 300ms로 306ms / 응답 유실 뒤 새 ID는 두 번 실행, 같은 ID는 한 번 |
+| Ch 7-2 | `ch7-mcu-stm32/7-2-nvic-timer-sequence/mobot-*` | 보드 없는 C# 시뮬레이션. 하트비트 끊긴 뒤 1000ms에 정지, `delay(1500)`이 있으면 1600ms / 버튼 7번 → 1번 |
+| Ch 8-2 | `ch8-machine-vision/8-2-frame-buffer-zero-copy/mobot-*` | 최대 지연 1205ms → 46ms, 할당 58.6MB → 0MB (대신 200장 중 111장 버림) |
+| Ch 8-3 | `ch8-machine-vision/8-3-image-processing-basics/mobot-*` | 한쪽만 밝은 QR: 틀린 칸 18 → CLAHE 뒤 0 / 대비가 충분한 영상은 0 → 4로 오히려 나빠짐 |
+| Ch 8-5 | `ch8-machine-vision/8-5-ai-inference-integration/mobot-*` | 모델 실행 없이 전·후처리만. 좌표 복원, IoU 0.333, NMS, 판정 시나리오 7개 |
+| Ch 9-6 | `ch9-robot-control/9-6-safety/mobot-*` | 제어권·비상정지·이동 전 검사, 카메라 점 → 로봇 좌표 (180, 30, 50), 짐벌락 |
+| Ch 10-1 + HMI | `ch10-equipment-sw/10-1-recipe-alarm-auth/mobot-*` | 가짜 장비로 통신 끊김 → 알람 → 확인 → 재시작. 조회 실패 15번 → 알람 1건 |
