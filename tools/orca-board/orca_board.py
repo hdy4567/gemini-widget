@@ -466,6 +466,8 @@ APP_ID = "com.hdy4567.geminiwidget"
 WIDGET = f"{APP_ID}/{APP_ID}.widget.orca.OrcaWidgetReceiver"
 HOME_APP = "cmd package resolve-activity --user {} --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
 
+NEXT_DUMP = "=== next dump ==="
+
 
 def run_adb(*args):
     return subprocess.run(["adb", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
@@ -522,12 +524,15 @@ class Phone:
 
     def home(self, port, user, spot=None, covers=False):
         def look(serial):
-            home = self.adb("-s", serial, "shell", f"dumpsys activity $({HOME_APP.format(user)} | tail -1 | cut -d/ -f1)")
+            ask = f"dumpsys activity $({HOME_APP.format(user)} | tail -1 | cut -d/ -f1)"
+            if covers:                                    # in one go: something is held over the widget and waits
+                ask += f"; echo {NEXT_DUMP}; dumpsys input"
+            home, _, windows = self.adb("-s", serial, "shell", ask).partition(f"\n{NEXT_DUMP}\n")
             seen = {"place": place_of(home, WIDGET)}
             if spot:
                 seen["app"] = app_at(home, *spot)
             if covers:
-                seen["covers"] = covers_of(home, self.adb("-s", serial, "shell", "dumpsys input"), WIDGET)
+                seen["covers"] = covers_of(home, windows, WIDGET)
             return seen
         return self._do(port, look)
 
@@ -556,7 +561,7 @@ class Phone:
         known = serial in self._devices()
         if serial and not known:
             self.adb("connect", serial)
-        if not serial or serial not in self._devices():
+        if not known and (not serial or serial not in self._devices()):
             return {"error": "adb"}
         try:
             return job(serial)
