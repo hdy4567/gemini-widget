@@ -25,6 +25,8 @@ android {
         jvmTarget = "17"
     }
 
+    sourceSets["main"].java.srcDir("src/shared/java")
+
     buildFeatures {
         compose = true
     }

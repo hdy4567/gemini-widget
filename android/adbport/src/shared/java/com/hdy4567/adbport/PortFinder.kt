@@ -14,9 +14,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.util.logging.Logger
 
-/** 무선 디버깅이 mDNS로 알리는 포트 중 이 기기의 것을 찾는다. */
+/** 무선 디버깅이 mDNS로 알리는 포트 중 이 기기의 것을 찾는다. app 모듈(Orca의 탭 목록)도 이 파일을 함께 컴파일한다. */
 object PortFinder {
+    private val log = Logger.getLogger("adbport")
     private const val SERVICE = "_adb-tls-connect._tcp"
 
     suspend fun find(context: Context, timeoutMs: Long): Int? = withTimeoutOrNull(timeoutMs) {

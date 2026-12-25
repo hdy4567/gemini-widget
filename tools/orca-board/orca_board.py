@@ -14,6 +14,7 @@ The rules are those of widgets/orca_bridge.py and orca_link.py; look there for t
 
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -41,6 +42,9 @@ RUNTIME_FILE = HOME / ".config/orca/orca-runtime.json"
 TODO, FIRST_COLUMN, DONE = "todo", "in-progress", "completed"
 COLUMNS = (TODO, FIRST_COLUMN, "in-review", DONE)
 IN_USE = "card is in use"
+WEB = re.compile(r"https?://[^/\s]", re.IGNORECASE)
+APP = re.compile(r"android-app://[\w.]+", re.ASCII)
+WHOLE_DISKS = ("/", "/mnt/shared")                     # Orca would have to watch all of it: keep only the address
 CLOSED_CODES = {"runtime_unavailable", "runtime_timeout"}
 
 
@@ -195,6 +199,40 @@ def bot_of(row):
 NOTE = "주소.md"
 
 
+class Missing(ValueError):
+    """A dropped path that the VM doesn't see, such as one in a folder that isn't shared with it."""
+
+
+def read_item(address, name=""):
+    """What to queue for a web address, an Android app or the full path of a folder or file."""
+    name = " ".join(name.split())[:200]
+    if WEB.match(address.strip()):
+        address = " ".join(address.split())
+        name = name or re.sub(r"^https?://(www\.)?", "", address, flags=re.IGNORECASE).rstrip("/")[:200]
+        return {"name": name, "address": address, "folder": False}
+    if APP.fullmatch(address):
+        return {"name": name or address, "address": address, "folder": False}
+    if not address.startswith("/") or re.search(r"[\x00-\x1f]", address):
+        raise ValueError("no address")
+    path = "/" + os.path.normpath(address).lstrip("/")
+    if not os.path.exists(path):
+        raise Missing(path)
+    title = os.path.basename(path) or path
+    if path.lower().endswith(".url") and os.path.isfile(path):
+        with open(path, "rb") as f:
+            text = f.read(20_000).decode("utf-8-sig", "replace")
+        found = re.search(r"^\s*URL\s*=\s*(https?://\S.*?)\s*$", text, re.IGNORECASE | re.MULTILINE)
+        if not found:
+            raise ValueError("no address")
+        return read_item(found.group(1), title[:-4])
+    return {"name": title[:200], "address": path, "folder": os.path.isdir(path) and path not in WHOLE_DISKS}
+
+
+def same(a, b):
+    """Paths differ by case, web addresses don't."""
+    return a == b or a.lower() == b.lower() and bool(WEB.match(a))
+
+
 class Board:
     """The board, the items waiting for it, and the projects that exist only because of the widget."""
 
@@ -290,7 +328,7 @@ class Board:
 
     def _folder_for(self, item):
         """Folder that stands for an address. The same address always gets the same folder."""
-        parent = self._folders / hashlib.sha1(item["address"].lower().encode()).hexdigest()[:8]
+        parent = self._folders / hashlib.sha1((item["address"].lower() if WEB.match(item["address"]) else item["address"]).encode()).hexdigest()[:8]
         existing = next((p for p in parent.glob("*") if p.is_dir()), None)
         if existing:
             return existing
@@ -325,18 +363,19 @@ class Board:
         return row
 
     def add(self, address, name=""):
-        """Queues a web address and puts it on the board if Orca is running."""
-        address = " ".join(address.split())
-        if not re.match(r"https?://[^/\s]", address, re.IGNORECASE):
-            raise ValueError("no web address")
-        name = " ".join(name.split()) or re.sub(r"^https?://(www\.)?", "", address, flags=re.IGNORECASE).rstrip("/")
+        """Queues a web address, app, folder or file and puts it on the board if Orca is running."""
+        try:
+            item = read_item(address, name)
+        except Missing as e:
+            return {"error": "missing", "name": os.path.basename(str(e)), "address": address}
+        address = item["address"]
         with self.busy:
-            if all(p["address"].lower() != address.lower() for p in self.pending):
-                self.pending.append({"name": name[:200], "address": address})
+            if not any(same(p["address"], address) for p in self.pending):
+                self.pending.append(item)
                 self._save()
             changes = self.deliver()
-        mine = next((c for c in changes if c["address"].lower() == address.lower()), None)
-        return mine or {"waiting": True, "name": name}
+        mine = next((c for c in changes if same(c["address"], address)), None)
+        return mine or {"waiting": True, "name": item["name"]}
 
     def cancel(self, address):
         with self.busy:
@@ -365,7 +404,7 @@ class Board:
             return changes
 
     def _deliver(self, item):
-        folder = str(self._folder_for(item))
+        folder = item["address"] if item.get("folder") else str(self._folder_for(item))
         card = next((c for c in self.cards if c["path"] == folder), None)
         if card:
             before = card["column"]
@@ -373,12 +412,15 @@ class Board:
                 self._set(card["key"], TODO)
             return {"key": card["key"], "name": card["name"], "before": before, "column": TODO if before == DONE else before}
         started = time.time()
-        repo = self.run("repo", "add", "--path", folder, "--kind", "folder")["repo"]
-        if (repo.get("addedAt") or 0) / 1000 >= started - 2:
+        # .git is a file in a linked worktree; Orca would register the main checkout instead of this folder
+        kind = () if os.path.isdir(os.path.join(folder, ".git")) else ("--kind", "folder")
+        repo = self.run("repo", "add", "--path", folder, *kind)["repo"]
+        is_new = (repo.get("addedAt") or 0) / 1000 >= started - 2
+        if is_new:
             self.created.add(repo["id"])
             self._save()
         row = self._set(f"path:{folder}", TODO, f"--comment={item['address']}", f"--display-name={item['name']}")
-        return {"key": key_of(row), "name": item["name"], "before": None, "column": TODO}
+        return {"key": key_of(row), "name": item["name"], "before": None if is_new else FIRST_COLUMN, "column": TODO}
 
     def move(self, key, column):
         if column not in COLUMNS:
@@ -392,7 +434,7 @@ class Board:
 
     def _removable(self, card):
         """Only cards the widget made, and only while nothing depends on them."""
-        return (card["repo"] in self.created and self._is_ours(card["path"]) and not card["busy"]
+        return (card["repo"] in self.created and not card["busy"]
                 and sum(c["repo"] == card["repo"] for c in self.cards) <= 1)
 
     def remove(self, key):
@@ -417,6 +459,211 @@ class Board:
         elif not key.startswith("folder:"):               # the command can't do it for Orca's own folder workspaces
             self.run("worktree", "activate", "--worktree", self._find(key)["key"])
         return {}
+
+
+# ------------------------------------------------------------------ Android, over wireless debugging
+APP_ID = "com.hdy4567.geminiwidget"
+WIDGET = f"{APP_ID}/{APP_ID}.widget.orca.OrcaWidgetReceiver"
+HOME_APP = "cmd package resolve-activity --user {} --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
+
+NEXT_DUMP = "=== next dump ==="
+
+
+def run_adb(*args):
+    return subprocess.run(["adb", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
+
+
+def android_host(routes="/proc/net/route"):
+    """Android's address as the VM sees it: the way out."""
+    for line in Path(routes).read_text().splitlines()[1:]:
+        _, target, gateway, *_ = line.split()
+        if target == "00000000":
+            return socket.inet_ntoa(struct.pack("<L", int(gateway, 16)))
+    raise OSError("no gateway")
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=10)
+        self._path = str(path)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self._path)
+
+
+class Phone:
+    """
+    The three things that only `adb` may do. It connects for each of them and leaves again.
+    - tabs: titles and addresses of Chrome's open tabs. Asked for when the user opens the list or drops a tab, and kept
+      nowhere. Chrome's debugging socket is forwarded to a file in a private folder, not to a port: Android passes ports
+      of the VM on to all of its apps.
+    - arm: starts the app's DragPermit, which borrows the shell's permission for a moment to mark one window of the app
+      as one that is told about every drag. Without it Android keeps tabs and app icons to themselves.
+    - home: where on the home screen the widget is. When something is held over that place, also what hides the
+      widget, which an app isn't told about its own widget, and which app the icon belongs to: Android tells that an
+      icon is dragged from some spot, but not which one.
+    """
+
+    def __init__(self, data=DATA, adb=run_adb, host=android_host):
+        self.data, self.adb, self.host, self.busy = Path(data), adb, host, threading.Lock()
+
+    def _devices(self):
+        lines = (line.split() for line in self.adb("devices").splitlines())
+        return [f[0] for f in lines if len(f) == 2 and f[1] == "device"]
+
+    def tabs(self, port=0):
+        return self._do(port, self._tabs)
+
+    def arm(self, port, user):
+        def start(serial):
+            said = self.adb("-s", serial, "shell", f"timeout 15 am instrument --user {user} --no-restart -w {APP_ID}/.orca.DragPermit")
+            return {} if "INSTRUMENTATION_CODE: -1" in said else {"error": "refused"}
+        return self._do(port, start)
+
+    def home(self, port, user, spot=None, covers=False):
+        def look(serial):
+            ask = f"dumpsys activity $({HOME_APP.format(user)} | tail -1 | cut -d/ -f1)"
+            if covers:                                    # in one go: something is held over the widget and waits
+                ask += f"; echo {NEXT_DUMP}; dumpsys input"
+            home, _, windows = self.adb("-s", serial, "shell", ask).partition(f"\n{NEXT_DUMP}\n")
+            seen = {"place": place_of(home, WIDGET)}
+            if spot:
+                seen["app"] = app_at(home, *spot)
+            if covers:
+                seen["covers"] = covers_of(home, windows, WIDGET)
+            return seen
+        return self._do(port, look)
+
+    def _do(self, port, job):
+        with self.busy:
+            with socket.socket() as probe:
+                served = probe.connect_ex(("127.0.0.1", 5037)) == 0
+            try:
+                return self._connected(port, job)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"no adb: {type(e).__name__}", flush=True)
+                return {"error": "adb"}
+            finally:
+                if not served:                            # don't leave a server behind that nobody else uses
+                    self._quietly("kill-server")
+
+    def _quietly(self, *args):
+        try:
+            self.adb(*args)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def _connected(self, port, job):
+        host = self.host()
+        serial = f"{host}:{port}" if port else next((d for d in self._devices() if d.startswith(host + ":")), "")
+        known = serial in self._devices()
+        if serial and not known:
+            self.adb("connect", serial)
+        if not known and (not serial or serial not in self._devices()):
+            return {"error": "adb"}
+        try:
+            return job(serial)
+        finally:
+            if not known:
+                self._quietly("disconnect", serial)
+
+    def _tabs(self, serial):
+        self.data.mkdir(parents=True, exist_ok=True, mode=0o700)
+        file = self.data / "chrome.sock"
+        file.unlink(missing_ok=True)
+        self.adb("-s", serial, "forward", f"localfilesystem:{file}", "localabstract:chrome_devtools_remote")
+        chrome = UnixHTTP(file)
+        try:
+            chrome.request("GET", "/json/list")
+            return {"tabs": tabs_of(json.loads(chrome.getresponse().read()))}
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+            return {"error": "chrome"}
+        finally:
+            chrome.close()
+            self._quietly("-s", serial, "forward", "--remove", f"localfilesystem:{file}")
+            file.unlink(missing_ok=True)
+
+
+def home_items(dump):
+    """
+    ([(page, x, y, width, height, type, component)], number of pages) of the home screen, from a dump of the launcher. The
+    places are those with the page in front. A view carries the launcher's number of its item; what the item is stands
+    in a list further down, and in older versions of that list before it.
+    """
+    known = {int(n): (kind, component) for n, kind, component in re.findall(
+        r"ItemInfo\(id=(\d+) type=(\w+)(?:(?!ItemInfo\(id=).)*?targetComponent=ComponentInfo\{([^}]+)\}", dump, re.S)}
+    line = re.compile(r"( *)([\w.$]+)\{\w+ \S+ \S+ (-?\d+),(-?\d+)-(-?\d+),(-?\d+)(?: #([0-9a-f]+))?")
+    above, pages, found = [], [], []                      # above: (indent, x, y, class) of the views around the current one
+    for view in filter(None, map(line.match, dump.splitlines())):
+        indent, name = len(view[1]), view[2]
+        left, top, right, bottom = map(int, view.group(3, 4, 5, 6))
+        while above and above[-1][0] >= indent:
+            above.pop()
+        x, y = (above[-1][1] + left, above[-1][2] + top) if above else (left, top)
+        if above and above[-1][3].endswith(".Workspace"):
+            pages.append(x)
+        above.append((indent, x, y, name))
+        item = known.get(int(view[7] or "0", 16))
+        if item and any(a[3].endswith(".Workspace") for a in above) and name.endswith(("BubbleTextView", ".LauncherAppWidgetHostView")):
+            found.append((len(pages) - 1, x - pages[-1] + pages[0], y, right - left, bottom - top, *item))
+    return found, len(pages)
+
+
+def place_of(dump, component):
+    """[x, y, width, height] of a widget, as if its page were in front; or None."""
+    return next((list(item[1:5]) for item in home_items(dump)[0] if item[6] == component), None)
+
+
+def pages_in_front(dump, pages):
+    """The page of the home screen that is in front; more than one if the arrows beside the dots can't tell."""
+    can = {side: on == "E" for on, side in re.findall(r"PaginationArrow\{\w+ .F(.)\S* .*app:id/(left|right)_indicator_arrow", dump)}
+    return {0} if not can.get("left") else {pages - 1} if not can.get("right") else set(range(1, pages - 1))
+
+
+def covers_of(home, windows, component):
+    """[left, top, right, bottom] of all that hides the widget: windows of apps, or all of it on a page that isn't in front."""
+    items, pages = home_items(home)
+    widget = next((i for i in items if i[6] == component), None)
+    if not widget:
+        return []
+    left, top, right, bottom = widget[1], widget[2], widget[1] + widget[3], widget[2] + widget[4]
+    if widget[0] not in pages_in_front(home, pages):
+        return [[left, top, right, bottom]]
+    launcher, found = re.search(r"ACTIVITY (\S+)/", home), []
+    for name, state, area in re.findall(r"^ *\d+: name='?(.*?)'?, id=.*?inputConfig=(.*?), alpha=.*?touchableRegion=(\S*?),? ", windows, re.M):
+        app = re.fullmatch(r"\w+ ([\w.]+)/[\w.$]+", name)    # the front one comes first; only apps have such names
+        if not app or "NOT_VISIBLE" in state:
+            continue
+        if launcher and app[1] == launcher[1]:
+            return found
+        for l, t, r, b in re.findall(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", area):
+            part = [max(left, int(l)), max(top, int(t)), min(right, int(r)), min(bottom, int(b))]
+            if part[0] < part[2] and part[1] < part[3]:
+                found.append(part)
+    return []                                             # the home screen isn't among them: can't tell
+
+
+def app_at(dump, x, y):
+    """Package of the app whose icon is at x, y or right beside it; "" without one, or if it can't be told which page is in front."""
+    items, pages = home_items(dump)
+    front, near = pages_in_front(dump, pages), []
+    for page, left, top, width, height, kind, component in items:
+        away = max(left - x, x - left - width, top - y, y - top - height, 0)
+        if page in front and kind == "APP" and away <= 40:
+            near.append((away, component.split("/")[0]))
+    best = {package for away, package in near if away == min(near)[0]}
+    return best.pop() if len(best) == 1 else ""
+
+
+def tabs_of(targets):
+    """The web pages among Chrome's targets, without Orca itself."""
+    found = {}
+    for t in targets:
+        if t["type"] == "page" and WEB.match(t["url"]) and not re.match(r"https?://(localhost|127\.0\.0\.1):700[01]\b", t["url"]):
+            found.setdefault(t["url"], read_item(t["url"], t.get("title") or ""))
+    return [{"name": i["name"], "address": i["address"]} for i in found.values()]
 
 
 # ------------------------------------------------------------------ the port
@@ -458,10 +705,20 @@ def key(data=DATA):
     return file.read_text().strip()
 
 
-def handler(board, follower, secret):
+def number(body, name, most):
+    n = body.get(name, 0)
+    if type(n) is not int or not 0 <= n <= most:
+        raise ValueError(f"no {name}")
+    return n
+
+
+def handler(board, follower, secret, phone=None):
     changes = {"/add": lambda b: board.add(b["address"], b.get("name", "")), "/cancel": lambda b: board.cancel(b["address"]),
                "/move": lambda b: board.move(b["key"], b["column"]), "/remove": lambda b: board.remove(b["key"]),
-               "/open": lambda b: board.open(b["key"])}
+               "/open": lambda b: board.open(b["key"]), "/tabs": lambda b: phone.tabs(number(b, "port", 65535)),
+               "/arm": lambda b: phone.arm(number(b, "port", 65535), number(b, "user", 9999)),
+               "/home": lambda b: phone.home(number(b, "port", 65535), number(b, "user", 9999),
+                                             (number(b, "x", 99999), number(b, "y", 99999)) if "x" in b else None, b.get("covers") == 1)}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -530,7 +787,7 @@ def main():
         print(f"geminiwidget://orca?key={quote(key())}")
         return
     board = Board()
-    Server(("127.0.0.1", PORT), handler(board, Follower(board), key())).serve_forever()
+    Server(("127.0.0.1", PORT), handler(board, Follower(board), key(), Phone())).serve_forever()
 
 
 if __name__ == "__main__":

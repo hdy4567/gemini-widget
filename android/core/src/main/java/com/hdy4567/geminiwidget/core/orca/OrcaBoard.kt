@@ -30,7 +30,9 @@ class OrcaBoard(
                     Ai(it.optString("ai"), it.optInt("working")), it.optString("bot"), it.optBoolean("removable"),
                 )
             },
-            o.getJSONArray("bots").objects().map { OrcaBot(it.getString("key"), it.getString("name"), Ai(it.optString("ai"), it.optInt("working"))) },
+            o.getJSONArray("bots").objects().map {
+                OrcaBot(it.getString("key"), it.getString("name"), Ai(it.optString("ai"), it.optInt("working")), it.optString("words"))
+            },
             o.getJSONArray("pending").objects().map(OrcaItem::parse),
             o.toString(),
         )
@@ -42,14 +44,11 @@ fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObje
 class OrcaCard(
     val key: String, val name: String, val address: String, val column: String, val ai: Ai, val bot: String, val removable: Boolean,
 ) {
-    val isWeb get() = address.startsWith("http://", true) || address.startsWith("https://", true)
-
-    /** The address without the parts that say nothing. */
-    val shortAddress get() = address.replace(Regex("^https?://(www\\.)?", RegexOption.IGNORE_CASE), "").trimEnd('/').ifEmpty { address }
-        .replace(Regex("^/home/[^/]+"), "~")
+    val shortAddress get() = short(address)
 }
 
-class OrcaBot(val key: String, val name: String, val ai: Ai)
+/** [words]: what it said last. */
+class OrcaBot(val key: String, val name: String, val ai: Ai, val words: String)
 
 /** What the agents of a card or bot are up to. */
 data class Ai(val state: String, val working: Int) {
@@ -62,16 +61,32 @@ data class Ai(val state: String, val working: Int) {
         else -> ""
     }
 
+    /** The same as a whole sentence. */
+    val sentence get() = when (state) {
+        "asking" -> "AI가 답이나 허락을 기다려요"
+        "failed" -> "AI가 오류로 멈췄어요"
+        "working" -> if (working > 1) "AI ${working}개가 일하고 있어요" else "AI가 일하고 있어요"
+        "answered" -> "아직 안 본 AI 답이 있어요"
+        else -> ""
+    }
+
     private companion object {
         val ORDER = listOf("asking", "failed", "working", "answered")
     }
 }
 
-/** A web address on its way to the board. */
+/** The address without the parts that say nothing. */
+private fun short(address: String) = address.replace(Regex("^(https?://(www\\.)?|${OrcaItem.APP})", RegexOption.IGNORE_CASE), "").trimEnd('/').ifEmpty { address }
+    .replace(Regex("^/home/[^/]+"), "~")
+
+/** A web address, a path in the VM or an Android app ([APP] and its package), on its way to the board. */
 data class OrcaItem(val name: String, val address: String) {
+    val shortAddress get() = short(address)
+
     fun toJson(): JSONObject = JSONObject().put("name", name).put("address", address)
 
     companion object {
+        const val APP = "android-app://"
         private val WEB = Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE)
 
         fun parse(o: JSONObject) = OrcaItem(o.getString("name"), o.getString("address"))

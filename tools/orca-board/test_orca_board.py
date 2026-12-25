@@ -125,10 +125,197 @@ class TestBoard(Case):
             board.remove(change["key"])
         self.assertFalse(any(c[0] == "project" for c in self.orca.calls))
 
-    def test_no_web_address(self):
-        for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help"):
+    def test_a_folder_is_its_own_workspace_and_outlives_the_card(self):
+        folder = self.dir / "work" / "My  Project"
+        folder.mkdir(parents=True)
+        (folder / "a.txt").write_text("mine")
+        board = self.board()
+        change = board.add(str(folder))
+        self.assertEqual((change["name"], change["before"], change["column"]), ("My  Project", None, "todo"))
+        self.assertIn(("repo", "add", "--path", str(folder), "--kind", "folder"), self.orca.calls)
+        card = board.view()["cards"][0]
+        self.assertEqual((card["address"], card["removable"]), (str(folder), True))
+        self.assertEqual(board.add(str(folder) + "/")["before"], "todo")
+        board.remove(change["key"])
+        self.assertEqual((folder / "a.txt").read_text(), "mine")
+        self.assertFalse((self.dir / "cards").exists())
+
+    def test_a_folder_already_on_the_board_is_left_alone(self):
+        folder = self.dir / "p"
+        folder.mkdir()
+        board = self.board(row("p", "in-review", path=str(folder)))
+        self.assertEqual(board.add(str(folder))["column"], "in-review")
+        self.assertFalse(board.view()["cards"][0]["removable"])
+        self.assertEqual(self.orca.calls, [])
+
+    def test_git_folders_are_registered_as_such(self):
+        (self.dir / "g" / ".git").mkdir(parents=True)
+        self.board().add(str(self.dir / "g"))
+        self.assertIn(("repo", "add", "--path", str(self.dir / "g")), self.orca.calls)
+
+    def test_a_file_gets_an_address_card(self):
+        file = self.dir / "Plan.pdf"
+        file.write_text("mine")
+        (self.dir / "plan.pdf").write_text("another")
+        board = self.board()
+        change = board.add(str(file))
+        card = board.view()["cards"][0]
+        self.assertEqual((card["name"], card["address"]), ("Plan.pdf", str(file)))
+        self.assertNotEqual(board._folder_for({"name": "plan.pdf", "address": str(self.dir / "plan.pdf")}).parent,
+                            Path(board.cards[0]["path"]).parent)
+        board.remove(change["key"])
+        self.assertEqual(file.read_text(), "mine")
+
+    def test_shortcuts_whole_disks_and_missing_paths(self):
+        file = self.dir / "Site.url"
+        file.write_text("[InternetShortcut]\r\nURL=https://example.com/a\r\n")
+        self.assertEqual(ob.read_item(str(file)), {"name": "Site", "address": "https://example.com/a", "folder": False})
+        file.write_text("[InternetShortcut]\nURL=file:///etc/passwd\n")
+        with self.assertRaises(ValueError):
+            ob.read_item(str(file))
+        self.assertFalse(ob.read_item("//")["folder"])
+        gone = self.board().add("/mnt/shared/nothing here")
+        self.assertEqual((gone["error"], gone["name"]), ("missing", "nothing here"))
+        self.assertEqual(self.orca.calls, [])
+
+    def test_an_app(self):
+        change = self.board().add("android-app://com.example.app", "Example")
+        self.assertEqual((change["name"], change["address"]), ("Example", "android-app://com.example.app"))
+
+    def test_no_address(self):
+        for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb", "android-app://a/b;c"):
             with self.assertRaises(ValueError):
                 self.board().add(bad)
+
+
+class TestPhone(Case):
+    """A fake adb; its "forward" puts a small Chrome behind the socket file."""
+    PAGES = [{"type": "page", "title": "A  page", "url": "https://a.example/x"}, {"type": "page", "title": "", "url": "https://www.b.example/"},
+             {"type": "page", "title": "Orca", "url": "http://localhost:7000/web-index.html"}, {"type": "page", "title": "New", "url": "chrome://newtab/"},
+             {"type": "service_worker", "title": "w", "url": "https://a.example/w"}, {"type": "page", "title": "Again", "url": "https://a.example/x"}]
+
+    def setUp(self):
+        super().setUp()
+        self.calls, self.devices, self.accepts, self.chrome = [], [], True, True
+        self.phone = ob.Phone(self.dir, self.adb, lambda: "10.0.0.1")
+
+    def adb(self, *args):
+        self.calls.append(args)
+        if args[0] == "devices":
+            return "List of devices attached\n" + "".join(f"{d}\tdevice\n" for d in self.devices) + "10.0.0.1:9\toffline\n"
+        if args[0] == "connect" and self.accepts:
+            self.devices.append(args[1])
+        if args[0] == "disconnect":
+            self.devices.remove(args[1])
+        if "forward" in args and "--remove" not in args and self.chrome:
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(args[3].removeprefix("localfilesystem:"))
+            server.listen()
+            body = json.dumps(self.PAGES).encode()
+
+            def answer():
+                with server, server.accept()[0] as c:
+                    c.recv(4096)
+                    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            threading.Thread(target=answer, daemon=True).start()
+        return ""
+
+    def test_lists_web_pages_and_leaves_no_trace(self):
+        self.assertEqual(self.phone.tabs(4711), {"tabs": [{"name": "A page", "address": "https://a.example/x"},
+                                                         {"name": "b.example", "address": "https://www.b.example/"}]})
+        self.assertIn(("connect", "10.0.0.1:4711"), self.calls)
+        self.assertEqual((self.devices, list(self.dir.iterdir())), ([], []))
+
+    def test_keeps_a_connection_that_was_there(self):
+        self.devices = ["10.0.0.1:5000"]
+        self.assertEqual(len(self.phone.tabs()["tabs"]), 2)
+        self.assertEqual(self.devices, ["10.0.0.1:5000"])
+        self.assertFalse(any(c[0] in ("connect", "disconnect") for c in self.calls))
+
+    def test_what_is_missing(self):
+        self.assertEqual(self.phone.tabs(), {"error": "adb"})
+        self.accepts = False
+        self.assertEqual(self.phone.tabs(4711), {"error": "adb"})
+        self.accepts, self.chrome = True, False
+        self.assertEqual(self.phone.tabs(4711), {"error": "chrome"})
+        self.assertEqual(self.devices, [])
+
+    def test_androids_address(self):
+        (self.dir / "route").write_text("Iface\tDestination\tGateway\tFlags\ne\t0000000A\t00000000\t1\ne\t00000000\t0100000A\t3\n")
+        self.assertEqual(ob.android_host(self.dir / "route"), "10.0.0.1")
+
+    def test_marks_the_window(self):
+        said = ["INSTRUMENTATION_CODE: -1\n", "INSTRUMENTATION_FAILED: x\n"]
+        fake, self.phone.adb = self.adb, lambda *a: (self.calls.append(a), said.pop(0))[1] if "shell" in a else fake(*a)
+        self.assertEqual([self.phone.arm(4711, 10), self.phone.arm(4711, 10)], [{}, {"error": "refused"}])
+        asked = next(c for c in self.calls if "shell" in c)
+        self.assertIn("--user 10 --no-restart -w com.hdy4567.geminiwidget/.orca.DragPermit", asked[-1])
+        self.assertEqual(self.devices, [])
+
+    HOME = """
+          History:
+            ItemInfo(id=62 type=WIDGET container=# x targetComponent=ComponentInfo{old.app/old.app.W} screen=0)
+          com.android.launcher3.DragLayer{1 V.E... ... 0,0-2880,1800 #7f01 app:id/drag_layer}
+            com.android.launcher3.Workspace{2 V.E... ... 0,0-2880,1800 #7f02 app:id/workspace}
+              com.android.launcher3.CellLayout{3 V.E... ... 10,20-2870,1700}
+                com.android.launcher3.widget.LauncherAppWidgetHostView{4 V.E... ... 40,50-240,150 #3e}
+                com.android.launcher3.views.DoubleShadowBubbleTextView{a VFED. ... 1000,100-1156,256 #38}
+              com.android.launcher3.CellLayout{5 V.E... ... 2924,20-5784,1700}
+                com.android.launcher3.ShortcutAndWidgetContainer{6 V.E... ... 30,40-2800,1600}
+                  com.android.launcher3.widget.LauncherAppWidgetHostView{7 V.E... ... 9,85-771,645 #3f}
+                    android.widget.FrameLayout{8 V.E... ... 0,0-762,560 #3f}
+                  com.android.launcher3.views.DoubleShadowBubbleTextView{b IFED. ... 970,60-1126,216 #39}
+            com.android.launcher3.pageindicators.PaginationArrow{c VF%sD..C.. ... -16,-16-62,62 #7f03 app:id/left_indicator_arrow}
+            com.android.launcher3.pageindicators.PaginationArrow{d VF%sD..C.. ... 79,-16-157,62 #7f04 app:id/right_indicator_arrow}
+          Items:
+            ItemInfo(id=56 type=APP container=# a@1
+          workspace {
+          } targetComponent=ComponentInfo{first.app/first.app.Main} screen=0)
+            ItemInfo(id=57 type=APP container=# a@2 targetComponent=ComponentInfo{second.app/second.app.Main} screen=1)
+            ItemInfo(id=62 type=WIDGET container=# a@3 targetComponent=ComponentInfo{b.app/b.app.W} screen=0)
+            ItemInfo(id=60 type=FOLDER container=# a@4 screen=0)
+            ItemInfo(id=63 type=WIDGET container=# a@5 targetComponent=ComponentInfo{c.app/c.app.W} screen=1)
+            ItemInfo(id=-1 type=APP container=# a@6 targetComponent=ComponentInfo{d.app/d.app.Main})
+    """
+
+    def test_finds_the_widget_on_any_page(self):
+        dump = self.HOME % ("E", ".")
+        self.assertEqual(ob.place_of(dump, "c.app/c.app.W"), [49, 145, 762, 560])
+        self.assertEqual(ob.place_of(dump, "b.app/b.app.W"), [50, 70, 200, 100])
+        self.assertIsNone(ob.place_of(dump, "old.app/old.app.W"))
+        self.assertIsNone(ob.place_of("", "c.app/c.app.W"))
+
+    def test_names_the_app_that_was_dragged(self):
+        for left, right, app in ((".", "E", "first.app"), ("E", ".", "second.app"), ("E", "E", "")):
+            self.assertEqual(ob.app_at(self.HOME % (left, right), 1080, 190), app)
+        dump = self.HOME % ("E", ".")
+        self.assertEqual([ob.app_at(dump, 1190, 190), ob.app_at(dump, 100, 200), ob.app_at(dump, 1300, 190), ob.app_at("", 1, 1)],
+                         ["second.app", "", "", ""])
+
+    def test_sees_what_lies_on_the_widget(self):
+        home = "  ACTIVITY home.app/.Launcher 509aa1e pid=1\n" + self.HOME % ("E", ".")
+        line = "        {}: name={}, id=1, displayId=0, inputConfig={}, alpha=1.00, frame=[0,0][9,9], touchableRegion={}, ownerPid=1\n"
+        windows = "".join(line.format(i, *w) for i, w in enumerate((
+            ("aa Orca drop", "NOT_FOCUSABLE", "[49,145][811,705]"), ("[Gesture Monitor] x/y", "SPY", "[0,0][2880,1800]"),
+            ("ab gone.app/gone.app.Main", "NOT_VISIBLE", "[0,0][2880,1800]"), ("ac web.app/web.app.Main", "0x0", "[400,200][2000,1500]"),
+            ("ad home.app/home.app.Launcher", "0x0", "[0,0][2880,1800]"), ("ae far.app/far.app.Main", "0x0", "[0,0][2880,1800]"))))
+        self.assertEqual(ob.covers_of(home, windows, "c.app/c.app.W"), [[400, 200, 811, 705]])
+        self.assertEqual(ob.covers_of(home, windows, "b.app/b.app.W"), [[50, 70, 250, 170]])   # on the page that isn't in front
+        self.assertEqual(ob.covers_of(home, "", "c.app/c.app.W"), [])                          # can't tell
+
+    def test_looks_at_the_home_screen(self):
+        fake = self.adb
+        self.phone.adb = lambda *a: (self.calls.append(a), self.HOME % ("E", "."))[1] if "shell" in a else fake(*a)
+        self.assertEqual(self.phone.home(4711, 10, (1080, 190)), {"place": None, "app": "second.app"})
+        self.assertEqual(self.phone.home(4711, 10), {"place": None})
+        self.assertEqual(self.phone.home(4711, 10, None, True), {"place": None, "covers": []})
+        self.assertIn("--user 10", next(c for c in self.calls if "shell" in c)[-1])
+
+    def test_numbers(self):
+        self.assertEqual((ob.number({}, "port", 65535), ob.number({"port": 4711}, "port", 65535)), (0, 4711))
+        for bad in ("1", -1, 70000, True, None):
+            with self.assertRaises(ValueError):
+                ob.number({"port": bad}, "port", 65535)
 
 
 class TestLink(Case):

@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import com.hdy4567.geminiwidget.widget.Widgets
-import com.hdy4567.geminiwidget.widget.orca.OrcaWidgetReceiver
 import com.hdy4567.geminiwidget.window.Kind
 import com.hdy4567.geminiwidget.window.Prefs
 import com.hdy4567.geminiwidget.window.Windows
@@ -81,9 +80,6 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick = { Widgets.pin(kind) }) { Text("🖥 고정") }
                 OutlinedButton(onClick = { Windows.toggle(kind) }) { Text(if (open) "숨기기" else "열기") }
             }
-        }
-        Line("Orca (홈 화면 위젯만)") {
-            TextButton(onClick = { Widgets.ask(OrcaWidgetReceiver::class.java) }) { Text("🖥 고정") }
         }
         Line("로그인하면 자동으로 열기") {
             Switch(checked = autostart, onCheckedChange = { autostart = it; Prefs.autostart = it })

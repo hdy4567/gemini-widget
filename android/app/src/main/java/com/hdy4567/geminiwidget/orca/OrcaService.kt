@@ -13,47 +13,26 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
-import com.hdy4567.geminiwidget.App
 import com.hdy4567.geminiwidget.R
 import com.hdy4567.geminiwidget.ui.MainActivity
-import com.hdy4567.geminiwidget.widget.orca.OrcaGlanceWidget
 import com.hdy4567.geminiwidget.widget.orca.OrcaWidgetReceiver
-import com.hdy4567.geminiwidget.widget.refreshAll
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlin.math.min
+import kotlinx.coroutines.DisposableHandle
 
-/**
- * Shows changes made in Orca within seconds. It has one request open that the VM only answers when something has
- * changed, so it sleeps nearly all the time; with the screen off it asks nothing.
- */
+/** Keeps [Orca.follow] going for the widget. While only the window is open, the window's own service does. */
 class OrcaService : Service() {
-    private var job: Job? = null
+    private var waiting: DisposableHandle? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startInForeground()
-        if (job?.isActive != true) job = App.scope.launch { follow() }
+        waiting?.dispose()
+        waiting = Orca.follow().invokeOnCompletion { stopSelf() }
         return START_STICKY
     }
 
-    private suspend fun follow() {
-        var pause = 0L
-        var drawn = Orca.hour
-        while (wanted(this)) {
-            App.tick(pause)
-            pause = if (Orca.sync(wait = true)) 0 else min(60_000, pause * 2 + 5_000)
-            if (Orca.hour != drawn) { // a new sky
-                drawn = Orca.hour
-                OrcaGlanceWidget().refreshAll(this)
-            }
-        }
-        stopSelf()
-    }
-
     override fun onDestroy() {
-        job?.cancel()
+        waiting?.dispose()
         super.onDestroy()
     }
 

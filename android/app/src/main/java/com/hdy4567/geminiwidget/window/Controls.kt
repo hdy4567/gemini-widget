@@ -180,7 +180,7 @@ fun Modifier.windowGestures(
     }
 }
 
-private class GestureState {
+internal class GestureState {
     var x = 0f
     var y = 0f
     var from = Bounds(0, 0, 0, 0)

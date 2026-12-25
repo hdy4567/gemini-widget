@@ -20,17 +20,18 @@ enum class Kind(
     GEMINI("Gemini", 320, 240, takesText = true),
     PHOTO("Photo", 457, 342, 180, 140, 800, 600),
     EARTH("Earth", 345, 315, 240, 200, 800, 710),
+    ORCA("Orca", 320, 284, 300, 202, 800, 1000),
     ANSWER("Gemini Response", 380, 320, parent = GEMINI),
     MEMOS("Task Memos", 280, 240, minW = 220, maxW = 700, takesText = true, parent = GEMINI),
     API_KEY("Gemini API 키 설정", 380, 240, takesText = true, parent = GEMINI);
 
     val resizable get() = minW != maxW
 
-    /** Turns cards by itself, so only its window or its widget may be at it. */
-    val hasCards get() = this == PHOTO || this == EARTH
+    /** Its widget changes by itself, so only the window or the widget may be at it. */
+    val hasWidgetOfItsOwn get() = this == PHOTO || this == EARTH || this == ORCA
 
     companion object {
-        val MAIN = listOf(GEMINI, PHOTO, EARTH)
+        val MAIN = listOf(GEMINI, PHOTO, EARTH, ORCA)
     }
 }
 
