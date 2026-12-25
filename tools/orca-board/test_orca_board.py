@@ -20,6 +20,7 @@ class FakeOrca:
     """Stands in for both the socket and the command."""
     def __init__(self, *rows):
         self.rows, self.on, self.calls, self.fail = list(rows), True, [], None
+        self.said = {}                                    # {workspace: {chat: what was said}}
 
     def runtime(self):
         return {"pid": 1} if self.on else None
@@ -29,6 +30,21 @@ class FakeOrca:
 
     def worktrees(self):
         return [dict(r) for r in self.rows]
+
+    def chats(self, worktree):
+        return list(self.said.get(worktree, {}))
+
+    def is_empty(self, chat):
+        return not any(chats.get(chat) for chats in self.said.values())
+
+    def start_chat(self, worktree):
+        self.said.setdefault(worktree, {})["new"] = []
+        return "new"
+
+    def end_chat(self, chat):
+        self.calls.append(("end", chat))
+        for chats in self.said.values():
+            chats.pop(chat, None)
 
     def show(self, worktree, chat=""):
         self.calls.append(("show", worktree, chat))
@@ -191,9 +207,35 @@ class TestBoard(Case):
         board = self.board(row("a", agents=chats), row("b", agents=chats[:1]), row("c"))
         for key in "abc":
             board.open(f"id:{key}")
-        self.assertEqual(self.orca.calls, [("show", "id:a", "busy"), ("show", "id:b", "late"), ("show", "id:c", "")])
+        self.assertEqual(self.orca.calls, [("show", "id:a", "busy"), ("show", "id:b", "late"), ("show", "id:c", "new")])
         with self.assertRaises(ob.OrcaError):
             board.open("id:gone")
+
+    def test_starts_only_one_chat(self):
+        board = self.board(row("a"), row("b"))
+        self.orca.said["id:b"] = {"old": ["hello"]}
+        for key in "aab":
+            board.open(f"id:{key}")
+        self.assertEqual([c[2] for c in self.orca.calls], ["new", "new", "old"])
+        self.assertEqual(self.orca.said["id:a"], {"new": []})
+
+    def test_takes_back_a_card_with_an_empty_chat(self):
+        board = self.board()
+        change = board.add("https://a.example/x", "X")
+        board.open(change["key"])
+        board.remove(change["key"])
+        self.assertEqual((self.orca.rows, self.orca.said[change["key"]]), ([], {}))
+        self.assertLess(self.orca.calls.index(("end", "new")), next(i for i, c in enumerate(self.orca.calls) if "--force" in c))
+
+    def test_keeps_a_card_with_a_conversation(self):
+        board = self.board()
+        change = board.add("https://a.example/x", "X")
+        self.orca.said[change["key"]] = {"empty": [], "talk": ["hello"]}
+        with self.assertRaises(ob.OrcaError) as refused:
+            board.remove(change["key"])
+        self.assertEqual(str(refused.exception), ob.IN_USE)
+        self.assertEqual((len(self.orca.rows), len(self.orca.said[change["key"]])), (1, 2))
+        self.assertFalse(any("--force" in c or c[0] == "end" for c in self.orca.calls))
 
     def test_no_address(self):
         for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb", "android-app://a/b;c"):
@@ -381,6 +423,11 @@ class TestLink(Case):
         self.assertEqual([(a["method"], a["params"]) for a in self.asked], [
             ("worktree.activate", {"worktree": "id:a", "navigation": "clients"}),
             ("session.tabs.activate", {"worktree": "id:a", "tabId": "agent-session:c", "navigation": "clients"})])
+
+    def test_empty_means_that_orca_says_so(self):
+        for answer, empty in ((b'{"entries":[]}', True), (b'{"entries":[{}]}', False), (b'{}', False)):
+            (self.dir / "s").unlink(missing_ok=True)
+            self.assertEqual(self.serve([[b'{"ok":true,"result":' + answer + b'}\n']]).is_empty("c"), empty)
 
     def test_a_refused_workspace_is_an_error(self):
         with self.assertRaises(ob.OrcaError):

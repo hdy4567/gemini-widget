@@ -86,33 +86,54 @@ class Link:
         self._token = ""
 
     def worktrees(self):
-        return self._again(self._read)
+        reused = self._socket is not None
+        try:
+            return self._read()
+        except (LinkError, OSError, ValueError) as e:
+            self.close()
+            if reused:                                    # Orca drops idle connections: connect again, once
+                try:
+                    return self._read()
+                except (LinkError, OSError, ValueError) as again:
+                    self.close()
+                    e = again
+            raise LinkError(type(e).__name__) from None   # never the text: it could hold the request
+
+    def ask(self, method, **params):
+        """Any other request. Never sent twice: it could start a second chat."""
+        try:
+            return self._ask(method, params)
+        except (LinkError, OSError, ValueError) as e:
+            self.close()
+            raise LinkError(type(e).__name__) from None
+
+    def chats(self, worktree):
+        """The chats that have a tab in a workspace. `worktree.ps` leaves out those in which nothing was said."""
+        return [t["sessionId"] for t in self.ask("session.tabs.list", worktree=worktree).get("tabs") or []
+                if t.get("type") == "agent-session" and t.get("sessionId")]
+
+    def is_empty(self, chat):
+        return self.ask("agent.read", id=chat, limit=1).get("entries") == []
+
+    def start_chat(self, worktree):
+        """Opens a chat that waits for its first message, and returns it."""
+        started = self.ask("agent.launch", agent="claude", target={"kind": "existing", "worktree": worktree}, surface="chat")
+        return (started.get("outcome") or {}).get("sessionId") or ""
+
+    def end_chat(self, chat):
+        self.ask("agentSession.close", sessionId=chat)
 
     def show(self, worktree, chat=""):
         """
         Switches the browser window to a workspace and to one of its chats. `orca worktree activate` only reaches the
         window of the desktop app, which nobody sees here: Orca runs as a server for the browser.
         """
-        self._again(lambda: self._ask("worktree.activate", {"worktree": worktree, "navigation": "clients"}))
+        self.ask("worktree.activate", worktree=worktree, navigation="clients")
         if chat:
             try:
-                self._ask("session.tabs.activate", {"worktree": worktree, "tabId": f"agent-session:{chat}", "navigation": "clients"})
+                self.ask("session.tabs.activate", worktree=worktree, tabId=f"agent-session:{chat}", navigation="clients")
             except OrcaError as e:                        # closed in the meantime: the workspace is open all the same
                 print(f"chat not shown: {e}", flush=True)
-
-    def _again(self, job):
-        reused = self._socket is not None
-        try:
-            return job()
-        except (LinkError, OSError, ValueError) as e:
-            self.close()
-            if reused:                                    # Orca drops idle connections: connect again, once
-                try:
-                    return job()
-                except (LinkError, OSError, ValueError) as again:
-                    self.close()
-                    e = again
-            raise LinkError(type(e).__name__) from None   # never the text: it could hold the request
 
     def _read(self):
         try:
@@ -463,12 +484,26 @@ class Board:
         return (card["repo"] in self.created and not card["busy"]
                 and sum(c["repo"] == card["repo"] for c in self.cards) <= 1)
 
+    def _end_empty_chats(self, key):
+        """Refuses if anything was said in one of them."""
+        try:
+            chats = self.link.chats(key)
+            if not all(map(self.link.is_empty, chats)):
+                raise OrcaError(IN_USE)
+            for chat in chats:
+                self.link.end_chat(chat)
+        except LinkError:
+            raise OrcaClosed("no connection") from None
+
     def remove(self, key):
         with self.busy:
             self.refresh()
             card = self._find(key)
             if not self._removable(card):
                 raise OrcaError(IN_USE)
+            self._end_empty_chats(card["key"])
+            # --force: without it Orca refuses every card, also an untouched one, because it has "saved details". With it
+            # Orca would also drop work, so it is only used here, behind both checks, when the user takes a card back.
             self.run("project", "setup-delete", "--setup", card["repo"], "--host", "local", "--force")
             self._delete_folder(card["path"])
             self.created.discard(card["repo"])
@@ -476,8 +511,16 @@ class Board:
             self.refresh()
             return {"name": card["name"]}
 
+    def _any_chat(self, key):
+        try:
+            return next(iter(self.link.chats(key)), "") or self.link.start_chat(key)
+        except OrcaError as e:                            # the workspace can be shown all the same
+            print(f"no chat: {e}", flush=True)
+            return ""
+
     def open(self, key):
-        """Switches Orca to a card's workspace and its chat, or to the conversation in which a bot spoke last."""
+        """Switches Orca to a card's workspace and its chat, or to the conversation in which a bot spoke last. A workspace
+        without a chat gets one."""
         bot = next((b for b in self.bots if b["key"] == key), None)
         if bot:
             if bot["chat"]:
@@ -487,7 +530,7 @@ class Board:
                 self.refresh()
                 card = self._find(key)
                 try:
-                    self.link.show(card["key"], card["chat"])
+                    self.link.show(card["key"], card["chat"] or self._any_chat(card["key"]))
                 except LinkError:
                     raise OrcaClosed("no connection") from None
         return {}
