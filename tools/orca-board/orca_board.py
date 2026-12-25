@@ -2,7 +2,7 @@
 """
 Orca's workspace board for the Googlebook widget (android/). Runs in the VM, where Orca runs.
 
-    Android widget ── http://127.0.0.1:7010 ──> this ══ Orca's local socket (reading) / `orca` command (changes)
+    Android widget ── http://127.0.0.1:7010 ──> this ══ Orca's local socket (reading, opening) / `orca` command (changes)
 
 The rules are those of widgets/orca_bridge.py and orca_link.py; look there for the reasons. What differs:
 - Android reaches a port of the VM under its own 127.0.0.1, and so can every other app and web page there.
@@ -34,6 +34,8 @@ PORT = 7010
 WAIT_SEC = 25
 POLL_SEC = 2                    # while the open connection to Orca works,
 SLOW_SEC = 60                   # otherwise each read starts the `orca` command
+BROWSER_PORT = 7001             # where orca-web-bridge passes on the connections of Orca's browser window
+FOLLOW_SEC = 10                 # how long a card that was opened may wait for a new browser window
 CLOSED_SEC = 5                  # how often to look whether Orca was started: only reads a file
 HOME = Path.home()
 DATA = Path(os.environ.get("ORCA_BOARD_DATA") or HOME / ".local/share/orca-board")
@@ -60,9 +62,9 @@ class LinkError(Exception):
     """The board can't be read over the socket right now."""
 
 
-# ------------------------------------------------------------------ reading: Orca's socket
+# ------------------------------------------------------------------ reading and opening: Orca's socket
 class Link:
-    """One open connection that only ever asks for `worktree.ps`."""
+    """One open connection, for `worktree.ps` and for what the `orca` command can't do."""
 
     def __init__(self, runtime_file=RUNTIME_FILE, timeout=5.0):
         self.runtime_file, self.timeout = Path(runtime_file), timeout
@@ -99,11 +101,55 @@ class Link:
                     e = again
             raise LinkError(type(e).__name__) from None   # never the text: it could hold the request
 
+    def ask(self, method, **params):
+        """Any other request. Never sent twice: it could start a second chat."""
+        try:
+            return self._ask(method, params)
+        except (LinkError, OSError, ValueError) as e:
+            self.close()
+            raise LinkError(type(e).__name__) from None
+
+    def chats(self, worktree):
+        """The chats that have a tab in a workspace. `worktree.ps` leaves out those in which nothing was said."""
+        return [t["sessionId"] for t in self.ask("session.tabs.list", worktree=worktree).get("tabs") or []
+                if t.get("type") == "agent-session" and t.get("sessionId")]
+
+    def is_empty(self, chat):
+        return self.ask("agent.read", id=chat, limit=1).get("entries") == []
+
+    def start_chat(self, worktree):
+        """Opens a chat that waits for its first message, and returns it."""
+        started = self.ask("agent.launch", agent="claude", target={"kind": "existing", "worktree": worktree}, surface="chat")
+        return (started.get("outcome") or {}).get("sessionId") or ""
+
+    def end_chat(self, chat):
+        self.ask("agentSession.close", sessionId=chat)
+
+    def show(self, worktree, chat=""):
+        """
+        Switches the browser window to a workspace and to one of its chats. `orca worktree activate` only reaches the
+        window of the desktop app, which nobody sees here: Orca runs as a server for the browser.
+        """
+        self.ask("worktree.activate", worktree=worktree, navigation="clients")
+        if chat:
+            try:
+                self.ask("session.tabs.activate", worktree=worktree, tabId=f"agent-session:{chat}", navigation="clients")
+            except OrcaError as e:                        # closed in the meantime: the workspace is open all the same
+                print(f"chat not shown: {e}", flush=True)
+
     def _read(self):
+        try:
+            rows = self._ask("worktree.ps", {"limit": 1000}).get("worktrees")
+        except OrcaError:
+            rows = None
+        if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("worktreeId") for r in rows):
+            raise LinkError("unexpected answer")
+        return rows
+
+    def _ask(self, method, params):
         if self._socket is None:
             self._connect()
-        self._socket.sendall(json.dumps({"id": "board", "authToken": self._token, "method": "worktree.ps",
-                                         "params": {"limit": 1000}}).encode() + b"\n")
+        self._socket.sendall(json.dumps({"id": "board", "authToken": self._token, "method": method, "params": params}).encode() + b"\n")
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             line = self._lines.readline()
@@ -112,10 +158,9 @@ class Link:
             reply = json.loads(line)
             if "_keepalive" in reply:
                 continue
-            rows = (reply.get("result") or {}).get("worktrees") if reply.get("ok") is True else None
-            if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("worktreeId") for r in rows):
-                raise LinkError("unexpected answer")
-            return rows
+            if reply.get("ok") is not True:
+                raise OrcaError((reply.get("error") or {}).get("message") or "refused")
+            return reply.get("result") or {}
         raise LinkError("no answer in time")
 
     def _connect(self):
@@ -132,6 +177,12 @@ class Link:
             raise LinkError("the socket does not belong to Orca")
         self._lines = self._socket.makefile("rb")
         self._token = runtime["authToken"]
+
+
+def browser_links(table="/proc/net/tcp"):
+    """The open connections of Orca's browser window. A window that was loaded again has none of the old ones."""
+    rows = (line.split() for line in Path(table).read_text().splitlines()[1:])
+    return {r[1] for r in rows if int(r[2].split(":")[1], 16) == BROWSER_PORT and r[3] == "01"}
 
 
 # ------------------------------------------------------------------ changes: the `orca` command
@@ -186,11 +237,15 @@ def key_of(row):
     return worktree_id if worktree_id.startswith("folder:") else f"id:{worktree_id}"
 
 
-def bot_of(row):
-    ai, working = ai_of(row)
-    agents = [a for a in row.get("agents") or [] if isinstance(a, dict)]
-    speaks = max(agents, default={}, key=lambda a: (
+def speaker_of(row):
+    """The agent to look at first: one that asks, else one at work, else the latest."""
+    agents = [a for a in row.get("agents") or [] if isinstance(a, dict) and not a.get("parentPaneKey")]
+    return max(agents, default={}, key=lambda a: (
         a.get("state") in ("waiting", "blocked"), a.get("state") == "working", a.get("stateStartedAt") or 0))
+
+
+def bot_of(row):
+    (ai, working), speaks = ai_of(row), speaker_of(row)
     return {"key": key_of(row), "name": row.get("bot") or row.get("displayName") or "", "ai": ai, "working": working,
             "words": words_of(speaks.get("lastAssistantMessage") or ""), "chat": speaks.get("orcaSessionId") or ""}
 
@@ -236,8 +291,9 @@ def same(a, b):
 class Board:
     """The board, the items waiting for it, and the projects that exist only because of the widget."""
 
-    def __init__(self, data=DATA, link=None, run=run_cli):
-        self.data, self.link, self.run = Path(data), link or Link(), run
+    def __init__(self, data=DATA, link=None, run=run_cli, browser=browser_links):
+        self.data, self.link, self.run, self.browser = Path(data), link or Link(), run, browser
+        self.opened = 0                                   # counts, so that only the last card is followed
         self.busy = threading.RLock()                     # reads and changes take turns
         self.online, self.live = False, False
         self.cards, self.bots = [], []
@@ -287,7 +343,7 @@ class Board:
         return {"key": key_of(row), "name": self._name(row, path), "path": path, "address": self._address(path) or path,
                 "status": status, "column": status if status in COLUMNS else FIRST_COLUMN,
                 "repo": row.get("repoId") or "", "order": row.get("sortOrder") or 0, "ai": ai, "working": working,
-                "bot": row.get("bot") or "",
+                "bot": row.get("bot") or "", "chat": speaker_of(row).get("orcaSessionId") or "",
                 "busy": any(row.get(k) for k in ("agents", "liveTerminalCount", "hasAttachedPty", "linkedItems",
                                                  "childWorktreeIds"))}
 
@@ -437,12 +493,26 @@ class Board:
         return (card["repo"] in self.created and not card["busy"]
                 and sum(c["repo"] == card["repo"] for c in self.cards) <= 1)
 
+    def _end_empty_chats(self, key):
+        """Refuses if anything was said in one of them."""
+        try:
+            chats = self.link.chats(key)
+            if not all(map(self.link.is_empty, chats)):
+                raise OrcaError(IN_USE)
+            for chat in chats:
+                self.link.end_chat(chat)
+        except LinkError:
+            raise OrcaClosed("no connection") from None
+
     def remove(self, key):
         with self.busy:
             self.refresh()
             card = self._find(key)
             if not self._removable(card):
                 raise OrcaError(IN_USE)
+            self._end_empty_chats(card["key"])
+            # --force: without it Orca refuses every card, also an untouched one, because it has "saved details". With it
+            # Orca would also drop work, so it is only used here, behind both checks, when the user takes a card back.
             self.run("project", "setup-delete", "--setup", card["repo"], "--host", "local", "--force")
             self._delete_folder(card["path"])
             self.created.discard(card["repo"])
@@ -450,15 +520,55 @@ class Board:
             self.refresh()
             return {"name": card["name"]}
 
+    def _any_chat(self, key):
+        try:
+            return next(iter(self.link.chats(key)), "") or self.link.start_chat(key)
+        except OrcaError as e:                            # the workspace can be shown all the same
+            print(f"no chat: {e}", flush=True)
+            return ""
+
     def open(self, key):
-        """Switches Orca to a card's workspace, or to the conversation in which a bot spoke last."""
+        """Switches Orca to a card's workspace and its chat, or to the conversation in which a bot spoke last. A workspace
+        without a chat gets one."""
         bot = next((b for b in self.bots if b["key"] == key), None)
         if bot:
             if bot["chat"]:
                 self.run("bot", "chats", "open", bot["chat"], "--bot", bot["name"], "--focus")
-        elif not key.startswith("folder:"):               # the command can't do it for Orca's own folder workspaces
-            self.run("worktree", "activate", "--worktree", self._find(key)["key"])
+        elif not key.startswith("folder:"):               # Orca can't do it for its own folder workspaces
+            with self.busy:                               # the connection takes one question at a time
+                self.refresh()
+                card = self._find(key)
+                before = self.browser()
+                try:
+                    chat = card["chat"] or self._any_chat(card["key"])
+                    self.link.show(card["key"], chat)
+                except LinkError:
+                    raise OrcaClosed("no connection") from None
+                self.opened += 1
+                threading.Thread(target=self._follow, args=(self.opened, before, card["key"], chat), daemon=True).start()
         return {}
+
+    def _follow(self, turn, before, key, chat, pause=0.5):
+        """
+        Shows the card once more if the browser window is loaded again. Chrome does that when the widget brings Orca to
+        the front, and the first request then went to the window that is gone. Nothing tells when the new one listens,
+        so it is asked until its connections have stopped changing.
+        """
+        end, seen, calm = time.monotonic() + FOLLOW_SEC, before, 0
+        while time.monotonic() < end and calm < 3:
+            time.sleep(pause)
+            now = self.browser()
+            if not now or now & before:                   # still the old window, or none
+                continue
+            calm, seen = calm + 1 if now == seen else 0, now
+            with self.busy:
+                if turn != self.opened:
+                    return
+                try:
+                    self.link.show(key, chat)
+                except (LinkError, OrcaError) as e:
+                    print(f"card not shown again: {e}", flush=True)
+                    return
 
 
 # ------------------------------------------------------------------ Android, over wireless debugging

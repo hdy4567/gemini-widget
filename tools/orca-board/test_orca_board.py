@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -20,6 +21,7 @@ class FakeOrca:
     """Stands in for both the socket and the command."""
     def __init__(self, *rows):
         self.rows, self.on, self.calls, self.fail = list(rows), True, [], None
+        self.said = {}                                    # {workspace: {chat: what was said}}
 
     def runtime(self):
         return {"pid": 1} if self.on else None
@@ -29,6 +31,24 @@ class FakeOrca:
 
     def worktrees(self):
         return [dict(r) for r in self.rows]
+
+    def chats(self, worktree):
+        return list(self.said.get(worktree, {}))
+
+    def is_empty(self, chat):
+        return not any(chats.get(chat) for chats in self.said.values())
+
+    def start_chat(self, worktree):
+        self.said.setdefault(worktree, {})["new"] = []
+        return "new"
+
+    def end_chat(self, chat):
+        self.calls.append(("end", chat))
+        for chats in self.said.values():
+            chats.pop(chat, None)
+
+    def show(self, worktree, chat=""):
+        self.calls.append(("show", worktree, chat))
 
     def __call__(self, *args):
         self.calls.append(args)
@@ -59,7 +79,8 @@ class Case(unittest.TestCase):
 
     def board(self, *rows):
         self.orca = FakeOrca(*rows)
-        board = ob.Board(self.dir, self.orca, self.orca)
+        self.window = {"old"}
+        board = ob.Board(self.dir, self.orca, self.orca, lambda: set(self.window))
         board.refresh()
         return board
 
@@ -181,6 +202,59 @@ class TestBoard(Case):
     def test_an_app(self):
         change = self.board().add("android-app://com.example.app", "Example")
         self.assertEqual((change["name"], change["address"]), ("Example", "android-app://com.example.app"))
+
+    def test_opens_the_chat_that_matters(self):
+        chats = [{"state": "done", "stateStartedAt": 9, "orcaSessionId": "late"}, {"state": "working", "stateStartedAt": 1, "orcaSessionId": "busy"},
+                 {"state": "waiting", "parentPaneKey": "p", "orcaSessionId": "helper"}]
+        board = self.board(row("a", agents=chats), row("b", agents=chats[:1]), row("c"))
+        for key in "abc":
+            board.open(f"id:{key}")
+        self.assertEqual(self.orca.calls, [("show", "id:a", "busy"), ("show", "id:b", "late"), ("show", "id:c", "new")])
+        with self.assertRaises(ob.OrcaError):
+            board.open("id:gone")
+
+    def test_shows_the_card_again_in_a_new_window(self):
+        board, before = self.board(row("a")), {"old"}
+        for windows, shown in (([{"old"}] * 4, 0), ([{"old"}, {"old", "n"}, set(), {"n"}, {"n", "m"}, {"n", "m"}], 5)):
+            self.orca.calls, left = [], list(windows)
+            board.browser = lambda: left.pop(0) if len(left) > 1 else left[0]
+            with unittest.mock.patch.object(ob, "FOLLOW_SEC", 0.3):
+                board._follow(board.opened, before, "id:a", "c", pause=0.01)
+            self.assertEqual(self.orca.calls, [("show", "id:a", "c")] * shown)
+        self.orca.calls = []
+        board._follow(board.opened - 1, before, "id:a", "c", pause=0.01)      # another card was opened since
+        self.assertEqual(self.orca.calls, [])
+
+    def test_connections_of_the_browser(self):
+        (self.dir / "tcp").write_text("sl local remote st\n0: 0100007F:C000 0100007F:1B59 01\n1: 0100007F:1B59 0100007F:C000 01\n"
+                                      "2: 0100007F:C002 0100007F:1B59 06\n")
+        self.assertEqual(ob.browser_links(self.dir / "tcp"), {"0100007F:C000"})
+
+    def test_starts_only_one_chat(self):
+        board = self.board(row("a"), row("b"))
+        self.orca.said["id:b"] = {"old": ["hello"]}
+        for key in "aab":
+            board.open(f"id:{key}")
+        self.assertEqual([c[2] for c in self.orca.calls], ["new", "new", "old"])
+        self.assertEqual(self.orca.said["id:a"], {"new": []})
+
+    def test_takes_back_a_card_with_an_empty_chat(self):
+        board = self.board()
+        change = board.add("https://a.example/x", "X")
+        board.open(change["key"])
+        board.remove(change["key"])
+        self.assertEqual((self.orca.rows, self.orca.said[change["key"]]), ([], {}))
+        self.assertLess(self.orca.calls.index(("end", "new")), next(i for i, c in enumerate(self.orca.calls) if "--force" in c))
+
+    def test_keeps_a_card_with_a_conversation(self):
+        board = self.board()
+        change = board.add("https://a.example/x", "X")
+        self.orca.said[change["key"]] = {"empty": [], "talk": ["hello"]}
+        with self.assertRaises(ob.OrcaError) as refused:
+            board.remove(change["key"])
+        self.assertEqual(str(refused.exception), ob.IN_USE)
+        self.assertEqual((len(self.orca.rows), len(self.orca.said[change["key"]])), (1, 2))
+        self.assertFalse(any("--force" in c or c[0] == "end" for c in self.orca.calls))
 
     def test_no_address(self):
         for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb", "android-app://a/b;c"):
@@ -361,6 +435,22 @@ class TestLink(Case):
             with self.subTest(answer), self.assertRaises(ob.LinkError):
                 (self.dir / "s").unlink(missing_ok=True)
                 self.serve([[answer]]).worktrees()
+
+    def test_shows_a_chat_in_the_browser(self):
+        ok, gone = b'{"ok":true,"result":{}}\n', b'{"ok":false,"error":{"message":"tab_not_found"}}\n'
+        self.serve([[ok, gone]]).show("id:a", "c")
+        self.assertEqual([(a["method"], a["params"]) for a in self.asked], [
+            ("worktree.activate", {"worktree": "id:a", "navigation": "clients"}),
+            ("session.tabs.activate", {"worktree": "id:a", "tabId": "agent-session:c", "navigation": "clients"})])
+
+    def test_empty_means_that_orca_says_so(self):
+        for answer, empty in ((b'{"entries":[]}', True), (b'{"entries":[{}]}', False), (b'{}', False)):
+            (self.dir / "s").unlink(missing_ok=True)
+            self.assertEqual(self.serve([[b'{"ok":true,"result":' + answer + b'}\n']]).is_empty("c"), empty)
+
+    def test_a_refused_workspace_is_an_error(self):
+        with self.assertRaises(ob.OrcaError):
+            self.serve([[b'{"ok":false,"error":{"message":"selector_not_found"}}\n']]).show("id:a", "c")
 
     def test_token_only_goes_to_orca(self):
         link = self.serve([[b"{}\n"]], pid=os.getppid())
