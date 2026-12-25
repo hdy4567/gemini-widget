@@ -140,6 +140,13 @@ class Hooks(unittest.TestCase):
         self.assertNotIn("# mine", rules.read_text())
         self.assertEqual(len(json.loads(a.read_text())["hooks"]["PreToolUse"]), 2)
         self.assertIn("orca-governor", json.loads(b.read_text()))
+        call = json.loads(a.read_text())["hooks"]["PreToolUse"][1]["hooks"][0]["command"]
+        said = json.dumps(self.claude("ls"))
+        env = {**os.environ, "GOVERNOR_STATE": self.dir.name}
+        self.assertEqual(subprocess.run(["sh", "-c", call], input=said, text=True, env=env).returncode, 0)
+        self.assertTrue(Path(self.dir.name, "log.jsonl").exists())
+        (g.APP / "governor.py").unlink()  # thrown away without uninstalling
+        self.assertEqual(subprocess.run(["sh", "-c", call], input=said, text=True, env=env).returncode, 0)
         g.install(False)
         self.assertEqual((json.loads(a.read_text()), json.loads(b.read_text())), tuple(map(json.loads, old)))
 

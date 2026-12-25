@@ -296,7 +296,8 @@ def hook(ai, event):
 
 # ------------------------------------------------------------------ for the user
 def hooks_of(ai):
-    call = f"/usr/bin/python3 -I {shlex.quote(str(APP / 'governor.py'))} hook {ai}"
+    file = shlex.quote(str(APP / "governor.py"))
+    call = f"[ ! -f {file} ] || /usr/bin/python3 -I {file} hook {ai}"  # without the file Python would say 2, which blocks every command
     def on(tool, event, timeout):
         return [{"matcher": tool, "hooks": [{"type": "command", "command": f"{call} {event}", "timeout": timeout}]}]
     if ai == "claude":
