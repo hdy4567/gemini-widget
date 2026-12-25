@@ -34,6 +34,8 @@ PORT = 7010
 WAIT_SEC = 25
 POLL_SEC = 2                    # while the open connection to Orca works,
 SLOW_SEC = 60                   # otherwise each read starts the `orca` command
+BROWSER_PORT = 7001             # where orca-web-bridge passes on the connections of Orca's browser window
+FOLLOW_SEC = 10                 # how long a card that was opened may wait for a new browser window
 CLOSED_SEC = 5                  # how often to look whether Orca was started: only reads a file
 HOME = Path.home()
 DATA = Path(os.environ.get("ORCA_BOARD_DATA") or HOME / ".local/share/orca-board")
@@ -177,6 +179,12 @@ class Link:
         self._token = runtime["authToken"]
 
 
+def browser_links(table="/proc/net/tcp"):
+    """The open connections of Orca's browser window. A window that was loaded again has none of the old ones."""
+    rows = (line.split() for line in Path(table).read_text().splitlines()[1:])
+    return {r[1] for r in rows if int(r[2].split(":")[1], 16) == BROWSER_PORT and r[3] == "01"}
+
+
 # ------------------------------------------------------------------ changes: the `orca` command
 def run_cli(*args):
     """Runs `orca <args> --json` and returns its result."""
@@ -283,8 +291,9 @@ def same(a, b):
 class Board:
     """The board, the items waiting for it, and the projects that exist only because of the widget."""
 
-    def __init__(self, data=DATA, link=None, run=run_cli):
-        self.data, self.link, self.run = Path(data), link or Link(), run
+    def __init__(self, data=DATA, link=None, run=run_cli, browser=browser_links):
+        self.data, self.link, self.run, self.browser = Path(data), link or Link(), run, browser
+        self.opened = 0                                   # counts, so that only the last card is followed
         self.busy = threading.RLock()                     # reads and changes take turns
         self.online, self.live = False, False
         self.cards, self.bots = [], []
@@ -529,11 +538,37 @@ class Board:
             with self.busy:                               # the connection takes one question at a time
                 self.refresh()
                 card = self._find(key)
+                before = self.browser()
                 try:
-                    self.link.show(card["key"], card["chat"] or self._any_chat(card["key"]))
+                    chat = card["chat"] or self._any_chat(card["key"])
+                    self.link.show(card["key"], chat)
                 except LinkError:
                     raise OrcaClosed("no connection") from None
+                self.opened += 1
+                threading.Thread(target=self._follow, args=(self.opened, before, card["key"], chat), daemon=True).start()
         return {}
+
+    def _follow(self, turn, before, key, chat, pause=0.5):
+        """
+        Shows the card once more if the browser window is loaded again. Chrome does that when the widget brings Orca to
+        the front, and the first request then went to the window that is gone. Nothing tells when the new one listens,
+        so it is asked until its connections have stopped changing.
+        """
+        end, seen, calm = time.monotonic() + FOLLOW_SEC, before, 0
+        while time.monotonic() < end and calm < 3:
+            time.sleep(pause)
+            now = self.browser()
+            if not now or now & before:                   # still the old window, or none
+                continue
+            calm, seen = calm + 1 if now == seen else 0, now
+            with self.busy:
+                if turn != self.opened:
+                    return
+                try:
+                    self.link.show(key, chat)
+                except (LinkError, OrcaError) as e:
+                    print(f"card not shown again: {e}", flush=True)
+                    return
 
 
 # ------------------------------------------------------------------ Android, over wireless debugging

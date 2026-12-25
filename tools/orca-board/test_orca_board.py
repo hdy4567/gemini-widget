@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -78,7 +79,8 @@ class Case(unittest.TestCase):
 
     def board(self, *rows):
         self.orca = FakeOrca(*rows)
-        board = ob.Board(self.dir, self.orca, self.orca)
+        self.window = {"old"}
+        board = ob.Board(self.dir, self.orca, self.orca, lambda: set(self.window))
         board.refresh()
         return board
 
@@ -210,6 +212,23 @@ class TestBoard(Case):
         self.assertEqual(self.orca.calls, [("show", "id:a", "busy"), ("show", "id:b", "late"), ("show", "id:c", "new")])
         with self.assertRaises(ob.OrcaError):
             board.open("id:gone")
+
+    def test_shows_the_card_again_in_a_new_window(self):
+        board, before = self.board(row("a")), {"old"}
+        for windows, shown in (([{"old"}] * 4, 0), ([{"old"}, {"old", "n"}, set(), {"n"}, {"n", "m"}, {"n", "m"}], 5)):
+            self.orca.calls, left = [], list(windows)
+            board.browser = lambda: left.pop(0) if len(left) > 1 else left[0]
+            with unittest.mock.patch.object(ob, "FOLLOW_SEC", 0.3):
+                board._follow(board.opened, before, "id:a", "c", pause=0.01)
+            self.assertEqual(self.orca.calls, [("show", "id:a", "c")] * shown)
+        self.orca.calls = []
+        board._follow(board.opened - 1, before, "id:a", "c", pause=0.01)      # another card was opened since
+        self.assertEqual(self.orca.calls, [])
+
+    def test_connections_of_the_browser(self):
+        (self.dir / "tcp").write_text("sl local remote st\n0: 0100007F:C000 0100007F:1B59 01\n1: 0100007F:1B59 0100007F:C000 01\n"
+                                      "2: 0100007F:C002 0100007F:1B59 06\n")
+        self.assertEqual(ob.browser_links(self.dir / "tcp"), {"0100007F:C000"})
 
     def test_starts_only_one_chat(self):
         board = self.board(row("a"), row("b"))
