@@ -93,7 +93,7 @@ def kind_of_script(file):
     text = text_of(file)
     if file.endswith(".sh"):
         return kind_of(re.sub(r"(?m)^\s*#.*$", "", text), os.path.dirname(file), deep=False)
-    return "screen" if "adb" in text and TOUCHES.search(text) and os.path.realpath(file) != __file__ else "light"
+    return "screen" if "adb" in text and TOUCHES.search(text) and os.path.basename(file) != "governor.py" else "light"  # names them itself
 
 
 # ------------------------------------------------------------------ how the computer is doing

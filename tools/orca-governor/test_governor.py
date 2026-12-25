@@ -33,6 +33,8 @@ class Kinds(unittest.TestCase):
             Path(d, "desk.sh").write_text("adb shell dumpsys activity service SystemUIService WMShell desktopmode $*\n")
             self.assertEqual(g.kind_of("bash desk.sh getDeskIds 0", d), "light")
             self.assertEqual(g.kind_of("bash desk.sh removeDesk 7", d), "screen")
+            Path(d, "governor.py").write_text(Path(g.__file__).read_text())  # another copy of itself
+            self.assertEqual(g.kind_of("python3 governor.py install", d), "light")
             self.assertEqual(g.kind_of("sh n.sh; bash gone.sh", d), "light")
 
 
