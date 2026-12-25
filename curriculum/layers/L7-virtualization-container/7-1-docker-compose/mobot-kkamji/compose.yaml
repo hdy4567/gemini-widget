@@ -1,0 +1,26 @@
+# 브로커 + DB + 수집 API.  켜기: docker compose up -d --build --wait   끄기: docker compose down
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    # TODO: 꺼지면 다시 켜지게 한다
+    ports: ["1883:1883"]                  # TODO: 이 PC 에서만 접속되게 바꾼다
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: factory
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-practice-only}
+    # TODO: db-data 볼륨을 /var/lib/postgresql/data 에 붙인다. 안 붙이고 docker compose down 을 하면?
+    # TODO: healthcheck 로 DB 가 준비됐는지 2초마다 확인한다  (키워드: pg_isready)
+
+  api:
+    build: .
+    ports: ["8080:8080"]                  # TODO: 이 PC 에서만 접속되게 바꾼다
+    environment:
+      MQTT_HOST: mqtt
+      DB_CONNECTION: Host=db;Database=factory;Username=postgres;Password=${DB_PASSWORD:-practice-only}
+    # TODO: DB 가 '준비된' 뒤에 시작하게 한다  (키워드: depends_on, condition)
+
+# TODO: 위에서 쓴 볼륨을 여기에 선언한다
