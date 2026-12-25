@@ -10,6 +10,7 @@ import android.graphics.Region
 import android.hardware.display.DisplayManager
 import android.os.Parcel
 import android.os.Parcelable
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.DragEvent
@@ -64,6 +65,7 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     /** What lies on the widget; null until it is known. */
     private var covers: List<Rect>? = null
     private var panel: ComposeView? = null
+    private var shown = false
     private var drop: OrcaDrop? = null
 
     /** A drop that was faster than the panel. */
@@ -71,6 +73,9 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     private var inside = false
     private var at = 0 to 0
     private var dropped = false
+
+    /** When something came over the widget, for the log. */
+    private var since = 0L
     private val rest = Runnable { rest() }
 
     private val params = WindowParams(
@@ -98,10 +103,13 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     override fun onDragEvent(e: DragEvent): Boolean {
         when (e.action) {
             DragEvent.ACTION_DRAG_STARTED -> return start(e)
-            DragEvent.ACTION_DRAG_ENTERED -> inside = true
+            DragEvent.ACTION_DRAG_ENTERED -> {
+                inside = true
+                since = SystemClock.uptimeMillis()
+            }
             DragEvent.ACTION_DRAG_LOCATION -> {
                 at = (params.x + e.x).toInt() to (params.y + e.y).toInt()
-                if (search == null) ask() else if (covers != null) show()
+                if (search == null) ask() else if (free) show()
                 drop?.move(e.x / density)
             }
             DragEvent.ACTION_DRAG_EXITED -> {
@@ -122,6 +130,9 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
         }
         return true
     }
+
+    /** The widget can be seen where the pointer is; false until that is known. The system hears of [makeWay] a little later. */
+    private val free get() = covers?.none { it.contains(at.first, at.second) } == true
 
     private val isIcon get() = about?.hasMimeType(APP_ICON) == true
 
@@ -151,26 +162,31 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     /**
      * Something is held over the widget's place, for the first time in this drag. Where another window lies on the widget
      * the original doesn't answer, and so this one isn't there either, until the panel is shown above everything else.
+     * The panel is made ready while the VM looks, because each takes about as long as the other.
      */
     private fun ask() {
         val spot = from
         val window = Windows.open[Kind.ORCA]
         val asked = App.scope.async { if (window == null || spot != null) DragPermit.look(spot, covers = window == null) else null }
         search = asked
+        prepare()
         App.scope.launch {
             val home = withTimeoutOrNull(PATIENCE) { asked.await() }
             if (search !== asked || dropped) return@launch
-            if (spot != null && home != null && home.app == null) return@launch resize(Bounds(0, 0, 1, 1), touchable = false) // a folder
+            if (spot != null && home != null && home.app == null) { // a folder
+                clear()
+                return@launch resize(Bounds(0, 0, 1, 1), touchable = false)
+            }
             if (isIcon) items = home?.app?.let(::listOf) ?: read(held, about)
             covers = home?.covers.orEmpty()
             place()?.let { if (it != rect) resize(it, touchable = true) } // the widget was moved
             makeWay()
-            if (inside && rect.has(at) && covers!!.none { it.contains(at.first, at.second) }) show() // the pointer may rest
+            if (inside && rect.has(at) && free) show() else clear() // the pointer may rest
         }
     }
 
     private fun makeWay() {
-        val hidden = covers.orEmpty().takeIf { panel == null && it.isNotEmpty() }
+        val hidden = covers.orEmpty().takeIf { !shown && it.isNotEmpty() }
         rootSurfaceControl?.setTouchableRegion(hidden?.let {
             Region(0, 0, params.width, params.height).apply {
                 it.forEach { r -> op(r.left - params.x, r.top - params.y, r.right - params.x, r.bottom - params.y, Region.Op.DIFFERENCE) }
@@ -187,10 +203,9 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
             about?.hasMimeType(TAB) == true -> items.let { tabs -> { it.drop { tabs.map { tab -> tab.copy(name = DragPermit.titleOf(tab.address)) } } } }
             else -> items.let { all -> { it.drop(all) } }
         }
-        drop?.let(act) ?: run {
-            late = act
-            show()
-        }
+        if (drop == null) late = act
+        show()
+        drop?.let(act)
     }
 
     /** The system leaves the picture under the pointer to a window with this mark, where it would stay for seconds. */
@@ -236,24 +251,37 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
     // ---------------------------------------------------------------- the window
     private fun place(): Bounds? = Windows.open[Kind.ORCA]?.bounds() ?: Orca.widgetPlace?.takeIf { OrcaService.placed(context) }
 
-    private fun show() {
+    /** Composes the panel, but doesn't show it yet. */
+    private fun prepare() {
         if (panel != null) return
         panel = ComposeView(context).also {
+            it.visibility = INVISIBLE
             it.setContent {
                 OrcaPanel(this) { ready ->
                     drop = ready
-                    late?.invoke(ready) ?: if (inside) ready.enter(label()) else Unit
+                    late?.invoke(ready) ?: if (shown && inside) ready.enter(label()) else Unit
                     late = null
                 }
             }
             addView(it, LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
+    }
+
+    private fun show() {
+        if (shown) return
+        prepare()
+        shown = true
+        panel?.visibility = VISIBLE
+        if (inside) drop?.enter(label())
         makeWay()
+        val from = since
+        viewTreeObserver.registerFrameCommitCallback { Log.i("orca", "whale after ${SystemClock.uptimeMillis() - from} ms") }
     }
 
     private fun clear() {
         removeAllViews()
         panel = null
+        shown = false
         drop = null
         late = null
         makeWay()
