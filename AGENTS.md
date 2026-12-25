@@ -9,6 +9,7 @@ android/adbport/    Googlebook용 별도 앱: 무선 디버깅 포트 위젯 —
 widgets/            Windows 데스크톱 위젯 (Python/Tkinter) — 자세한 설명은 widgets/README.md
 tools/notebooklm/   NotebookLM MCP/CLI 세팅
 tools/orca-board/   Orca 홈 화면 위젯에 보드를 전하는 Linux VM 서비스 — 자세한 설명은 tools/orca-board/README.md
+tools/orca-governor/ AI가 명령을 실행하기 직전에 VM·기기 상태를 확인하는 훅 (시험 중) — 자세한 설명은 tools/orca-governor/README.md
 ai-skills/          개인 AI 에이전트 스킬 모음 (등록: ai-skills\skillsetup.ps1)
 ```
 

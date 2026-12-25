@@ -1,0 +1,73 @@
+# The numbers and answers live here, not in the code: edit this file, or point `governor.py rules <file>` at another one.
+# It is read anew for every command, so a change counts at once.
+label = "googlebook - (로직 임시)"
+version = 1
+
+# The first rule whose `when` fits decides. What a `when` can ask for:
+#   kind          heavy (builds, tests, converters) | screen (touches the device's screen)
+#   cpu_wait      % of the last 10 s in which something in the VM waited for a CPU
+#   mem_free_mb   memory the VM can still give away
+#   android_load  how many programs want a CPU on the Android side          (only with wireless debugging)
+#   user_idle     seconds since the user last touched the device            (only with wireless debugging)
+#   systemui_age  seconds since Android's screen manager last started       (only with wireless debugging)
+#   phone         ok | off (no wireless debugging) | silent (connected, but no answer)
+# A value that isn't known fits no rule.
+# do = run (with `cores`), wait (up to `seconds`, then `then`: run or deny), deny
+
+[[rule]]
+name = "systemui_down"
+when = { kind = "screen", systemui_age = "<120" }
+do = "deny"
+say = "화면 관리(SystemUI)가 2분 안에 다시 시작됐습니다. 앞선 화면 시험이 죽였는지 logcat의 am_crash부터 확인하세요."
+
+[[rule]]
+name = "phone_silent"
+when = { kind = "screen", phone = "silent" }
+do = "deny"
+say = "기기가 답하지 않아 사용 중인지 알 수 없습니다."
+
+[[rule]]
+name = "phone_off"
+when = { kind = "screen", phone = "off" }
+do = "deny"
+say = "기기에 연결되지 않아 사용 중인지 알 수 없습니다. `adb connect`만 따로 먼저 실행한 뒤 다시 시도하세요."
+
+[[rule]]
+name = "user_busy"
+when = { kind = "screen", user_idle = "<20" }
+do = "wait"
+seconds = 90
+then = "deny"
+say = "사용자가 기기를 쓰고 있어 화면 시험을 미뤘습니다. 화면이 필요 없는 일을 먼저 하고 나중에 다시 시도하세요."
+
+[[rule]]
+name = "low_memory"
+when = { kind = "heavy", mem_free_mb = "<500" }
+do = "wait"
+seconds = 60
+then = "run"
+cores = 1
+
+[[rule]]
+name = "cpu_full"
+when = { kind = "heavy", cpu_wait = ">=30" }
+do = "run"
+cores = 1
+
+[[rule]]
+name = "cpu_busy"
+when = { kind = "heavy", cpu_wait = ">=10" }
+do = "run"
+cores = 2
+
+[[rule]]
+name = "android_busy"
+when = { kind = "heavy", android_load = ">=8" }
+do = "run"
+cores = 2
+
+[[rule]]
+name = "normal"
+when = { kind = "heavy" }
+do = "run"
+cores = 4
