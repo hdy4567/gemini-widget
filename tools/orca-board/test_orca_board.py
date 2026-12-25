@@ -30,6 +30,9 @@ class FakeOrca:
     def worktrees(self):
         return [dict(r) for r in self.rows]
 
+    def show(self, worktree, chat=""):
+        self.calls.append(("show", worktree, chat))
+
     def __call__(self, *args):
         self.calls.append(args)
         if self.fail:
@@ -181,6 +184,16 @@ class TestBoard(Case):
     def test_an_app(self):
         change = self.board().add("android-app://com.example.app", "Example")
         self.assertEqual((change["name"], change["address"]), ("Example", "android-app://com.example.app"))
+
+    def test_opens_the_chat_that_matters(self):
+        chats = [{"state": "done", "stateStartedAt": 9, "orcaSessionId": "late"}, {"state": "working", "stateStartedAt": 1, "orcaSessionId": "busy"},
+                 {"state": "waiting", "parentPaneKey": "p", "orcaSessionId": "helper"}]
+        board = self.board(row("a", agents=chats), row("b", agents=chats[:1]), row("c"))
+        for key in "abc":
+            board.open(f"id:{key}")
+        self.assertEqual(self.orca.calls, [("show", "id:a", "busy"), ("show", "id:b", "late"), ("show", "id:c", "")])
+        with self.assertRaises(ob.OrcaError):
+            board.open("id:gone")
 
     def test_no_address(self):
         for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb", "android-app://a/b;c"):
@@ -361,6 +374,17 @@ class TestLink(Case):
             with self.subTest(answer), self.assertRaises(ob.LinkError):
                 (self.dir / "s").unlink(missing_ok=True)
                 self.serve([[answer]]).worktrees()
+
+    def test_shows_a_chat_in_the_browser(self):
+        ok, gone = b'{"ok":true,"result":{}}\n', b'{"ok":false,"error":{"message":"tab_not_found"}}\n'
+        self.serve([[ok, gone]]).show("id:a", "c")
+        self.assertEqual([(a["method"], a["params"]) for a in self.asked], [
+            ("worktree.activate", {"worktree": "id:a", "navigation": "clients"}),
+            ("session.tabs.activate", {"worktree": "id:a", "tabId": "agent-session:c", "navigation": "clients"})])
+
+    def test_a_refused_workspace_is_an_error(self):
+        with self.assertRaises(ob.OrcaError):
+            self.serve([[b'{"ok":false,"error":{"message":"selector_not_found"}}\n']]).show("id:a", "c")
 
     def test_token_only_goes_to_orca(self):
         link = self.serve([[b"{}\n"]], pid=os.getppid())

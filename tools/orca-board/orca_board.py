@@ -2,7 +2,7 @@
 """
 Orca's workspace board for the Googlebook widget (android/). Runs in the VM, where Orca runs.
 
-    Android widget ── http://127.0.0.1:7010 ──> this ══ Orca's local socket (reading) / `orca` command (changes)
+    Android widget ── http://127.0.0.1:7010 ──> this ══ Orca's local socket (reading, opening) / `orca` command (changes)
 
 The rules are those of widgets/orca_bridge.py and orca_link.py; look there for the reasons. What differs:
 - Android reaches a port of the VM under its own 127.0.0.1, and so can every other app and web page there.
@@ -60,9 +60,9 @@ class LinkError(Exception):
     """The board can't be read over the socket right now."""
 
 
-# ------------------------------------------------------------------ reading: Orca's socket
+# ------------------------------------------------------------------ reading and opening: Orca's socket
 class Link:
-    """One open connection that only ever asks for `worktree.ps`."""
+    """One open connection, for `worktree.ps` and for what the `orca` command can't do."""
 
     def __init__(self, runtime_file=RUNTIME_FILE, timeout=5.0):
         self.runtime_file, self.timeout = Path(runtime_file), timeout
@@ -86,24 +86,47 @@ class Link:
         self._token = ""
 
     def worktrees(self):
+        return self._again(self._read)
+
+    def show(self, worktree, chat=""):
+        """
+        Switches the browser window to a workspace and to one of its chats. `orca worktree activate` only reaches the
+        window of the desktop app, which nobody sees here: Orca runs as a server for the browser.
+        """
+        self._again(lambda: self._ask("worktree.activate", {"worktree": worktree, "navigation": "clients"}))
+        if chat:
+            try:
+                self._ask("session.tabs.activate", {"worktree": worktree, "tabId": f"agent-session:{chat}", "navigation": "clients"})
+            except OrcaError as e:                        # closed in the meantime: the workspace is open all the same
+                print(f"chat not shown: {e}", flush=True)
+
+    def _again(self, job):
         reused = self._socket is not None
         try:
-            return self._read()
+            return job()
         except (LinkError, OSError, ValueError) as e:
             self.close()
             if reused:                                    # Orca drops idle connections: connect again, once
                 try:
-                    return self._read()
+                    return job()
                 except (LinkError, OSError, ValueError) as again:
                     self.close()
                     e = again
             raise LinkError(type(e).__name__) from None   # never the text: it could hold the request
 
     def _read(self):
+        try:
+            rows = self._ask("worktree.ps", {"limit": 1000}).get("worktrees")
+        except OrcaError:
+            rows = None
+        if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("worktreeId") for r in rows):
+            raise LinkError("unexpected answer")
+        return rows
+
+    def _ask(self, method, params):
         if self._socket is None:
             self._connect()
-        self._socket.sendall(json.dumps({"id": "board", "authToken": self._token, "method": "worktree.ps",
-                                         "params": {"limit": 1000}}).encode() + b"\n")
+        self._socket.sendall(json.dumps({"id": "board", "authToken": self._token, "method": method, "params": params}).encode() + b"\n")
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             line = self._lines.readline()
@@ -112,10 +135,9 @@ class Link:
             reply = json.loads(line)
             if "_keepalive" in reply:
                 continue
-            rows = (reply.get("result") or {}).get("worktrees") if reply.get("ok") is True else None
-            if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("worktreeId") for r in rows):
-                raise LinkError("unexpected answer")
-            return rows
+            if reply.get("ok") is not True:
+                raise OrcaError((reply.get("error") or {}).get("message") or "refused")
+            return reply.get("result") or {}
         raise LinkError("no answer in time")
 
     def _connect(self):
@@ -186,11 +208,15 @@ def key_of(row):
     return worktree_id if worktree_id.startswith("folder:") else f"id:{worktree_id}"
 
 
-def bot_of(row):
-    ai, working = ai_of(row)
-    agents = [a for a in row.get("agents") or [] if isinstance(a, dict)]
-    speaks = max(agents, default={}, key=lambda a: (
+def speaker_of(row):
+    """The agent to look at first: one that asks, else one at work, else the latest."""
+    agents = [a for a in row.get("agents") or [] if isinstance(a, dict) and not a.get("parentPaneKey")]
+    return max(agents, default={}, key=lambda a: (
         a.get("state") in ("waiting", "blocked"), a.get("state") == "working", a.get("stateStartedAt") or 0))
+
+
+def bot_of(row):
+    (ai, working), speaks = ai_of(row), speaker_of(row)
     return {"key": key_of(row), "name": row.get("bot") or row.get("displayName") or "", "ai": ai, "working": working,
             "words": words_of(speaks.get("lastAssistantMessage") or ""), "chat": speaks.get("orcaSessionId") or ""}
 
@@ -287,7 +313,7 @@ class Board:
         return {"key": key_of(row), "name": self._name(row, path), "path": path, "address": self._address(path) or path,
                 "status": status, "column": status if status in COLUMNS else FIRST_COLUMN,
                 "repo": row.get("repoId") or "", "order": row.get("sortOrder") or 0, "ai": ai, "working": working,
-                "bot": row.get("bot") or "",
+                "bot": row.get("bot") or "", "chat": speaker_of(row).get("orcaSessionId") or "",
                 "busy": any(row.get(k) for k in ("agents", "liveTerminalCount", "hasAttachedPty", "linkedItems",
                                                  "childWorktreeIds"))}
 
@@ -451,13 +477,19 @@ class Board:
             return {"name": card["name"]}
 
     def open(self, key):
-        """Switches Orca to a card's workspace, or to the conversation in which a bot spoke last."""
+        """Switches Orca to a card's workspace and its chat, or to the conversation in which a bot spoke last."""
         bot = next((b for b in self.bots if b["key"] == key), None)
         if bot:
             if bot["chat"]:
                 self.run("bot", "chats", "open", bot["chat"], "--bot", bot["name"], "--focus")
-        elif not key.startswith("folder:"):               # the command can't do it for Orca's own folder workspaces
-            self.run("worktree", "activate", "--worktree", self._find(key)["key"])
+        elif not key.startswith("folder:"):               # Orca can't do it for its own folder workspaces
+            with self.busy:                               # the connection takes one question at a time
+                self.refresh()
+                card = self._find(key)
+                try:
+                    self.link.show(card["key"], card["chat"])
+                except LinkError:
+                    raise OrcaClosed("no connection") from None
         return {}
 
 
