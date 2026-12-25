@@ -16,7 +16,7 @@ from tkinter import filedialog
 from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont
 import photos_client
 import logger
-import desktop_pin
+from desktop_pin import DesktopPinMixin
 import app_paths
 import layout
 import single_instance
@@ -47,11 +47,13 @@ COLOR_TEXT_MAIN = "#eceff4"
 COLOR_TEXT_MUTED = "#9aa5b1"
 
 
-class PhotoWidget(ResizeGripMixin):
+class PhotoWidget(ResizeGripMixin, DesktopPinMixin):
+    PIN_COLORS = (COLOR_PRIMARY, COLOR_TEXT_MUTED)
+
     def __init__(self, root: tk.Tk):
         self.root = root
         self.settings = self.load_settings()
-        self.always_on_top = self.settings.get("always_on_top", True)
+        self._load_pin()
         self.interval_sec = self.settings.get("interval_sec", 10)
         self.folder_path = self.settings.get("folder_path", "")
         self.shape = self.settings.get("shape", "rounded")
@@ -59,9 +61,6 @@ class PhotoWidget(ResizeGripMixin):
         self.widget_width = max(180, min(800, int(self.settings.get("width", def_w))))
         self.widget_height = max(140, min(600, int(self.settings.get("height", def_h))))
         self.paused = False
-        self.desktop_pinned = self.settings.get("desktop_pinned", True)
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
 
         self.picker_client = photos_client.GooglePhotosPickerClient()
         self.image_paths = []
@@ -222,17 +221,12 @@ class PhotoWidget(ResizeGripMixin):
         tk.Button(self.header, text="✕", command=self.hide_to_tray, **btn_cfg).pack(side="right", padx=(0, 3), pady=2)
         tk.Button(self.header, text="—", command=self.hide_to_tray, **btn_cfg).pack(side="right", pady=2)
         self.btn_pin = tk.Button(self.header, text="📌", command=self.toggle_pin, **btn_cfg)
-        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else "#8892a4")
+        self.btn_pin.config(fg=COLOR_PRIMARY if self.always_on_top else COLOR_TEXT_MUTED)
         self.btn_pin.pack(side="right", pady=2)
         tk.Button(self.header, text="☁️", command=self.start_google_photos_picker, **btn_cfg).pack(side="right", pady=2)
         self.btn_design = tk.Button(self.header, text="🎨", command=self.show_design_menu, **btn_cfg)
         self.btn_design.pack(side="right", pady=2)
-        self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **btn_cfg)
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else "#8892a4")
-        self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
-
-        if self.desktop_pinned:
-            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
+        self._build_desktop_pin_button(self.header, btn_cfg, padx=(3, 0), pady=2)
 
         # Compact Floating Bottom Playback Pill
         self.bottom = tk.Frame(self.card, bg=PILL_BG, highlightbackground="#2d3545", highlightthickness=1)
@@ -381,20 +375,9 @@ class PhotoWidget(ResizeGripMixin):
         self.save_settings()
         self.status_lbl.config(text=f"디자인: {shape}")
 
-    def toggle_desktop_pin(self):
-        self.desktop_pinned = not self.desktop_pinned
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
-            self.root.attributes("-topmost", False)
-            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
-        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
-        if not ok and self.desktop_pinned:
-            self.desktop_pinned = False
-            self.status_lbl.config(text="WorkerW 고정 실패")
-            return
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        self.status_lbl.config(text="바탕화면 고정됨 (이동 잠금)" if self.desktop_pinned else "고정 해제됨")
-        self.save_settings()
+    def _tell_desktop_pin(self, failed: bool):
+        self.status_lbl.config(text="WorkerW 고정 실패" if failed else
+                               "바탕화면 고정됨 (이동 잠금)" if self.desktop_pinned else "고정 해제됨")
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
