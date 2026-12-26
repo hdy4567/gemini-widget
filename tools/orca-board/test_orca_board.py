@@ -21,6 +21,7 @@ class FakeOrca:
     """Stands in for both the socket and the command."""
     def __init__(self, *rows):
         self.rows, self.on, self.calls, self.fail = list(rows), True, [], None
+        self.hidden, self.asked = set(), 0                # projects that are no rows; how often the projects were read
         self.said = {}                                    # {workspace: {chat: what was said}}
 
     def runtime(self):
@@ -31,6 +32,12 @@ class FakeOrca:
 
     def worktrees(self):
         return [dict(r) for r in self.rows]
+
+    def projects(self):
+        self.asked += 1
+        if self.fail:
+            raise self.fail
+        return {r["path"] for r in self.rows} | self.hidden
 
     def chats(self, worktree):
         return list(self.said.get(worktree, {}))
@@ -255,6 +262,36 @@ class TestBoard(Case):
         self.assertEqual(str(refused.exception), ob.IN_USE)
         self.assertEqual((len(self.orca.rows), len(self.orca.said[change["key"]])), (1, 2))
         self.assertFalse(any("--force" in c or c[0] == "end" for c in self.orca.calls))
+
+    def test_tidies_up_after_a_removal_in_orca(self):
+        board = self.board(row("home"))
+        for name in "abc":
+            board.add(f"https://{name}.example/", name)
+        notes = {c["name"]: Path(c["path"]) for c in board.cards if c["name"] in "abc"}
+        self.orca.asked = 0
+        board.refresh()
+        self.assertEqual(self.orca.asked, 0)                                  # nothing is gone
+        (notes["b"] / "mine.txt").write_text("x")
+        self.orca.hidden = {str(notes["c"])}
+        self.orca.rows, rows = self.orca.rows[:1], self.orca.rows
+        self.orca.fail = ob.LinkError("x")
+        board.refresh()
+        self.assertTrue(notes["a"].exists())                                  # not without asking
+        self.orca.fail = None
+        board.refresh()
+        self.assertEqual([notes[n].exists() for n in "abc"], [False, True, True])
+        self.assertTrue((notes["b"] / ob.NOTE).exists())
+        self.orca.asked = 0
+        board.refresh()
+        self.assertEqual(self.orca.asked, 0)                                  # not again while the board stays the same
+
+    def test_keeps_notes_while_orca_knows_no_projects(self):
+        board = self.board()
+        board.add("https://a.example/", "a")
+        note = Path(board.cards[0]["path"])
+        self.orca.rows = []
+        board.refresh()
+        self.assertTrue(note.exists())
 
     def test_no_address(self):
         for bad in ("", "hello", "javascript:alert(1)", "file:///etc/passwd", "--help", "../x", "/a\nb", "android-app://a/b;c"):

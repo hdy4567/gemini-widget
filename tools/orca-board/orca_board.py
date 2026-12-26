@@ -109,6 +109,10 @@ class Link:
             self.close()
             raise LinkError(type(e).__name__) from None
 
+    def projects(self):
+        """The folders of all projects. `worktree.ps` has an option for more rows, so what it leaves out may still exist."""
+        return {os.path.normpath(r["path"]) for r in self.ask("repo.list")["repos"]}
+
     def chats(self, worktree):
         """The chats that have a tab in a workspace. `worktree.ps` leaves out those in which nothing was said."""
         return [t["sessionId"] for t in self.ask("session.tabs.list", worktree=worktree).get("tabs") or []
@@ -293,6 +297,7 @@ class Board:
 
     def __init__(self, data=DATA, link=None, run=run_cli, browser=browser_links):
         self.data, self.link, self.run, self.browser = Path(data), link or Link(), run, browser
+        self._tidied = None                               # paths on the board when the notes were last compared with it
         self.opened = 0                                   # counts, so that only the last card is followed
         self.busy = threading.RLock()                     # reads and changes take turns
         self.online, self.live = False, False
@@ -336,6 +341,27 @@ class Board:
             homes = sorted((r for r in rows if r.get("botHome")), key=lambda r: r.get("createdAt") or 0)
             self.bots = [bot_of(r) for r in homes]
             self.cards = sorted((self._card(r) for r in rows if not r.get("botHome")), key=lambda c: -c["order"])
+            paths = {c["path"] for c in self.cards}
+            if self.live and paths != self._tidied and self._tidy(paths):
+                self._tidied = paths
+
+    def _tidy(self, paths):
+        """
+        Deletes the notes of cards that were removed in Orca, which leaves all files alone and doesn't say what is gone.
+        Only runs when the board has changed. True once that is done.
+        """
+        stray = [f for f in self._folders.glob("*/*") if str(f) not in paths and f.is_dir() and os.listdir(f) == [NOTE]]
+        if not stray:
+            return True
+        try:
+            known = self.link.projects()
+        except (LinkError, OrcaError, KeyError, TypeError) as e:
+            print(f"notes not tidied: {type(e).__name__}", flush=True)
+            return False
+        for folder in stray if known else []:             # none at all: Orca can't have read its projects yet
+            if str(folder) not in known:
+                self._delete_folder(str(folder))
+        return bool(known)
 
     def _card(self, row):
         path, (ai, working) = os.path.normpath(row["path"]), ai_of(row)
