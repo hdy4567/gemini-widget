@@ -109,6 +109,13 @@ class OrcaTest {
     }
 
     @Test
+    fun slimRowsGrowIntoTheRoomThatIsLeft() {
+        fun heightOf(rows: Int) = OrcaList(469, 469, 0, (1..rows).map { OrcaLine.Waiting(OrcaItem("n$it", "https://a.example/$it")) }).rowHeight
+        assertEquals("358 for the rows", listOf(41, 36, 35, 29, 23, 23), listOf(8, 9, 10, 12, 15, 30).map(::heightOf))
+        assertEquals("space around the icon", listOf(18, 20, 20, 22), listOf(23, 25, 36, 41).map(OrcaList::iconEdge))
+    }
+
+    @Test
     fun scrollsWhenTheListIsTooLong() {
         val lines = listOf(OrcaLine.Head("todo", 20, false)) + (1..20).map { OrcaLine.Waiting(OrcaItem("n$it", "https://a.example/$it")) }
         val list = OrcaList(320, 284, 0, lines)

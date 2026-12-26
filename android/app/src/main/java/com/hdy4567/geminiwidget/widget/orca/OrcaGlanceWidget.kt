@@ -367,7 +367,7 @@ private fun picture(address: String, file: Boolean) = OrcaIcons.of(address, file
 /** Opens the menu that the original has on the right mouse button. */
 @Composable
 private fun Icon(icon: ImageProvider, height: Int, menu: Action, robot: Int = -1) {
-    val edge = if (height == OrcaList.ROW_H) 22.dp else 16.dp
+    val edge = OrcaList.iconEdge(height).dp
     Box(GlanceModifier.width(edge + 17.dp).fillMaxHeight().clickable(menu), contentAlignment = Alignment.Center) {
         Box(GlanceModifier.size(edge + 2.dp), contentAlignment = Alignment.BottomEnd) {
             Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) { Image(icon, "메뉴", GlanceModifier.size(edge)) }
@@ -382,8 +382,8 @@ private fun RowScope.Names(name: String, address: String?, open: Action) {
     val (main, more) = name.split(" · ", limit = 2).let { it[0] to it.getOrNull(1) }
     Column(GlanceModifier.defaultWeight().fillMaxHeight().clickable(open), verticalAlignment = Alignment.CenterVertically) {
         Row {
-            Label(main, ROW_TEXT, 10.5f, bold = true)
-            if (more != null) Label(" · $more", ROW_SOFT, 10.5f)
+            Label(main, ROW_TEXT, 12f, bold = true)
+            if (more != null) Label(" · $more", ROW_SOFT, 12f)
         }
         if (address != null) Label(address, ROW_SOFT, 9f)
     }
@@ -395,14 +395,14 @@ private fun Tag(ai: Ai, idle: String = "") {
     Spacer(GlanceModifier.width(6.dp))
     if (ai.state == "asking") {
         Box(GlanceModifier.height(16.dp).padding(horizontal = 6.dp).background(ImageProvider(R.drawable.orca_call)), contentAlignment = Alignment.Center) {
-            Label(ai.label, PANEL, 8.5f, bold = true)
+            Label(ai.label, PANEL, 10f, bold = true)
         }
         return
     }
-    val dot = DOTS[ai.state] ?: return Label(idle, ROW_SOFT, 8.5f)
+    val dot = DOTS[ai.state] ?: return Label(idle, ROW_SOFT, 10f)
     Image(ImageProvider(R.drawable.orca_dot), null, GlanceModifier.size(6.dp), colorFilter = tint(dot))
     Spacer(GlanceModifier.width(4.dp))
-    Label(ai.label, ROW_TEXT, 8.5f)
+    Label(ai.label, ROW_TEXT, 10f)
 }
 
 private fun tint(color: Color) = ColorFilter.tint(ColorProvider(color))

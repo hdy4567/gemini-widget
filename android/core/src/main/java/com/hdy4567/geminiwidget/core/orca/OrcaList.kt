@@ -100,7 +100,12 @@ class OrcaList(val width: Int, val height: Int, bots: Int, val lines: List<OrcaL
     companion object {
         const val HEAD_H = 18
         const val ROW_H = 41
-        private val SLIM_H = 23..28
+
+        /** Up to 28 in the original. A small sharp screen needs more, so the rows grow into the room that is left. */
+        private val SLIM_H = 23..36
+
+        /** Edge of the icon in a row of [height]: a slim row has less of it, but always some space around it. */
+        fun iconEdge(height: Int) = if (height == ROW_H) 22 else (height - 5).coerceAtMost(20)
 
         /** The board from top to bottom. Little ever is in review, so that heading is only there when needed. */
         fun lines(board: OrcaBoard, waiting: List<OrcaItem>, folded: Set<String>, gone: Set<String>) = buildList {
