@@ -12,6 +12,9 @@ class OrcaBoard(
     /** What it was read from, to keep it over a restart. */
     val source: String = "",
 ) {
+    /** Some AI is at work, even if its card says that another one there waits for an answer. */
+    val working get() = cards.any { it.ai.working > 0 } || bots.any { it.ai.working > 0 }
+
     companion object {
         /** id: name, "move it there", how full the circle of its cards is. */
         val COLUMNS = linkedMapOf(

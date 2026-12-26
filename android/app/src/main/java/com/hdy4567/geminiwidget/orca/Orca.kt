@@ -109,19 +109,23 @@ object Orca {
 
     // ---------------------------------------------------------------- following
     private var following: Job? = null
+    private val awake = Awake(App.instance)
     private val wanted get() = key.isNotEmpty() && (Windows.open.containsKey(Kind.ORCA) || OrcaService.placed(App.instance))
 
     /**
      * Shows changes made in Orca within seconds, in the window and the widget alike. There is one request open that the
-     * VM only answers when something has changed, so this sleeps nearly all the time; with the screen off it asks nothing.
+     * VM only answers when something has changed, so this sleeps nearly all the time; with the screen off it only asks
+     * on while an AI works, to know when the computer may sleep.
      */
     fun follow(): Job = following?.takeIf { it.isActive } ?: App.scope.launch {
         var pause = 0L
         var drawn = hour
         DragPermit.askIfMissing()
+        awake.look(online && board.working) // the first answer can take a while: the board may still be the one it knows
         while (wanted) {
-            App.tick(pause)
+            App.tick(pause) { awake.held }
             pause = if (sync(wait = true)) 0 else min(60_000, pause * 2 + 5_000)
+            awake.look(online && board.working)
             if (reachable) DragPermit.askIfMissing()
             if (hour != drawn) { // a new sky
                 drawn = hour
