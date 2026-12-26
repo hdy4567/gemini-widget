@@ -27,7 +27,7 @@ class OrcaBoard(
             o.getJSONArray("cards").objects().map {
                 OrcaCard(
                     it.getString("key"), it.getString("name"), it.getString("address"), it.getString("column"),
-                    Ai(it.optString("ai"), it.optInt("working")), it.optString("bot"), it.optBoolean("removable"),
+                    Ai(it.optString("ai"), it.optInt("working")), it.optString("bot"), it.optBoolean("removable"), it.optBoolean("file"),
                 )
             },
             o.getJSONArray("bots").objects().map {
@@ -41,8 +41,10 @@ class OrcaBoard(
 
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
 
+/** [file]: the address is that of a file in the VM, not of a folder. */
 class OrcaCard(
     val key: String, val name: String, val address: String, val column: String, val ai: Ai, val bot: String, val removable: Boolean,
+    val file: Boolean = false,
 ) {
     val shortAddress get() = short(address)
 }
@@ -80,16 +82,16 @@ private fun short(address: String) = address.replace(Regex("^(https?://(www\\.)?
     .replace(Regex("^/home/[^/]+"), "~")
 
 /** A web address, a path in the VM or an Android app ([APP] and its package), on its way to the board. */
-data class OrcaItem(val name: String, val address: String) {
+data class OrcaItem(val name: String, val address: String, val file: Boolean = false) {
     val shortAddress get() = short(address)
 
-    fun toJson(): JSONObject = JSONObject().put("name", name).put("address", address)
+    fun toJson(): JSONObject = JSONObject().put("name", name).put("address", address).put("file", file)
 
     companion object {
         const val APP = "android-app://"
         private val WEB = Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE)
 
-        fun parse(o: JSONObject) = OrcaItem(o.getString("name"), o.getString("address"))
+        fun parse(o: JSONObject) = OrcaItem(o.getString("name"), o.getString("address"), o.optBoolean("file"))
 
         /** From shared or copied text: browsers send the address alone, with the title as [subject], or both in one text. */
         fun read(text: String?, subject: String? = null): OrcaItem? {

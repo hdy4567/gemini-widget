@@ -4,8 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
-import android.net.Uri
-import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document.MIME_TYPE_DIR
 import android.view.MotionEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -61,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -105,10 +105,11 @@ import com.hdy4567.geminiwidget.orca.Orca
 import com.hdy4567.geminiwidget.orca.OrcaActionActivity
 import com.hdy4567.geminiwidget.orca.OrcaPicker
 import com.hdy4567.geminiwidget.orca.Pick
-import com.hdy4567.geminiwidget.orca.canOpen
+import com.hdy4567.geminiwidget.orca.OrcaIcons
 import com.hdy4567.geminiwidget.orca.iconOf
 import com.hdy4567.geminiwidget.orca.installedApps
 import com.hdy4567.geminiwidget.orca.openAddress
+import com.hdy4567.geminiwidget.orca.pathOf
 import com.hdy4567.geminiwidget.widget.Widgets
 import com.hdy4567.geminiwidget.widget.orca.DOTS
 import com.hdy4567.geminiwidget.widget.orca.MAX_BOTS
@@ -279,9 +280,15 @@ fun OrcaPanel(host: WindowHost, onDropper: ((OrcaDrop) -> Unit)? = null) = BoxWi
     }
     LaunchedEffect(state) {
         if (state.alert) scenery.shake()
-        val card = board.cards.find { it.key == state.card } ?: return@LaunchedEffect
-        scenery.light(card.key)
-        if (card.column != DONE) v.scroll = now.reveal("row:${card.key}", v.scroll) // after ticking one off the list stays
+        for (card in board.cards.filter { it.key in state.cards }.asReversed()) { // the first one last, so it is certainly in view
+            scenery.light(card.key)
+            if (card.column != DONE) v.scroll = now.reveal("row:${card.key}", v.scroll) // after ticking one off the list stays
+        }
+    }
+    val before = remember { arrayOf(folded) }
+    LaunchedEffect(folded) {
+        (before[0] - folded + (folded - before[0])).singleOrNull()?.let { v.scroll = now.revealSection(it, v.scroll) }
+        before[0] = folded
     }
     LaunchedEffect(scenery.wakes) { scenery.run({ Orca.online }, { Orca.waiting.isNotEmpty() }) }
     LaunchedEffect(hover.shown) { if (!hover.shown) v.hot = "" }
@@ -367,7 +374,7 @@ class OrcaDrop internal constructor(private val v: OrcaView, private val scenery
             Orca.show(Notice("할 일에 넣는 중이에요", "이름을 확인하고 있어요"))
             val items = find()
             if (items.isEmpty()) Orca.show(Notice("어떤 앱인지 알아내지 못했어요", "‘모든 앱’ 목록에서 끌어 보세요", alert = true))
-            items.forEach { Orca.add(it) }
+            Orca.add(items)
         }
     }
 
@@ -380,7 +387,7 @@ class OrcaDrop internal constructor(private val v: OrcaView, private val scenery
         }
         v.scroll = 0f
         scenery.drop()
-        launch { items.forEach { Orca.add(it) } }
+        launch { Orca.add(items) }
         return true
     }
 }
@@ -406,25 +413,14 @@ private val NO_ADDRESS = Notice("주소가 없는 항목이에요", "링크, 탭
 internal fun read(clip: ClipData?, about: ClipDescription? = clip?.description): List<OrcaItem> = (0 until (clip?.itemCount ?: 0)).mapNotNull { i ->
     val item = clip!!.getItemAt(i)
     if (about?.hasMimeType(DropCatcher.APP_ICON) == true) return@mapNotNull installedApps().find { it.name == about.label?.toString() }
-    pathOf(item.uri)?.let { OrcaItem(it.substringAfterLast('/').ifEmpty { it }, it) } ?: OrcaItem.read((item.text ?: item.uri)?.toString())
+    pathOf(item.uri)?.let { path -> path.substringAfterLast('/').ifEmpty { path }.let { OrcaItem(it, path, isFile(it, about)) } } ?: OrcaItem.read((item.text ?: item.uri)?.toString())
 }.distinctBy { it.address }
 
-/** Where the VM finds a document of the Files app. What the device doesn't share with it, the VM reports as missing. */
-private fun pathOf(uri: Uri?): String? {
-    if (uri?.scheme != "content") return null
-    val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
-    val path = when (uri.authority) {
-        "com.android.virtualization.terminal.guestdocuments" -> id
-        "com.android.externalstorage.documents" -> if (id.startsWith("primary:")) "$SHARED/" + id.substringAfter(':') else return null
-        "com.android.providers.downloads.documents" ->
-            if (id.startsWith("raw:$STORAGE/")) "$SHARED/" + id.substringAfter("raw:$STORAGE/") else return null
-        else -> return null
-    }
-    return path.takeIf { it.startsWith("/") }?.trimEnd('/')?.ifEmpty { "/" }
+/** The drag only tells which kinds are among its documents. */
+private fun isFile(name: String, about: ClipDescription?): Boolean {
+    val kinds = (0 until (about?.mimeTypeCount ?: 0)).map { about!!.getMimeType(it) } - ClipDescription.MIMETYPE_TEXT_URILIST
+    return kinds.any { it != MIME_TYPE_DIR } && (MIME_TYPE_DIR !in kinds || '.' in name)
 }
-
-private const val SHARED = "/mnt/shared"
-private const val STORAGE = "/storage/emulated/0"
 
 // ------------------------------------------------------------------ pointer
 private fun Modifier.trackPointer(v: OrcaView, list: () -> OrcaList) = pointerInput(v) {
@@ -543,7 +539,7 @@ private fun items(key: String, v: OrcaView, host: WindowHost, toggles: WindowTog
     val card = Orca.board.cards.find { it.key == id }.takeIf { kind == "row" || kind == "done" }
     if (card != null) {
         add(Item("Orca에서 열기") { act(OrcaActionActivity.OPEN, id) })
-        if (canOpen(card.address)) add(Item("주소 열기") { openAddress(card.address) })
+        add(Item("주소 열기") { openAddress(card) })
         add(Item("주소 복사") { copy(card) })
         add(null)
         for ((column, about) in OrcaBoard.COLUMNS) {
@@ -708,7 +704,7 @@ private fun CardRow(card: OrcaCard, height: Int, hot: String, scenery: OrcaScene
     val done = card.column == DONE
     val fade by animateFloatAsState(if (leaving) 0f else 1f, tween(300), label = "leaving")
     ListRow(height, lit, { scenery.glowOf(card.key) }, modifier.graphicsLayer { alpha = fade * if (done && !lit) 0.7f else 1f }) {
-        Icon(iconOf(card.address), height, board.bots.indexOfFirst { it.name == card.bot })
+        Icon(card.address, card.file, height, board.bots.indexOfFirst { it.name == card.bot })
         Names(card.name, card.shortAddress.takeIf { height == OrcaList.ROW_H }, Modifier.weight(1f))
         if (online) Tag(card.ai)
         Box(Modifier.width(32.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
@@ -729,7 +725,7 @@ private fun WaitingRow(item: OrcaItem, height: Int, online: Boolean, modifier: M
     val note = if (online) "넣는 중이에요" else "Orca가 켜지면 넣을게요"
     val slim = height != OrcaList.ROW_H
     ListRow(height, false, { 0f }, modifier) {
-        Box(Modifier.alpha(0.45f)) { Icon(iconOf(item.address), height, -1) }
+        Box(Modifier.alpha(0.45f)) { Icon(item.address, item.file, height, -1) }
         Names(item.name.ifEmpty { item.address }, note.takeIf { !slim }, Modifier.weight(1f).alpha(0.62f))
         if (slim) Label(note, ROW_SOFT, 9f, Modifier.padding(start = 8.dp).alpha(0.62f))
         Spacer(Modifier.width(10.dp))
@@ -751,11 +747,13 @@ private fun ListRow(height: Int, lit: Boolean, glow: () -> Float, modifier: Modi
 }
 
 @Composable
-private fun Icon(icon: Int, height: Int, robot: Int) {
+private fun Icon(address: String, file: Boolean, height: Int, robot: Int) {
     val slim = height != OrcaList.ROW_H
     val edge = if (slim) 16.dp else 22.dp
     Box(Modifier.padding(start = 9.dp, end = if (slim) 7.dp else 9.dp).size(edge)) {
-        Image(painterResource(icon), null, Modifier.size(edge))
+        val picture = OrcaIcons.of(address, file)
+        if (picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.size(edge), filterQuality = FilterQuality.Medium)
+        else Image(painterResource(iconOf(address, file)), null, Modifier.size(edge))
         if (robot >= 0) {
             Image(painterResource(R.drawable.orca_robot), null, Modifier.align(Alignment.BottomEnd).offset(2.dp, 1.5.dp).size(edge * 0.64f), colorFilter = ColorFilter.tint(robot(robot)))
         }

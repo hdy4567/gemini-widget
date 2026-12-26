@@ -46,6 +46,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.hdy4567.adbport.PortFinder
 import com.hdy4567.geminiwidget.App
 import com.hdy4567.geminiwidget.R
+import com.hdy4567.geminiwidget.core.orca.OrcaCard
 import com.hdy4567.geminiwidget.core.orca.OrcaClient
 import com.hdy4567.geminiwidget.core.orca.OrcaItem
 import com.hdy4567.geminiwidget.core.orca.objects
@@ -171,20 +172,33 @@ private fun Words(text: String, size: Float, modifier: Modifier = Modifier, colo
     fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
 )
 
-/** The picture of a card or a waiting item. */
-fun iconOf(address: String) = when {
+/** The picture of a card or a waiting item for which [OrcaIcons] has none. */
+fun iconOf(address: String, file: Boolean = false) = when {
     address.startsWith("http", true) -> R.drawable.orca_web
     address.startsWith(OrcaItem.APP) -> R.drawable.orca_app
+    file -> R.drawable.orca_file
     else -> R.drawable.orca_folder
 }
 
-/** Goes to what a card stands for; false for folders, which only the VM has. */
-fun canOpen(address: String) = iconOf(address) != R.drawable.orca_folder
-
-fun openAddress(address: String) {
-    if (!address.startsWith(OrcaItem.APP)) App.openUrl(address)
-    else App.instance.packageManager.getLaunchIntentForPackage(address.removePrefix(OrcaItem.APP))?.let(App.instance::startActivity)
+/** Goes to what a card stands for: the page, the app, or the folder in the Files app; of a file the folder it is in. */
+fun openAddress(card: OrcaCard) {
+    val address = card.address
+    val done = runCatching {
+        when {
+            address.startsWith("http", true) -> App.openUrl(address)
+            address.startsWith(OrcaItem.APP) ->
+                App.instance.startActivity(App.instance.packageManager.getLaunchIntentForPackage(address.removePrefix(OrcaItem.APP))!!)
+            else -> {
+                val (uri, type, rest) = openIn(folderOf(card))
+                App.instance.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (rest.isNotEmpty()) App.scope.launch { Orca.show(Notice("Linux VM을 열었어요", "여기로 들어가세요: $rest")) }
+            }
+        }
+    }
+    if (done.isFailure) App.scope.launch { Orca.show(Notice("열 수 없는 주소예요", card.shortAddress, alert = true)) }
 }
+
+internal fun folderOf(card: OrcaCard) = if (card.file) card.address.substringBeforeLast('/').ifEmpty { "/" } else card.address
 
 /** The list for the home screen widget. */
 class OrcaPickActivity : ComponentActivity() {

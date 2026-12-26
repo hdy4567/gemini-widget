@@ -1,14 +1,18 @@
 package com.hdy4567.geminiwidget.widget.orca
 
+import android.annotation.SuppressLint
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.datastore.preferences.core.Preferences
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
@@ -26,11 +30,11 @@ import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
-import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -64,29 +68,43 @@ import com.hdy4567.geminiwidget.orca.Notice
 import com.hdy4567.geminiwidget.orca.DragPermit
 import com.hdy4567.geminiwidget.orca.Orca
 import com.hdy4567.geminiwidget.orca.OrcaActionActivity
+import com.hdy4567.geminiwidget.orca.OrcaIcons
 import com.hdy4567.geminiwidget.orca.OrcaService
 import com.hdy4567.geminiwidget.orca.iconOf
 import com.hdy4567.geminiwidget.widget.CardSize
 import com.hdy4567.geminiwidget.widget.OpenAsWindow
 import com.hdy4567.geminiwidget.widget.OpenWindowActivity
-import com.hdy4567.geminiwidget.widget.REVISION
+import com.hdy4567.geminiwidget.widget.sizeNow
 import com.hdy4567.geminiwidget.window.Kind
 import com.hdy4567.geminiwidget.window.Windows
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 
 class OrcaWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = OrcaGlanceWidget()
 
     /** When it is placed, after a restart and every 30 minutes. */
+    @SuppressLint("MissingSuperCall") // it would draw with a job, see [OrcaWidget]
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        super.onUpdate(context, manager, ids)
         OrcaService.start(context)
-        App.scope.launch { Orca.sync() }
+        App.scope.launch {
+            Orca.redraw()
+            Orca.sync()
+        }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
         super.onAppWidgetOptionsChanged(context, manager, id, options)
-        App.scope.launch { DragPermit.look() } // it has another size
+        App.scope.launch { // it has another size
+            Orca.redraw()
+            DragPermit.look()
+        }
     }
 
     override fun onDisabled(context: Context) {
@@ -119,11 +137,11 @@ class OrcaTap : ActionCallback {
 }
 
 /** Orca's board below the water, one message above it: widgets/orca_render.py with its measures (1 px = 1 dp). */
-class OrcaGlanceWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Exact
+class OrcaGlanceWidget(private val size: DpSize? = null) : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Single // one picture for the way the screen is held, not a second one for the other
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        provideContent { OrcaWidgetContent() }
+        provideContent { OrcaWidgetContent(size ?: LocalSize.current) }
     }
 }
 
@@ -136,40 +154,90 @@ internal val DOTS = mapOf("working" to Color(0xFF7ACDF5), "answered" to Color(0x
 
 internal fun rgb(value: Int) = Color(0xFF000000 or value.toLong())
 
+/** Number that Glance gives the view of the list; it has no way to ask for it. OrcaWidgetTest checks it. */
+internal const val LIST_ID = 6
+
+/**
+ * Draws the widget and hands it to the launcher itself. Glance's own update() starts a job each time and holds it for
+ * 45 seconds. Android stops an app's jobs after 20 minutes in an hour, and on a busy board a tap then changed nothing
+ * that could be seen. Glance can't scroll either, Android can.
+ */
+object OrcaWidget {
+    private val drawing = Mutex()
+    private val due = AtomicBoolean()
+
+    suspend fun draw(context: Context) {
+        due.set(true)
+        drawing.withLock {
+            if (!due.getAndSet(false)) return // the one before has already drawn the same
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, OrcaWidgetReceiver::class.java))
+            val reveal = if (ids.isEmpty()) null else Orca.takeReveal()
+            for (id in ids) manager.updateAppWidget(id, views(context, sizeNow(context, id), reveal) ?: continue)
+        }
+    }
+
+    /** The sea and the sky. They only change with the hour and the number of bots, so the last picture mostly still fits. */
+    @Synchronized
+    internal fun scene(card: CardSize): Bitmap {
+        val of = listOf(card.width, card.height, card.scale, Orca.hour, minOf(Orca.board.bots.size, MAX_BOTS), Orca.online)
+        last?.let { (what, picture) -> if (what == of) return picture }
+        return OrcaScene.draw(card.width, card.height, card.scale, Orca.hour, of[4] as Int, Orca.online).also { last = of to it }
+    }
+
+    private var last: Pair<List<Any>, Bitmap>? = null
+
+    /**
+     * On the main thread, as Glance does it itself, and without the number of the widget: Glance allows one drawing
+     * per number at a time and crashes the app on the second. Null if it got stuck, so that the next one can go on.
+     */
+    internal suspend fun views(context: Context, size: DpSize?, reveal: String?, on: CoroutineContext = Dispatchers.Main): RemoteViews? = withContext(on) {
+        if (size != null) withContext(Dispatchers.Default) { scene(CardSize.of(context, size)) } // the slow part, not on this thread
+        val views = withTimeoutOrNull(5_000) { OrcaGlanceWidget(size).compose(context) } ?: return@withContext null
+        val line = if (reveal == null || size == null) -1 else listIn(CardSize.of(context, size)).lineToShow(reveal)
+        if (line >= 0) views.setScrollPosition(LIST_ID, line)
+        views
+    }
+}
+
+private fun listIn(card: CardSize) =
+    OrcaList(card.width, card.height, minOf(Orca.board.bots.size, MAX_BOTS), OrcaList.lines(Orca.board, Orca.waiting, Orca.folded, Orca.leaving))
+
 @Composable
-private fun OrcaWidgetContent() {
+private fun OrcaWidgetContent(size: DpSize) {
     val context = LocalContext.current
-    currentState<Preferences>()[REVISION] // read everything below again on every refresh
-    val card = CardSize.of(context, LocalSize.current)
+    val card = CardSize.of(context, size)
     if (Windows.open.containsKey(Kind.ORCA)) return OpenAsWindow(Kind.ORCA)
     val board = Orca.board
     val message = Orca.message()
     val look = OrcaSky.look(Orca.hour)
     val bots = minOf(board.bots.size, MAX_BOTS)
-    val list = OrcaList(card.width, card.height, bots, OrcaList.lines(board, Orca.waiting, Orca.folded, Orca.leaving))
+    val list = listIn(card)
     val lines = list.lines
     val rowHeight = list.rowHeight
 
     Box(GlanceModifier.fillMaxSize().cornerRadius(20.dp)) {
         Image(
-            ImageProvider(OrcaScene.draw(card.width, card.height, card.scale, Orca.hour, bots, Orca.online)),
+            ImageProvider(OrcaWidget.scene(card)),
             contentDescription = null, contentScale = ContentScale.FillBounds, modifier = GlanceModifier.fillMaxSize(),
         )
+        // The list comes before all that comes and goes, so that it always has the same [LIST_ID].
         Column(GlanceModifier.fillMaxSize()) {
-            Column(GlanceModifier.fillMaxWidth().height(list.top.dp)) {
-                Message(message, look, (card.width - 136).dp)
-                if (bots > 0) Bots(board, (card.width - 134).dp)
-            }
+            Spacer(GlanceModifier.height(list.top.dp))
             LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
                 items(lines.size) { i ->
                     when (val line = lines[i]) {
                         is OrcaLine.Head -> Head(line)
                         is OrcaLine.Waiting -> WaitingRow(line.item, rowHeight)
-                        is OrcaLine.Card -> CardRow(line.card, rowHeight, lit = line.card.key == message.card, robot = board.bots.indexOfFirst { it.name == line.card.bot })
+                        is OrcaLine.Card -> CardRow(line.card, rowHeight, lit = line.card.key in message.cards, robot = board.bots.indexOfFirst { it.name == line.card.bot })
                     }
                 }
             }
             Spacer(GlanceModifier.height(8.dp))
+        }
+        Column(GlanceModifier.fillMaxWidth().height(list.top.dp)) {
+            Message(message, look, (card.width - 136).dp)
+            if (bots > 0) Bots(board, (card.width - 134).dp)
         }
         Column(GlanceModifier.fillMaxSize().padding(top = 10.dp, end = 12.dp), horizontalAlignment = Alignment.End) {
             Row(GlanceModifier.height(24.dp).background(ImageProvider(R.drawable.orca_controls))) {
@@ -262,7 +330,7 @@ private fun CardRow(card: OrcaCard, height: Int, lit: Boolean, robot: Int) {
     val open = actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.OPEN, card.key))
     val menu = actionStartActivity(OrcaActionActivity.intent(context, OrcaActionActivity.MENU, card.key))
     ListRow(height, lit) {
-        Icon(iconOf(card.address), height, menu, robot)
+        Icon(picture(card.address, card.file), height, menu, robot)
         Names(card.name, card.shortAddress.takeIf { height == OrcaList.ROW_H }, open)
         if (Orca.online) Tag(card.ai)
         Box(GlanceModifier.width(32.dp).fillMaxHeight().clickable(OrcaTap.action("done", card.key)), contentAlignment = Alignment.Center) {
@@ -278,7 +346,7 @@ private fun WaitingRow(item: OrcaItem, height: Int) {
     val menu = actionStartActivity(OrcaActionActivity.intent(LocalContext.current, OrcaActionActivity.WAITING, item.address))
     val note = if (Orca.online) "넣는 중이에요" else "Orca가 켜지면 넣을게요"
     ListRow(height, lit = false) {
-        Icon(iconOf(item.address), height, menu)
+        Icon(picture(item.address, item.file), height, menu)
         Names(item.name.ifEmpty { item.address }, note.takeIf { height == OrcaList.ROW_H }, menu)
         if (height != OrcaList.ROW_H) Label(note, ROW_SOFT, 9f)
         Spacer(GlanceModifier.width(10.dp))
@@ -294,13 +362,15 @@ private fun ListRow(height: Int, lit: Boolean, content: @Composable RowScope.() 
         )
     }
 
+private fun picture(address: String, file: Boolean) = OrcaIcons.of(address, file)?.let(::ImageProvider) ?: ImageProvider(iconOf(address, file))
+
 /** Opens the menu that the original has on the right mouse button. */
 @Composable
-private fun Icon(icon: Int, height: Int, menu: Action, robot: Int = -1) {
+private fun Icon(icon: ImageProvider, height: Int, menu: Action, robot: Int = -1) {
     val edge = if (height == OrcaList.ROW_H) 22.dp else 16.dp
     Box(GlanceModifier.width(edge + 17.dp).fillMaxHeight().clickable(menu), contentAlignment = Alignment.Center) {
         Box(GlanceModifier.size(edge + 2.dp), contentAlignment = Alignment.BottomEnd) {
-            Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) { Image(ImageProvider(icon), "메뉴", GlanceModifier.size(edge)) }
+            Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) { Image(icon, "메뉴", GlanceModifier.size(edge)) }
             if (robot >= 0) Image(ImageProvider(R.drawable.orca_robot), null, GlanceModifier.size(edge * 0.64f), colorFilter = tint(ROBOTS[robot % ROBOTS.size]))
         }
     }

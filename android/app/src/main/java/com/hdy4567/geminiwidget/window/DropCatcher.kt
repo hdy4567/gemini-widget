@@ -125,7 +125,7 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
             }
             DragEvent.ACTION_DRAG_ENDED -> {
                 inside = false
-                if (dropped) restIn(AFTER_DROP) else rest()
+                if (dropped) restIn(IN_FRONT) else rest()
             }
         }
         return true
@@ -314,7 +314,7 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
 
     /** Stays a little longer under a hand that is about to press 되돌리기. */
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        if (dropped) restIn(AFTER_TOUCH)
+        if (dropped) restIn(IN_FRONT)
         return super.dispatchTouchEvent(e)
     }
 
@@ -336,8 +336,7 @@ class DropCatcher private constructor(context: Context) : FrameLayout(context), 
         private const val IDLE = WindowParams.FLAG_NOT_FOCUSABLE or WindowParams.FLAG_NOT_TOUCH_MODAL or
             WindowParams.FLAG_LAYOUT_IN_SCREEN or WindowParams.FLAG_LAYOUT_NO_LIMITS or WindowParams.FLAG_HARDWARE_ACCELERATED
         private const val PATIENCE = 400L // for the VM's answer
-        private const val AFTER_DROP = 8_000L // as long as the message with the button stays
-        private const val AFTER_TOUCH = 3_000L
+        private const val IN_FRONT = 3_000L // after a drop or a touch, like the original; the widget has the message and its button too
 
         @SuppressLint("StaticFieldLeak") // it lives as long as the app
         private var catcher: DropCatcher? = null

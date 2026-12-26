@@ -1,6 +1,7 @@
 package com.hdy4567.geminiwidget.window
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.net.Uri
 import com.hdy4567.geminiwidget.core.orca.OrcaItem
 import org.junit.Assert.assertEquals
@@ -33,6 +34,17 @@ class OrcaDropTest {
         )
         assertEquals(null, drop("$storage/1234-5678%3AUSB"))
         assertEquals(null, drop("com.example.other/document/%2Fhome%2Fdroid"))
+    }
+
+    @Test
+    fun knowsFilesFromFolders() {
+        fun drop(name: String, vararg kinds: String) =
+            read(ClipData(ClipDescription(null, arrayOf(*kinds)), ClipData.Item(Uri.parse("content://com.android.externalstorage.documents/document/primary%3A$name")))).single().file
+        val folder = "vnd.android.document/directory"
+        assertEquals(false, drop("a.b", folder))
+        assertEquals(true, drop("a", "text/plain", "text/uri-list"))
+        assertEquals(true, drop("a.txt", "text/plain", folder))
+        assertEquals(false, drop("a", "text/plain", folder))
     }
 
     @Test

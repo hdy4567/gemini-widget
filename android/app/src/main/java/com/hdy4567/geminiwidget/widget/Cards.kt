@@ -7,6 +7,7 @@ import android.view.WindowManager
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -37,13 +38,28 @@ fun flipper(context: Context, cards: List<RemoteViews>, everySec: Int) =
         setInt(R.id.card_flipper, "setFlipInterval", everySec * 1000)
     }
 
+/** Not displayMetrics: while the app has a small window open, those describe that window. */
+private fun screen(context: Context) = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+
+fun isWide(context: Context) = screen(context).let { it.width() >= it.height() }
+
+/** The size of the widget on the screen as it is held now; null while the launcher hasn't told it. */
+fun sizeNow(context: Context, id: Int): DpSize? {
+    val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(id)
+    val (width, height) = if (isWide(context)) {
+        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) to options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+    } else {
+        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) to options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+    }
+    return if (width > 0 && height > 0) DpSize(width.dp, height.dp) else null
+}
+
 /**
  * How many cards one update may carry. Android rejects a widget whose pictures take more than
  * 1.5 screens; Glance sends one set for every size the launcher asks for.
  */
 fun cardBudget(context: Context, id: GlanceId, card: CardSize): Int {
-    // Not displayMetrics: while the app has a small window open, those describe that window.
-    val screen = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.let { it.width().toLong() * it.height() }
+    val screen = screen(context).let { it.width().toLong() * it.height() }
     val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(GlanceAppWidgetManager(context).getAppWidgetId(id))
     @Suppress("DEPRECATION")
     val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)?.distinct()?.size?.coerceAtLeast(1) ?: 2
