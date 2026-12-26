@@ -749,7 +749,7 @@ private fun ListRow(height: Int, lit: Boolean, glow: () -> Float, modifier: Modi
 @Composable
 private fun Icon(address: String, file: Boolean, height: Int, robot: Int) {
     val slim = height != OrcaList.ROW_H
-    val edge = if (slim) 16.dp else 22.dp
+    val edge = OrcaList.iconEdge(height).dp
     Box(Modifier.padding(start = 9.dp, end = if (slim) 7.dp else 9.dp).size(edge)) {
         val picture = OrcaIcons.of(address, file)
         if (picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.size(edge), filterQuality = FilterQuality.Medium)
@@ -769,7 +769,7 @@ private fun Names(name: String, address: String?, modifier: Modifier) = Column(m
             withStyle(SpanStyle(ROW_TEXT, fontWeight = FontWeight.Bold)) { append(main) }
             if (more != null) append(" · $more")
         },
-        color = ROW_SOFT, fontSize = 10.5.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = ROW_SOFT, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
     if (address != null) Label(address, ROW_SOFT, 9f)
 }
@@ -780,14 +780,14 @@ private fun Tag(ai: Ai, idle: String = "") {
     Spacer(Modifier.width(8.dp))
     if (ai.state == "asking") {
         Box(Modifier.height(16.dp).background(CALL, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-            Label(ai.label, PANEL, 8.5f, bold = true)
+            Label(ai.label, PANEL, 10f, bold = true)
         }
         return
     }
-    val dot = DOTS[ai.state] ?: return Label(idle, ROW_SOFT, 8.5f)
+    val dot = DOTS[ai.state] ?: return Label(idle, ROW_SOFT, 10f)
     Box(Modifier.size(6.dp).background(dot, CircleShape))
     Spacer(Modifier.width(4.dp))
-    Label(ai.label, ROW_TEXT, 8.5f)
+    Label(ai.label, ROW_TEXT, 10f)
 }
 
 @Composable
