@@ -24,7 +24,7 @@
 | 번호 | 프로젝트 | 상태 | 비고 |
 | :---: | :--- | :---: | :--- |
 | **01** | **모블컬리** (주문 · 재고 · 출고 자동화) | ✅ 완료 | 6인 팀 (`C++ MFC / Arduino / MySQL`) |
-| **02** | **MoBot** (물류 자동화 WPF 관제) | ✅ 완료 | 7인 팀 (`C# WPF / Flask / MySQL`) |
+| **02** | **MoBot** (물류 자동화 WPF 관제) | ✅ 완료 | 7인 팀 (`C# WPF / Flask / SQLite`) |
 | **03** | **Moble_Proj01** (실시간 항공기 관제 지도) | ✅ 완료 | 개인 프로젝트 (`C# WinForms`) |
 | **04** | **스시모블** (키오스크 · 웨이팅) | ✅ 완료 | 5인 팀 (`C# WinForms`) |
 | **05** | **AndTranslate** (해외 영상 자막 번역) | ✅ 완료 | 개인 (`Kotlin / Android`) |
@@ -61,7 +61,7 @@
 ## 02. MoBot — 물류 자동화 WPF 관제 (7인 팀)
 
 ### 1) 전체적 흐름 이해 (End-to-End)
-- **통합 관제 루프:** 고객/관리자 주문 접수(`OrderApiClient`) → `RobotFactory.Admin`(WPF 대시보드)에서 `ActAsync`로 공정 시작(`START`/`PAUSE`/`RESUME`) 및 `request_id` 발급 → Flask 중앙 서버(`05-mobot-server`)가 MySQL 상태·감사(`V1_AUDIT`) 기록 → 설비 어댑터(`devices/line_pi`, `devices/mycobot_pi`, `AGV/agv_client.py`)가 컨베이어(IR1/IR2)·QR·YOLO 검사·로봇팔·AGV 구동 → WPF `DashboardViewModel`이 폴링으로 `Orders`, `Plant`, `Pallets`, `Stock`, `Cam1/3/4` 갱신.
+- **통합 관제 루프:** 고객/관리자 주문 접수(`OrderApiClient`) → `RobotFactory.Admin`(WPF 대시보드)에서 `ActAsync`로 공정 시작(`START`/`PAUSE`/`RESUME`) 및 `request_id` 발급 → Flask 중앙 서버(`05-mobot-server`)가 SQLite 상태·감사(`V1_AUDIT`) 기록 → 설비 어댑터(`devices/line_pi`, `devices/mycobot_pi`, `AGV/agv_client.py`)가 컨베이어(IR1/IR2)·QR·YOLO 검사·로봇팔·AGV 구동 → WPF `DashboardViewModel`이 폴링으로 `Orders`, `Plant`, `Pallets`, `Stock`, `Cam1/3/4` 갱신.
 
 ### 2) 연계된 주변 팀원 코드 분석
 - **WPF (`DashboardViewModel`, `DashboardManagement`, `DashboardOrderHistory`) ↔ Flask 서버 (`05-mobot-server`) · 설비 어댑터 (`AGV`, `devices/`):**

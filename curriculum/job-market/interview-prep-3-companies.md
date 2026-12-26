@@ -57,6 +57,6 @@
 1. **Q. C++과 C#을 둘 다 써보셨는데, 장비 제어 프로젝트에서 각각 어떻게 활용했나요?**
    - **근거 (`모블컬리` `Database.cpp` + `MoBot` `DashboardViewModel.cs`):** `모블컬리`에서는 C++ MFC로 로그인·입고 GUI와 ODBC 입고 트랜잭션을 맡았고, `MoBot`과 `Moble_Proj01`에서는 C# WPF/WinForms로 실시간 상태 머신·카메라 관제·100ms 보간(`DeadReckoning`)을 구현했습니다.
 2. **Q. 장비 제어에서 비상정지(E-STOP)나 트랜잭션 중복 같은 안전/정합성 처리는 어떻게 했나요?**
-   - **근거 (`모블컬리` `MobleKurly_Arduino.ino` & `Database.cpp`):** 팀 프로젝트 코드는 E-STOP을 해제해도 자동으로 다시 움직이지 않고 재시작 명령(`R,<rev>`)을 기다립니다. DB 입고는 재고 증가와 이력을 한 트랜잭션으로 묶어 함께 `COMMIT`/`ROLLBACK`합니다. 직접 만든 부분과 팀 코드는 구분해서 말합니다.
+   - **근거 (`모블컬리` `MobleKurly_Arduino.ino` & `Database.cpp`):** 비상정지는 팀원 담당이고, 해제해도 자동으로 다시 움직이지 않고 재시작 명령(`R,<rev>`)을 기다립니다. DB 입고는 재고 증가와 이력을 한 트랜잭션으로 묶어 함께 `COMMIT`/`ROLLBACK`합니다. 직접 만든 부분과 팀 코드는 구분해서 말합니다.
 3. **Q. SECS/GEM이나 WMX/아진 보드는 아직 실무에서 안 써봤을 텐데 어떻게 따라갈 건가요?**
    - **근거 (포트폴리오 공통 제어 구조):** 아직 실무 보드/SECS-GEM 경험은 없지만, C# WPF/WinForms 이벤트·비동기 루프(`Invoke`, `Task.WhenAll`), `request_id` 기반 결과 재조회, 아두이노 시리얼 명령·비차단 타이밍 제어를 직접 구현해 보았기 때문에, 제조사 SDK/API와 메시지 규약만 익히면 제어 루프에 바로 적용할 수 있습니다.
