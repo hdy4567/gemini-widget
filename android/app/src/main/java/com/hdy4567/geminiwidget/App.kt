@@ -46,11 +46,11 @@ class App : Application() {
             instance.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
 
-        /** A slideshow tick: [ms] of waiting, then on until somebody can see the screen. */
-        suspend fun tick(ms: Long) {
+        /** A slideshow tick: [ms] of waiting, then on until somebody can see the screen, or [anyway]. */
+        suspend fun tick(ms: Long, anyway: () -> Boolean = { false }) {
             delay(ms)
             val power = instance.getSystemService(PowerManager::class.java)
-            while (!power.isInteractive) delay(1000)
+            while (!power.isInteractive && !anyway()) delay(1000)
         }
     }
 }

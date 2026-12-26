@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import com.hdy4567.geminiwidget.core.orca.Ai
 import com.hdy4567.geminiwidget.core.orca.OrcaBoard
+import com.hdy4567.geminiwidget.core.orca.OrcaBot
+import com.hdy4567.geminiwidget.core.orca.OrcaCard
 import com.hdy4567.geminiwidget.core.orca.OrcaClient
 import com.hdy4567.geminiwidget.core.orca.OrcaItem
 import com.hdy4567.geminiwidget.core.orca.OrcaLine
@@ -15,6 +17,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -42,6 +45,14 @@ class OrcaTest {
         assertEquals("답 기다림", b.bots[0].ai.label)
         assertTrue(b.bots[0].ai.urgency < b.cards[0].ai.urgency && Ai("", 0).urgency > b.cards[0].ai.urgency)
         assertEquals("https://n.example", b.pending.single().address)
+    }
+
+    @Test
+    fun knowsWhetherAnAiWorks() {
+        fun works(vararg ai: Pair<String, Int>) = OrcaBoard("", true, ai.map { (state, n) -> OrcaCard("k", "n", "a", "todo", Ai(state, n), "", false) }, emptyList(), emptyList()).working
+        assertTrue(works("" to 0, "working" to 1) && works("asking" to 1))
+        assertFalse(works() || works("asking" to 0, "failed" to 0, "answered" to 0, "" to 0))
+        assertTrue("a bot", OrcaBoard("", true, emptyList(), listOf(OrcaBot("k", "n", Ai("working", 1), "")), emptyList()).working)
     }
 
     @Test
