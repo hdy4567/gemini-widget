@@ -117,6 +117,13 @@ class OrcaTest {
         assertEquals("the last line ends at the bottom", list.lastScroll, list.reveal("wait:https://a.example/20", 0f), 0f)
         assertEquals("what is in view stays there", 5f, list.reveal("wait:https://a.example/2", 5f), 0f)
         assertEquals("bar", list.hit(315f, 150f, 0f))
+        val two = OrcaList(320, 284, 0, lines + OrcaLine.Head("in-progress", 1, false) + OrcaLine.Waiting(OrcaItem("m", "https://a.example/m")))
+        assertEquals("a section that fits is shown to its last row", two.lastScroll, two.revealSection("in-progress", 0f), 0f)
+        assertEquals("of a longer one the heading", 0f, two.revealSection("todo", 0f), 0f)
+        assertEquals("the widget shows a long section from its heading on", 6, two.lineToShow("head:todo"))
+        assertEquals(22, two.lineToShow("head:in-progress"))
+        assertEquals(20, two.lineToShow("wait:https://a.example/20"))
+        assertEquals(-1, two.lineToShow("row:gone"))
         val end = list.bar(list.lastScroll)!!
         assertEquals(list.top + end.travel, end.top, 0.01f)
     }

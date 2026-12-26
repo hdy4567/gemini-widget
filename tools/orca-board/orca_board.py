@@ -129,6 +129,17 @@ class Link:
     def end_chat(self, chat):
         self.ask("agentSession.close", sessionId=chat)
 
+    def past_chats(self, worktree):
+        """The chats of a workspace in which something was said, the latest first; also those whose tab was closed."""
+        found = [(s.get("updatedAt") or "", (s.get("structuredSession") or {}).get("sessionId") or "")
+                 for s in self.ask("aiVault.listSessions").get("sessions") or [] if s.get("messageCount") and not s.get("subagent")
+                 and f"id:{(s.get('structuredSession') or {}).get('workspaceId')}" == worktree]
+        return list(dict.fromkeys(chat for _, chat in sorted(found, reverse=True) if chat))
+
+    def reveal(self, chat):
+        """Gives a closed chat its tab back."""
+        self.ask("agentSession.reveal", sessionId=chat)
+
     def show(self, worktree, chat=""):
         """
         Switches the browser window to a workspace and to one of its chats. `orca worktree activate` only reaches the
@@ -287,6 +298,11 @@ def read_item(address, name=""):
     return {"name": title[:200], "address": path, "folder": os.path.isdir(path) and path not in WHOLE_DISKS}
 
 
+def is_file(held):
+    """Whether the address that a card or waiting item holds, instead of being that folder, is a file's."""
+    return held.startswith("/") and held not in WHOLE_DISKS
+
+
 def same(a, b):
     """Paths differ by case, web addresses don't."""
     return a == b or a.lower() == b.lower() and bool(WEB.match(a))
@@ -365,8 +381,10 @@ class Board:
 
     def _card(self, row):
         path, (ai, working) = os.path.normpath(row["path"]), ai_of(row)
+        held = self._address(path)                        # "" for a folder that stands for itself
         status = row.get("workspaceStatus") or ""
-        return {"key": key_of(row), "name": self._name(row, path), "path": path, "address": self._address(path) or path,
+        return {"key": key_of(row), "name": self._name(row, path), "path": path, "address": held or path,
+                "file": is_file(held),
                 "status": status, "column": status if status in COLUMNS else FIRST_COLUMN,
                 "repo": row.get("repoId") or "", "order": row.get("sortOrder") or 0, "ai": ai, "working": working,
                 "bot": row.get("bot") or "", "chat": speaker_of(row).get("orcaSessionId") or "",
@@ -385,9 +403,10 @@ class Board:
         """What the widget gets to see."""
         with self.busy:
             seen = {"online": self.online, "bots": self.bots,
-                    "cards": [{k: c[k] for k in ("key", "name", "address", "column", "ai", "working", "bot")}
+                    "cards": [{k: c[k] for k in ("key", "name", "address", "column", "ai", "working", "bot", "file")}
                               | {"removable": self._removable(c)} for c in self.cards],
-                    "pending": [{"name": p["name"], "address": p["address"]} for p in self.pending]}
+                    "pending": [{"name": p["name"], "address": p["address"],
+                                 "file": not p.get("folder") and is_file(p["address"])} for p in self.pending]}
         text = json.dumps(seen, ensure_ascii=False, sort_keys=True)
         return seen | {"rev": hashlib.sha1(text.encode()).hexdigest()[:16]}
 
@@ -546,16 +565,28 @@ class Board:
             self.refresh()
             return {"name": card["name"]}
 
-    def _any_chat(self, key):
+    def _chat_of(self, card):
+        """
+        The chat to show for a card: where an agent is, else an open one in which something was said, else the latest that
+        was closed. Only a workspace in which nothing was ever said shows an empty chat, and gets one if it has none.
+        """
         try:
-            return next(iter(self.link.chats(key)), "") or self.link.start_chat(key)
+            tabs = self.link.chats(card["key"])
+            chat = card["chat"] or next((c for c in tabs if not self.link.is_empty(c)), "") \
+                or next(iter(self.link.past_chats(card["key"])), "")
+            if chat and chat not in tabs:
+                try:
+                    self.link.reveal(chat)
+                except OrcaError as e:
+                    print(f"chat stays closed: {e}", flush=True)
+                    chat = ""
+            return chat or next(iter(tabs), "") or self.link.start_chat(card["key"])
         except OrcaError as e:                            # the workspace can be shown all the same
             print(f"no chat: {e}", flush=True)
             return ""
 
     def open(self, key):
-        """Switches Orca to a card's workspace and its chat, or to the conversation in which a bot spoke last. A workspace
-        without a chat gets one."""
+        """Switches Orca to a card's workspace and its chat, or to the conversation in which a bot spoke last."""
         bot = next((b for b in self.bots if b["key"] == key), None)
         if bot:
             if bot["chat"]:
@@ -566,7 +597,7 @@ class Board:
                 card = self._find(key)
                 before = self.browser()
                 try:
-                    chat = card["chat"] or self._any_chat(card["key"])
+                    chat = self._chat_of(card)
                     self.link.show(card["key"], chat)
                 except LinkError:
                     raise OrcaClosed("no connection") from None
@@ -631,7 +662,7 @@ class UnixHTTP(http.client.HTTPConnection):
 
 class Phone:
     """
-    The three things that only `adb` may do. It connects for each of them and leaves again.
+    The four things that only `adb` may do. It connects for each of them and leaves again.
     - tabs: titles and addresses of Chrome's open tabs. Asked for when the user opens the list or drops a tab, and kept
       nowhere. Chrome's debugging socket is forwarded to a file in a private folder, not to a port: Android passes ports
       of the VM on to all of its apps.
@@ -640,6 +671,8 @@ class Phone:
     - home: where on the home screen the widget is. When something is held over that place, also what hides the
       widget, which an app isn't told about its own widget, and which app the icon belongs to: Android tells that an
       icon is dragged from some spot, but not which one.
+    - task: the number of an app's window. With it the widget's app can bring Orca to the front as it is; starting Orca
+      once more would make Chrome load the whole page again.
     """
 
     def __init__(self, data=DATA, adb=run_adb, host=android_host):
@@ -670,6 +703,13 @@ class Phone:
             if covers:
                 seen["covers"] = covers_of(home, windows, WIDGET)
             return seen
+        return self._do(port, look)
+
+    def task(self, port, user, app):
+        def look(serial):
+            recent = self.adb("-s", serial, "shell", "dumpsys activity recents")
+            return {"task": next((int(n) for n, uid, name in re.findall(r"Recent #\d+: Task\{\w+ #(\d+) .*? A=(\d+):([\w.]+)\}", recent)
+                                  if name == app and int(uid) // 100_000 == user), 0)}
         return self._do(port, look)
 
     def _do(self, port, job):
@@ -853,6 +893,7 @@ def handler(board, follower, secret, phone=None):
                "/move": lambda b: board.move(b["key"], b["column"]), "/remove": lambda b: board.remove(b["key"]),
                "/open": lambda b: board.open(b["key"]), "/tabs": lambda b: phone.tabs(number(b, "port", 65535)),
                "/arm": lambda b: phone.arm(number(b, "port", 65535), number(b, "user", 9999)),
+               "/task": lambda b: phone.task(number(b, "port", 65535), number(b, "user", 9999), b["app"]),
                "/home": lambda b: phone.home(number(b, "port", 65535), number(b, "user", 9999),
                                              (number(b, "x", 99999), number(b, "y", 99999)) if "x" in b else None, b.get("covers") == 1)}
 

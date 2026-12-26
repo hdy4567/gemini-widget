@@ -78,6 +78,25 @@ class OrcaList(val width: Int, val height: Int, bots: Int, val lines: List<OrcaL
         return scroll.coerceIn(0f, lastScroll)
     }
 
+    /** The scroll position after a section was folded or opened: its last row is in view, its heading in any case. */
+    fun revealSection(column: String, scroll: Float): Float {
+        val head = lines.indexOfFirst { it is OrcaLine.Head && it.column == column }
+        if (head < 0) return scroll
+        val last = lines.drop(head + 1).takeWhile { it !is OrcaLine.Head }.lastOrNull()
+        return reveal(lines[head].key, last?.let { reveal(it.key, scroll) } ?: scroll)
+    }
+
+    /**
+     * For the home screen widget, whose list only scrolls until a line is in view: the line to ask for so that [key] is
+     * seen, and of a section as many rows as there is room for below its heading. -1 without such a line.
+     */
+    fun lineToShow(key: String): Int {
+        val at = lines.indexOfFirst { it.key == key }
+        if (lines.getOrNull(at) !is OrcaLine.Head) return at
+        val rows = lines.drop(at + 1).takeWhile { it !is OrcaLine.Head }.size
+        return at + minOf(rows, (room - HEAD_H) / rowHeight)
+    }
+
     companion object {
         const val HEAD_H = 18
         const val ROW_H = 41

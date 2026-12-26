@@ -13,6 +13,7 @@ import com.hdy4567.geminiwidget.App
 import com.hdy4567.geminiwidget.core.orca.OrcaBoard
 import com.hdy4567.geminiwidget.core.orca.OrcaCard
 import com.hdy4567.geminiwidget.core.orca.OrcaItem
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 private fun Activity.add(item: OrcaItem?) {
@@ -47,6 +48,12 @@ class OrcaInboxActivity : Activity() {
 
 /** What needs an activity when the widget is tapped: opening Orca, the menu of a card, the clipboard. */
 class OrcaActionActivity : Activity() {
+    private val inFront = MutableStateFlow(false)
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        inFront.value = isTopResumedActivity
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OrcaService.start(this)
@@ -81,22 +88,26 @@ class OrcaActionActivity : Activity() {
     }
 
     /**
-     * Like a click on Orca's icon. Its window must not be loaded a second time: orca-web-bridge only knows one, and ends
-     * the work in Orca when that one closes.
+     * Brings Orca's window to the front, or else does what a click on Orca's icon does. There must not be a second window:
+     * orca-web-bridge only knows one, and ends the work in Orca when that one closes.
      */
     private fun showOrca() {
         val page = Uri.parse("http://localhost:7000/web-index.html")
         val app = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, page).addCategory(Intent.CATEGORY_BROWSABLE), 0)
             .map { it.activityInfo.packageName }.find { it.startsWith("org.chromium.webapk") }
-        startActivity(app?.let(packageManager::getLaunchIntentForPackage) ?: Intent(Intent.ACTION_VIEW, page))
-        finish()
+        App.scope.launch {
+            if (app == null || !OrcaWindow.toFront(app, inFront)) {
+                startActivity(app?.let(packageManager::getLaunchIntentForPackage) ?: Intent(Intent.ACTION_VIEW, page))
+            }
+            finish()
+        }
     }
 
     private fun menu(card: OrcaCard) = dialog(
         card.name,
         buildList {
             add("Orca에서 열기" to { open(card.key) })
-            if (canOpen(card.address)) add("주소 열기" to { openAddress(card.address) })
+            add("주소 열기" to { openAddress(card) })
             add("주소 복사" to { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("주소", card.address)) })
             for ((column, about) in OrcaBoard.COLUMNS) {
                 if (column != card.column) add("${about.second} 옮기기" to { App.scope.launch { Orca.move(card.key, column) } })

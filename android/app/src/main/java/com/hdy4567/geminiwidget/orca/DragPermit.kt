@@ -93,7 +93,7 @@ class DragPermit : Instrumentation() {
         }
 
         /** With the port that worked last; looking for it takes a moment, and is only needed after it has changed. */
-        private suspend fun ask(path: String, more: Map<String, Int> = emptyMap()): JSONObject = withContext(Dispatchers.IO) {
+        private suspend fun ask(path: String, more: Map<String, Any> = emptyMap()): JSONObject = withContext(Dispatchers.IO) {
             fun post() = OrcaClient(Orca.key).post(path, JSONObject(more).put("port", port).put("user", user))
             if (port > 0) post().takeIf { it.optString("error") != "adb" }?.let { return@withContext it }
             port = PortFinder.find(App.instance, 4_000) ?: 0
@@ -121,6 +121,10 @@ class DragPermit : Instrumentation() {
                 List(length()) { i -> getJSONArray(i).run { Rect(getInt(0), getInt(1), getInt(2), getInt(3)) } }
             }.orEmpty())
         }.onFailure { Log.w("orca", "home: $it") }.getOrNull()
+
+        /** The number of the window of an [app]; 0 without one or without wireless debugging. */
+        suspend fun windowOf(app: String): Int =
+            if (!debugging) 0 else runCatching { ask("/task", mapOf("app" to app)).optInt("task") }.onFailure { Log.w("orca", "task: $it") }.getOrDefault(0)
 
         /** Chrome gives only the address of a dragged tab. */
         suspend fun titleOf(address: String): String = withContext(Dispatchers.IO) {

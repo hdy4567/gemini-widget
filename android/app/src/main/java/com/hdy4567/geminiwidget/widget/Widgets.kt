@@ -19,6 +19,7 @@ import com.hdy4567.geminiwidget.widget.earth.EarthWidgetReceiver
 import com.hdy4567.geminiwidget.widget.gemini.GeminiGlanceWidget
 import com.hdy4567.geminiwidget.widget.gemini.GeminiWidgetReceiver
 import com.hdy4567.geminiwidget.widget.orca.OrcaGlanceWidget
+import com.hdy4567.geminiwidget.widget.orca.OrcaWidget
 import com.hdy4567.geminiwidget.widget.orca.OrcaWidgetReceiver
 import com.hdy4567.geminiwidget.widget.photo.PhotoGlanceWidget
 import com.hdy4567.geminiwidget.widget.photo.PhotoWidgetReceiver
@@ -53,7 +54,7 @@ object Widgets {
 
     fun live(context: Context, kind: Kind) = placed(context, kind) && !Windows.open.containsKey(kind)
 
-    suspend fun refresh(context: Context, kind: Kind) = widget(kind).refreshAll(context)
+    suspend fun refresh(context: Context, kind: Kind) = if (kind == Kind.ORCA) OrcaWidget.draw(context) else widget(kind).refreshAll(context)
 
     /** After anything that decides who shows the cards, or what is on them. */
     fun changed(kind: Kind) {

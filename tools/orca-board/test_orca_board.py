@@ -23,6 +23,7 @@ class FakeOrca:
         self.rows, self.on, self.calls, self.fail = list(rows), True, [], None
         self.hidden, self.asked = set(), 0                # projects that are no rows; how often the projects were read
         self.said = {}                                    # {workspace: {chat: what was said}}
+        self.closed = {}                                  # the same for chats without a tab
 
     def runtime(self):
         return {"pid": 1} if self.on else None
@@ -44,6 +45,17 @@ class FakeOrca:
 
     def is_empty(self, chat):
         return not any(chats.get(chat) for chats in self.said.values())
+
+    def past_chats(self, worktree):
+        return [c for chats in (self.closed, self.said) for c, said in chats.get(worktree, {}).items() if said]
+
+    def reveal(self, chat):
+        self.calls.append(("reveal", chat))
+        for key, chats in self.closed.items():
+            if chat in chats:
+                self.said.setdefault(key, {})[chat] = chats.pop(chat)
+                return
+        raise ob.OrcaError("gone")
 
     def start_chat(self, worktree):
         self.said.setdefault(worktree, {})["new"] = []
@@ -162,7 +174,7 @@ class TestBoard(Case):
         self.assertEqual((change["name"], change["before"], change["column"]), ("My  Project", None, "todo"))
         self.assertIn(("repo", "add", "--path", str(folder), "--kind", "folder"), self.orca.calls)
         card = board.view()["cards"][0]
-        self.assertEqual((card["address"], card["removable"]), (str(folder), True))
+        self.assertEqual((card["address"], card["removable"], card["file"]), (str(folder), True, False))
         self.assertEqual(board.add(str(folder) + "/")["before"], "todo")
         board.remove(change["key"])
         self.assertEqual((folder / "a.txt").read_text(), "mine")
@@ -188,7 +200,7 @@ class TestBoard(Case):
         board = self.board()
         change = board.add(str(file))
         card = board.view()["cards"][0]
-        self.assertEqual((card["name"], card["address"]), ("Plan.pdf", str(file)))
+        self.assertEqual((card["name"], card["address"], card["file"]), ("Plan.pdf", str(file), True))
         self.assertNotEqual(board._folder_for({"name": "plan.pdf", "address": str(self.dir / "plan.pdf")}).parent,
                             Path(board.cards[0]["path"]).parent)
         board.remove(change["key"])
@@ -214,11 +226,21 @@ class TestBoard(Case):
         chats = [{"state": "done", "stateStartedAt": 9, "orcaSessionId": "late"}, {"state": "working", "stateStartedAt": 1, "orcaSessionId": "busy"},
                  {"state": "waiting", "parentPaneKey": "p", "orcaSessionId": "helper"}]
         board = self.board(row("a", agents=chats), row("b", agents=chats[:1]), row("c"))
+        self.orca.said = {"id:a": {"late": ["x"], "busy": ["x"]}, "id:b": {"late": ["x"]}}
         for key in "abc":
             board.open(f"id:{key}")
         self.assertEqual(self.orca.calls, [("show", "id:a", "busy"), ("show", "id:b", "late"), ("show", "id:c", "new")])
         with self.assertRaises(ob.OrcaError):
             board.open("id:gone")
+
+    def test_prefers_a_chat_in_which_something_was_said(self):
+        board = self.board(row("a"), row("b"), row("c", agents=[{"state": "done", "orcaSessionId": "lost"}]))
+        self.orca.said = {"id:a": {"empty": [], "talk": ["x"]}, "id:b": {"empty": []}, "id:c": {"empty": []}}
+        self.orca.closed = {"id:a": {"older": ["x"]}, "id:b": {"past": ["x"], "older": ["x"]}}
+        for key in "abbc":
+            board.open(f"id:{key}")
+        self.assertEqual(self.orca.calls, [("show", "id:a", "talk"), ("reveal", "past"), ("show", "id:b", "past"),
+                                           ("show", "id:b", "past"), ("reveal", "lost"), ("show", "id:c", "empty")])
 
     def test_shows_the_card_again_in_a_new_window(self):
         board, before = self.board(row("a")), {"old"}
@@ -422,6 +444,13 @@ class TestPhone(Case):
         self.assertEqual(self.phone.home(4711, 10, None, True), {"place": None, "covers": []})
         self.assertIn("--user 10", next(c for c in self.calls if "shell" in c)[-1])
 
+    def test_finds_the_window_of_an_app(self):
+        line = "  * Recent #%d: Task{e9c1f36 #%d type=standard A=%d:%s}\n    affinity=1:x\n"
+        recent = "".join(line % f for f in ((0, 7, 10250, "org.web.a_v2"), (1, 8, 1010250, "org.web.a_v2"), (2, 9, 1010251, "org.web.b")))
+        fake = self.adb
+        self.phone.adb = lambda *a: recent if "shell" in a else fake(*a)
+        self.assertEqual([self.phone.task(4711, 10, app) for app in ("org.web.a_v2", "org.web")], [{"task": 8}, {"task": 0}])
+
     def test_numbers(self):
         self.assertEqual((ob.number({}, "port", 65535), ob.number({"port": 4711}, "port", 65535)), (0, 4711))
         for bad in ("1", -1, 70000, True, None):
@@ -479,6 +508,15 @@ class TestLink(Case):
         self.assertEqual([(a["method"], a["params"]) for a in self.asked], [
             ("worktree.activate", {"worktree": "id:a", "navigation": "clients"}),
             ("session.tabs.activate", {"worktree": "id:a", "tabId": "agent-session:c", "navigation": "clients"})])
+
+    def test_past_chats_of_one_workspace(self):
+        def said(chat, when, where="a", count=3, **more):
+            return {"updatedAt": when, "messageCount": count, "structuredSession": {"sessionId": chat, "workspaceId": where}} | more
+        found = [said("old", "2026-01-01"), said("new", "2026-01-03"), said("old", "2026-01-02"), said("other", "2026-01-04", "b"),
+                 said("empty", "2026-01-05", count=0), said("helper", "2026-01-06", subagent={"id": 1}),
+                 {"updatedAt": "2026-01-07", "messageCount": 2, "structuredSession": None}]
+        link = self.serve([[json.dumps({"ok": True, "result": {"sessions": found}}).encode() + b"\n"]])
+        self.assertEqual(link.past_chats("id:a"), ["new", "old"])
 
     def test_empty_means_that_orca_says_so(self):
         for answer, empty in ((b'{"entries":[]}', True), (b'{"entries":[{}]}', False), (b'{}', False)):
