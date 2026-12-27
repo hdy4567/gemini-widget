@@ -66,7 +66,7 @@
 ### 2) 연계된 주변 팀원 코드 분석
 - **WPF (`DashboardViewModel`, `DashboardManagement`, `DashboardOrderHistory`) ↔ Flask 서버 (`05-mobot-server`) · 설비 어댑터 (`AGV`, `devices/`):**
   - `ApiConnection` / `AuthApiClient` / `FactoryApiClient`를 경계로 서버 API를 호출하며, `MOBOT_API_URL` 환경변수·시뮬레이션(`IsSimulation`)·컨베이어 시험(`IsConveyorTrial`) 모드를 동일 뷰모델에서 분기함.
-  - 서버 응답에 `RequestId`, `CycleId`, `CommandId`를 묶어 반환하게 설계해, 팀원이 만든 서버·장비 어댑터에서 네트워크 유실이 나도 WPF가 멱등(Idempotent) 복구 가능함.
+  - 팀원이 만든 서버가 `RequestId`로 같은 요청을 한 번만 처리하고, 내가 만든 WPF 화면은 번호를 유지해 응답이 사라져도 같은 번호로 결과를 다시 조회함.
 
 ### 3) 세밀하게 왜 그런 스킬을 사용했는가
 
@@ -155,17 +155,17 @@
 
 ### 1) 전체적 흐름 이해 (End-to-End)
 - **지도·작업 모델 (`engine.hpp`):** `Grid`(41×27 격자, 선반 A1~E4, 하단 3개 시설 구역 및 단방향 `waitingBay` 대기열) 위에서 4대 로봇의 입고/출고 `Job`을 `Planner::find`(시공간 A*)로 계획하고 `Reservations`에 전체 경로를 `(x, y, t)`로 예약.
-- **실시간 시뮬레이션 & 재계획 (`live.hpp`):** 매 틱(1틱=0.12초) `LiveSimulation`이 `FixedObstacle`(2×2 고정 장애물) 및 이동 지게차(`forkliftCells`)를 반영해 이동 가능 여부를 판단하고, 경로 차단 시 즉시 정지·재계획(`dirty = true`), 실패 시 `retryAt = ticks + 8`로 8틱 보류.
+- **실시간 시뮬레이션 & 재계획 (`live.hpp`):** 매 틱(1틱=0.12초) `LiveSimulation`이 `FixedObstacle`(2×2 고정 장애물) 및 이동 지게차(`forkliftCells`)를 반영해 이동 가능 여부를 판단하고, 경로 차단 시 즉시 정지·재계획(`dirty = true`), 로봇별 실패는 대기 후 다음 틱에 재탐색. `retryAt = ticks + 8`은 전체 계획 실패용이며, 최종판을 20회 돌렸을 때 쓰인 적 없음.
 
 ### 2) 연계된 주변 팀원 코드 분석
 - **Planner/Reservations (`engine.hpp`) ↔ LiveSimulation (`live.hpp`) · SFML 렌더러 (`main.cpp`):** `engine.hpp`는 SFML 의존성이 전혀 없는 순수 C++17 도메인 엔진으로 분리되어 있어, 콘솔/유닛 테스트(`live_tests.hpp`, `outbound_truck_tests.hpp`)와 팀원이 만든 SFML 시각화(`route_overlay.hpp`, `outbound_visuals.hpp`)가 동일 엔진을 공유함.
-- **팀 공통 A* vs 내 담당(장애물 감지·우회·충돌 방지):** `Planner::find` 탐색 엔진과 `Reservations.free()`/`reserve()` 충돌 규칙 위에서, 동적 장애물(`block()`) 및 재탐색·8틱 보류 루프가 맞물림.
+- **팀 공통 A* vs 내 담당(장애물 감지·우회·충돌 방지):** `Planner::find` 탐색 엔진과 `Reservations.free()`/`reserve()` 충돌 규칙 위에서, 동적 장애물(`block()`) 및 재탐색 루프가 맞물림.
 
 ### 3) 세밀하게 왜 그런 스킬을 사용했는가
 
 | 세부 항목 | 실제 코드 근거 (`03-fleetflow`) | 면접 방어 핵심 논리 |
 | :--- | :--- | :--- |
-| **3-1. 장애·예외 및 복구** | `live.hpp:395, 704` (`dirty=false; retryAt=ticks+8;`), `engine.hpp:314` (`nodes.size() > 250000` 탐색 상한 예외), `engine.hpp:138` (`accessPoint` 범위 검증) | 통로가 완전히 막혔을 때 매 틱 A*를 돌리면 프레임이 멈추므로, 탐색 노드 상한(250,000)으로 무한 루프를 끊고 실패 시 **8틱 뒤 재시도**(환경 변화 시 즉시 재계획)로 복구함. |
+| **3-1. 장애·예외 및 복구** | `live.hpp:395, 704` (`dirty=false; retryAt=ticks+8;`), `engine.hpp:314` (`nodes.size() > 250000` 탐색 상한 예외), `engine.hpp:138` (`accessPoint` 범위 검증) | 통로가 완전히 막혔을 때 매 틱 A*를 돌리면 프레임이 멈추므로, 탐색 노드 상한(250,000)으로 무한 루프를 끊음. 우회로를 못 찾은 로봇은 대기하고 다음 틱에 재탐색함(8틱 보류는 전체 계획 실패용). |
 | **3-2. 동시성·스레드·UI 안전성** | `engine.hpp:198-236` (`Reservations`: `vertex[t+1]`, `edge[t]` swap 차단, `zones[t]`/`zones[t+1]` 시설 배타 점유), `live.hpp:78` (`priorityKey`) | 멀티스레드 대신 단일 시뮬레이션 틱 루프에서 우선순위(`priorityKey`: 시설 점유자→복귀→대기열 순) 순으로 `Reservations`를 선점해 교착(Deadlock)과 정면 충돌을 결정론적으로 제거함. |
 | **3-3. 성능·메모리·수치 근거** | `engine.hpp:249-291` (목표별 BFS 거리 하한 사전 계산 + `uint64_t` 비트 패킹 키 `(phase*(horizon+1)+time)*(W*H)+cell`, `reserve(8192)`) | 3차원 시공간 상태 `(phase, time, x, y)`를 `std::tuple` 대신 `uint64_t` 정수 키 하나로 패킹하고 `seen`/`nodes`를 `reserve(8192)`해 해시·재할당 비용을 줄임. |
 | **3-4. 하드웨어·타이밍·물리 오차** | `live.hpp:31` (`1틱 = 0.12초`), `engine.hpp:206` (`block()` 시 `t+1`의 `from` 칸까지 점유), `engine.hpp:81` (`allowsMove` 단방향 대기 차선) | 장애물이 막 떠난 칸에 뒤 로봇이 같은 틱에 들이받지 않도록 `from` 칸까지 `t+1` 예약으로 안전 마진을 두고, 대기열 내 추월을 금지해 실물 차선 제약을 반영함. |

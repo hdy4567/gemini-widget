@@ -42,7 +42,7 @@
 
 ### 면접 핵심 답변 포인트
 1. **Q. 물류 자동화(WMS/ECS)나 다중 설비 제어를 설계해 본 경험이 있나요?**
-   - **근거 (`FleetFlow` `engine.hpp` + `MoBot`):** 41×27 격자에서 로봇 4대의 정점/간선/구역 충돌을 `Reservations`로 예약 차단하고, 장애물 시 즉시 우회 + 실패 시 `8틱 보류`로 CPU 부하를 줄였습니다. `MoBot`에서는 응답이 유실돼도 같은 `request_id`로 결과를 다시 조회하게 했습니다.
+   - **근거 (`FleetFlow` `engine.hpp` + `MoBot`):** 41×27 격자에서 로봇 4대의 정점/간선/구역 충돌을 `Reservations`로 예약 차단하고, 장애물이 생기면 우회로를 다시 찾고, 못 찾으면 대기했다가 다시 찾습니다. `MoBot`에서는 응답이 유실돼도 같은 `request_id`로 결과를 다시 조회하게 했습니다.
 2. **Q. C# 클라이언트-서버 통신 중 응답이 느리거나 끊겼을 때 어떻게 처리했나요?**
    - **근거 (`스시모블` `AdminServerClient.cs`):** `CancellationTokenSource(10s)` 타임아웃, `SocketShutdown.Send` EOF 명시, `10MB` 응답 상한, `TimeoutException`/`SocketException`/`JsonException` 분기 처리.
 
