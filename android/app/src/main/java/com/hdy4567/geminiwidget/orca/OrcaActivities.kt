@@ -12,9 +12,12 @@ import android.widget.Toast
 import com.hdy4567.geminiwidget.App
 import com.hdy4567.geminiwidget.core.orca.OrcaBoard
 import com.hdy4567.geminiwidget.core.orca.OrcaCard
+import com.hdy4567.geminiwidget.core.orca.OrcaClient
 import com.hdy4567.geminiwidget.core.orca.OrcaItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private fun Activity.add(item: OrcaItem?) {
     val text = if (item == null) "웹 주소가 없어요" else "Orca 할 일에 넣을게요"
@@ -89,14 +92,17 @@ class OrcaActionActivity : Activity() {
 
     /**
      * Brings Orca's window to the front, or else does what a click on Orca's icon does. There must not be a second window:
-     * orca-web-bridge only knows one, and ends the work in Orca when that one closes.
+     * orca-web-bridge only knows one, and ends the work in Orca when that one closes. If the VM is off, the Terminal app
+     * starts it first; Orca's window waits for it by itself.
      */
     private fun showOrca() {
         val page = Uri.parse("http://localhost:7000/web-index.html")
         val app = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, page).addCategory(Intent.CATEGORY_BROWSABLE), 0)
             .map { it.activityInfo.packageName }.find { it.startsWith("org.chromium.webapk") }
         App.scope.launch {
-            if (app == null || !OrcaWindow.toFront(app, inFront)) {
+            val vmRuns = withContext(Dispatchers.IO) { OrcaClient(Orca.key).listening() }
+            if (!vmRuns) packageManager.getLaunchIntentForPackage(TERMINAL)?.let(::startActivity)
+            if (!vmRuns || app == null || !OrcaWindow.toFront(app, inFront)) {
                 startActivity(app?.let(packageManager::getLaunchIntentForPackage) ?: Intent(Intent.ACTION_VIEW, page))
             }
             finish()
@@ -125,6 +131,7 @@ class OrcaActionActivity : Activity() {
     }
 
     companion object {
+        private const val TERMINAL = "com.android.virtualization.terminal"
         const val START = "start"
         const val OPEN = "open"
         const val MENU = "menu"

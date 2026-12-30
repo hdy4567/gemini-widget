@@ -66,6 +66,15 @@ class OrcaTest {
     }
 
     @Test
+    fun vmIsThereWhileItsPortAnswers() {
+        val server = MockWebServer().apply { start() }
+        val client = OrcaClient("", server.url("").toString().trimEnd('/'))
+        assertTrue(client.listening())
+        server.shutdown()
+        assertFalse(client.listening())
+    }
+
+    @Test
     fun talksToTheVm() = MockWebServer().use { server ->
         server.enqueue(MockResponse().setBody(board))
         server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"closed"}"""))
