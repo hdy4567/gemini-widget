@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import com.hdy4567.geminiwidget.touch.TouchButton
 import com.hdy4567.geminiwidget.widget.Widgets
 import com.hdy4567.geminiwidget.window.Kind
 import com.hdy4567.geminiwidget.window.Prefs
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.sp
 /** Control panel: opens the windows (run_all), asks for the permission they need, autostart. */
 class MainActivity : ComponentActivity() {
     private var canFloat by mutableStateOf(false)
+    private var touchButton by mutableStateOf(false)
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         canFloat = Windows.canFloat
+        touchButton = TouchButton.on
     }
 
     @Composable
@@ -80,6 +83,9 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick = { Widgets.pin(kind) }) { Text("🖥 고정") }
                 OutlinedButton(onClick = { Windows.toggle(kind) }) { Text(if (open) "숨기기" else "열기") }
             }
+        }
+        Line("잠금 화면 달 버튼 — 누르면 화면 끄기") {
+            TextButton(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text(if (touchButton) "끄기" else "켜기") }
         }
         Line("로그인하면 자동으로 열기") {
             Switch(checked = autostart, onCheckedChange = { autostart = it; Prefs.autostart = it })
