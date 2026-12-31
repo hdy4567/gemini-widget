@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
@@ -113,6 +114,37 @@ class TouchButtonTest {
         lock(true)
         tell(Intent.ACTION_SCREEN_ON)
         assertEquals(0, (moon!!.layoutParams as LayoutParams).flags and LayoutParams.FLAG_HARDWARE_ACCELERATED)
+    }
+
+    @Test
+    fun twoQuickTapsInTheMenuLockAndTheScreenComesBack() {
+        ShadowPowerManager.reset()
+        service.tap()
+        assertTrue("one tap does nothing", done.isEmpty())
+        pass(TouchButton.DOUBLE_MS + 1)
+        service.tap()
+        assertTrue("too late to be the second", done.isEmpty())
+        pass(100)
+        service.tap()
+        assertEquals(listOf(GLOBAL_ACTION_LOCK_SCREEN), done)
+        assertNull(ShadowPowerManager.getLatestWakeLock())
+        tell(Intent.ACTION_SCREEN_OFF)
+        assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
+        pass(2_000)
+        assertFalse("it lets go by itself", ShadowPowerManager.getLatestWakeLock().isHeld)
+    }
+
+    @Test
+    fun theScreenStaysOffWhenSomethingElseTurnedItOff() {
+        ShadowPowerManager.reset()
+        service.tap()
+        tell(Intent.ACTION_SCREEN_OFF)
+        lock(true)
+        tell(Intent.ACTION_SCREEN_ON)
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_UP)
+        tell(Intent.ACTION_SCREEN_OFF)
+        assertNull(ShadowPowerManager.getLatestWakeLock())
     }
 
     @Test
