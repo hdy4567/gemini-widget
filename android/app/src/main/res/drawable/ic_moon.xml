@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The moon of touch/TouchButton.kt standing still, for the accessibility menu. "bedtime" of Google's Material Symbols, Apache License 2.0. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M54,0 a54,54 0 1,1 0,108 a54,54 0 1,1 0,-108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="81" android:gradientRadius="65.57">
+                <item android:color="#242A3A" android:offset="0" />
+                <item android:color="#0D0F15" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,1 a53,53 0 1,1 0,106 a53,53 0 1,1 0,-106 Z" android:strokeWidth="1.93">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="54" android:startY="0" android:endX="54" android:endY="108">
+                <item android:color="#59FFFFFF" android:offset="0" />
+                <item android:color="#0DFFFFFF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group android:translateX="54" android:translateY="85.82" android:scaleX="1.93" android:scaleY="0.62">
+        <path android:pathData="M0,-10 a10,10 0 1,1 0,20 a10,10 0 1,1 0,-20 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="0" android:centerY="0" android:gradientRadius="10">
+                <item android:color="#8C6FA8FF" android:offset="0" />
+                <item android:color="#336FA8FF" android:offset="0.5" />
+                <item android:color="#006FA8FF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+        </path>
+    </group>
+    <path android:pathData="M21.21,63.64 v2.51" android:strokeWidth="3.18" android:strokeLineCap="round" android:strokeAlpha="0.84" android:strokeColor="#3186FF" />
+    <path android:pathData="M79.07,73.29 v2.51" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeAlpha="0.84" android:strokeColor="#FC413D" />
+    <path android:pathData="M88.71,50.14 v2.51" android:strokeWidth="3.47" android:strokeLineCap="round" android:strokeAlpha="0.84" android:strokeColor="#FFCC00" />
+    <path android:pathData="M71.36,32.79 v2.51" android:strokeWidth="2.89" android:strokeLineCap="round" android:strokeAlpha="0.84" android:strokeColor="#00B95C" />
+    <path android:pathData="M81,25.07 v2.51" android:strokeWidth="2.02" android:strokeLineCap="round" android:strokeAlpha="0.84" android:strokeColor="#3186FF" />
+    <path android:pathData="M27,28.93 v2.51" android:strokeWidth="2.31" android:strokeLineCap="round" android:strokeAlpha="0.84" android:strokeColor="#FC413D" />
+    <path android:pathData="M59.79,15.43 v2.51" android:strokeWidth="2.31" android:strokeLineCap="round" android:strokeAlpha="0.84" android:strokeColor="#FFCC00" />
+    <group android:translateX="27.96" android:translateY="20.25" android:scaleX="0.05424" android:scaleY="0.05424">
+        <path android:pathData="M524,920Q440,920 366.5,888Q293,856 238.5,801.5Q184,747 152,673.5Q120,600 120,516Q120,388 192,284Q264,180 385,138Q407,130 426,143.5Q445,157 444,180Q441,265 471,342Q501,419 561,479Q621,539 698,569Q775,599 860,596Q886,595 898.5,613.5Q911,632 903,655Q859,775 755.5,847.5Q652,920 524,920Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="89" android:startY="160" android:endX="871" android:endY="871">
+                <item android:color="#3186FF" android:offset="0" />
+                <item android:color="#3186FF" android:offset="0.3" />
+                <item android:color="#00B95C" android:offset="0.55" />
+                <item android:color="#FFCC00" android:offset="0.76" />
+                <item android:color="#FC413D" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+        </path>
+    </group>
+</vector>

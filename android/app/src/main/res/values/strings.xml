@@ -10,4 +10,6 @@
     <string name="orca_widget_name">Orca 브릿지</string>
     <string name="orca_widget_desc">Orca 보드와 AI 상태를 보고 링크를 할 일로 넣기</string>
     <string name="orca_share">Orca 할 일</string>
+    <string name="touch_button_name">잠금 화면 달 버튼</string>
+    <string name="touch_button_desc">잠금 화면에만 달 버튼이 나오고, 누르면 화면이 꺼집니다. 접근성 메뉴의 달을 두 번 누르면 화면을 켜 둔 채 잠급니다. 화면의 내용은 읽지 않습니다.</string>
 </resources>
