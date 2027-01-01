@@ -17,7 +17,7 @@ import ctypes
 import observer
 import logger
 import api_client
-import desktop_pin
+from desktop_pin import DesktopPinMixin
 import app_paths
 import layout
 import single_instance
@@ -82,12 +82,14 @@ def create_tray_icon_image():
     return image
 
 
-class GeminiWidget:
+class GeminiWidget(DesktopPinMixin):
+    PIN_COLORS = (COLOR_PRIMARY, COLOR_TEXT_MUTED)
+
     def __init__(self, root: tk.Tk):
         self.root = root
         self.settings = self.load_settings()
 
-        self.always_on_top = self.settings.get("always_on_top", True)
+        self._load_pin()
         self.opacity = self.settings.get("opacity", 0.98)
         self.placeholder_text = "Gemini에게 물어볼 내용을 입력하세요..."
         self.status_reset_timer = None
@@ -96,9 +98,6 @@ class GeminiWidget:
         self.response_window = None
         self.task_window = None
         self.task_memos = self.settings.get("task_memos", [])
-        self.desktop_pinned = self.settings.get("desktop_pinned", True)
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
 
         self.offset_x = 0
         self.offset_y = 0
@@ -358,17 +357,7 @@ class GeminiWidget:
         self.btn_tasks.pack(side="right", padx=1)
 
         # WorkerW Desktop Pin Button (leftmost of right-side buttons)
-        self.btn_desktop_pin = tk.Button(
-            self.header_frame,
-            text="🖥",
-            command=self.toggle_desktop_pin,
-            **icon_btn_style
-        )
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        self.btn_desktop_pin.pack(side="right", padx=1)
-
-        if self.desktop_pinned:
-            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
+        self._build_desktop_pin_button(self.header_frame, icon_btn_style, padx=1)
 
         # 4. Status Banner (Android Snackbar / Chip style)
         self.status_label = tk.Label(
@@ -988,21 +977,12 @@ class GeminiWidget:
         self.status_label.config(text="질문을 작성하고 Enter를 누르세요", fg=COLOR_TEXT_MUTED)
         self.status_reset_timer = None
 
-    def toggle_desktop_pin(self):
-        self.desktop_pinned = not self.desktop_pinned
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
-            self.root.attributes("-topmost", False)
-            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
-        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
-        if not ok and self.desktop_pinned:
-            self.desktop_pinned = False
+    def _tell_desktop_pin(self, failed: bool):
+        if failed:
             self.flash_status("⚠️ 바탕화면(WorkerW) 결합 실패", fg=COLOR_WARNING, duration=2000)
             return
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
         msg = "🖥 바탕화면에 고정됨 (이동 잠금)" if self.desktop_pinned else "🖥 바탕화면 고정 해제"
         self.flash_status(msg, fg=COLOR_PRIMARY, duration=1800)
-        self.save_settings()
 
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top

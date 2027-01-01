@@ -16,7 +16,7 @@ from PIL import ImageTk
 import app_paths
 import layout
 import single_instance
-import desktop_pin
+from desktop_pin import DesktopPinMixin
 import logger
 import dev_panels
 from dev_panels import base
@@ -35,14 +35,13 @@ COLOR_PRIMARY = "#38bdf8"
 COLOR_TEXT_MUTED = "#94a3b8"
 
 
-class DevWidget:
+class DevWidget(DesktopPinMixin):
+    PIN_COLORS = (COLOR_PRIMARY, COLOR_TEXT_MUTED)
+
     def __init__(self, root: tk.Tk):
         self.root = root
         self.settings = self.load_settings()
-        self.always_on_top = self.settings.get("always_on_top", False)
-        self.desktop_pinned = self.settings.get("desktop_pinned", False)
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
+        self._load_pin()
         self.w, self.h = self._clamp(self.settings.get("width", WIDGET_WIDTH), self.settings.get("height", WIDGET_HEIGHT))
         base.ANGULAR = bool(self.settings.get("angular", True))
         self._scale = 1.0
@@ -126,11 +125,7 @@ class DevWidget:
         tk.Button(self.header, text="🔄", command=lambda: self.refresh(now=True), **cfg).pack(side="right", pady=2)
         self.btn_design = tk.Button(self.header, text="🎨", command=self.show_design_menu, **cfg)
         self.btn_design.pack(side="right", pady=2)
-        self.btn_desktop_pin = tk.Button(self.header, text="🖥", command=self.toggle_desktop_pin, **cfg)
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        self.btn_desktop_pin.pack(side="right", padx=(3, 0), pady=2)
-        if self.desktop_pinned:
-            self.root.after(100, lambda: desktop_pin.set_desktop_pin(self.root, True))
+        self._build_desktop_pin_button(self.header, cfg, padx=(3, 0), pady=2)
 
         # ↘ resize grip (bottom-right, on hover) — same interaction as the photo widget
         self.resize_grip = tk.Label(self.root, text="↘", bg=pill_bg, fg="#9aa5b1", font=("Segoe UI", 8, "bold"),
@@ -334,19 +329,6 @@ class DevWidget:
         self.img_label.config(image=self._photo, text="", bg=COLOR_TRANSPARENT_KEY)
 
     # ------------------------------------------------------------------ toggles
-    def toggle_desktop_pin(self):
-        self.desktop_pinned = not self.desktop_pinned
-        if self.desktop_pinned and self.always_on_top:
-            self.always_on_top = False
-            self.root.attributes("-topmost", False)
-            self.btn_pin.config(fg=COLOR_TEXT_MUTED)
-        ok = desktop_pin.set_desktop_pin(self.root, self.desktop_pinned)
-        if not ok and self.desktop_pinned:
-            self.desktop_pinned = False
-            return
-        self.btn_desktop_pin.config(fg=COLOR_PRIMARY if self.desktop_pinned else COLOR_TEXT_MUTED)
-        self.save_settings()
-
     def toggle_pin(self):
         self.always_on_top = not self.always_on_top
         self.root.attributes("-topmost", self.always_on_top)

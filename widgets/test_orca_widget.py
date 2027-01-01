@@ -633,7 +633,8 @@ class TestColumns(WidgetCase):
             for name in names:
                 self.cli.seed(self.folder(name), ids[column])
         self.widget.sync_board()
-        self.pump(lambda: len(self.widget.bridge.cards) == len(self.cli.rows))
+        # also until the widget knows that it was read: before that it doesn't read the board again
+        self.pump(lambda: len(self.widget.bridge.cards) == len(self.cli.rows) and not self.widget._refreshing)
 
     def key(self, name):
         return next(card.key for card in self.widget.bridge.cards if card.name == name)
