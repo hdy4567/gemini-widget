@@ -21,7 +21,6 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
@@ -35,7 +34,7 @@ import kotlin.math.roundToInt
 
 /**
  * A moon on the lock screen: a tap turns the screen off. There is no window at all while the computer is unlocked.
- * The same moon in Android's accessibility menu: two taps lock, and the screen stays on.
+ * The same moon in Android's accessibility menu turns it off with two taps.
  *
  * It costs nothing while nothing happens: no timer and no thread. The budget is in docs/android-port.md.
  */
@@ -47,13 +46,10 @@ class TouchButton : AccessibilityService() {
     private var moon: Moon? = null
 
     private val watch = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) stayOn() else look()
-        }
+        override fun onReceive(context: Context, intent: Intent) = look()
     }
 
     private var tapped = 0L
-    private var stay = false
     private val menu = object : AccessibilityButtonCallback() {
         override fun onClicked(controller: AccessibilityButtonController) = tap()
     }
@@ -61,7 +57,7 @@ class TouchButton : AccessibilityService() {
     public override fun onServiceConnected() {
         if (on) return
         on = true
-        registerReceiver(watch, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_SCREEN_OFF) })
+        registerReceiver(watch, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT) })
         accessibilityButtonController.registerAccessibilityButtonCallback(menu)
         look()
     }
@@ -88,25 +84,12 @@ class TouchButton : AccessibilityService() {
         super.onDestroy()
     }
 
-    /** Only the second of two quick taps locks, so that a stray one does nothing. */
+    /** Only the second of two quick taps counts, so that a stray one does nothing. */
     fun tap() {
         val now = SystemClock.uptimeMillis()
         val second = tapped != 0L && now - tapped <= DOUBLE_MS
         tapped = if (second) 0 else now
-        if (second && !keyguard.isKeyguardLocked) stay = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
-    }
-
-    /**
-     * Android's lock for apps turns the screen off too. Folded into a tablet, only unfolding would bring it back: the
-     * touch screen, the keyboard and the power button do not wake this computer. So it is turned on again at once.
-     */
-    @Suppress("DEPRECATION") // the only way without an activity
-    private fun stayOn() {
-        if (!stay) return
-        stay = false
-        getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "GeminiWidget:lock")
-            .acquire(WAKE_MS)
+        if (second) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
     }
 
     private fun look() {
@@ -127,7 +110,6 @@ class TouchButton : AccessibilityService() {
     companion object {
         const val SETTLED_MS = 400L
         const val DOUBLE_MS = 400L
-        private const val WAKE_MS = 1_000L
         var on = false
             private set
     }
