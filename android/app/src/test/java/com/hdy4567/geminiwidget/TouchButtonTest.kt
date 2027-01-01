@@ -117,7 +117,7 @@ class TouchButtonTest {
     }
 
     @Test
-    fun twoQuickTapsInTheMenuLockAndTheScreenComesBack() {
+    fun twoQuickTapsInTheMenuTurnTheScreenOff() {
         ShadowPowerManager.reset()
         service.tap()
         assertTrue("one tap does nothing", done.isEmpty())
@@ -127,24 +127,8 @@ class TouchButtonTest {
         pass(100)
         service.tap()
         assertEquals(listOf(GLOBAL_ACTION_LOCK_SCREEN), done)
-        assertNull(ShadowPowerManager.getLatestWakeLock())
         tell(Intent.ACTION_SCREEN_OFF)
-        assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
-        pass(2_000)
-        assertFalse("it lets go by itself", ShadowPowerManager.getLatestWakeLock().isHeld)
-    }
-
-    @Test
-    fun theScreenStaysOffWhenSomethingElseTurnedItOff() {
-        ShadowPowerManager.reset()
-        service.tap()
-        tell(Intent.ACTION_SCREEN_OFF)
-        lock(true)
-        tell(Intent.ACTION_SCREEN_ON)
-        touch(MotionEvent.ACTION_DOWN)
-        touch(MotionEvent.ACTION_UP)
-        tell(Intent.ACTION_SCREEN_OFF)
-        assertNull(ShadowPowerManager.getLatestWakeLock())
+        assertNull("and it stays off", ShadowPowerManager.getLatestWakeLock())
     }
 
     @Test
